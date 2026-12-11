@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v5
         if: steps.backend.outputs.snapshot == 'true'
         with:
-          ref: b51a2147a72bacc99f0dd7b1a3f4f1676fdbe30c
+          ref: ccee9f2a62507723596d1f0a1e31cc0fe9751297
           path: .backend-source
           persist-credentials: false
       - name: Select contract
@@ -68,13 +68,21 @@ jobs:
           python-version: '3.12'
       - name: Install backend and verify published schema
         run: |
-          pip install -e "$BACKEND_ROOT/apps/api"
+          python -m venv "$RUNNER_TEMP/sg-python"
+          source "$RUNNER_TEMP/sg-python/bin/activate"
+          echo "$RUNNER_TEMP/sg-python/bin" >> "$GITHUB_PATH"
+          python -m pip install --no-deps -r "$BACKEND_ROOT/apps/api/requirements-dev.lock"
+          python -m pip install --no-deps --no-build-isolation -e "$BACKEND_ROOT/apps/api[dev]" -e "$BACKEND_ROOT/apps/worker"
+          python -m pip check
+          python "$BACKEND_ROOT/apps/api/check_lock.py" --dev
           python -m studgroup_api.export_openapi --check --output "$SG_OPENAPI_PATH"
       - name: Start isolated database and API
         run: |
           docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
           alembic -c "$BACKEND_ROOT/apps/api/alembic.ini" upgrade head
+          python -m pytest -q "$BACKEND_ROOT/apps/api/tests"
           uvicorn studgroup_api.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log > "$RUNNER_TEMP/sg-api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/sg-api.pid"
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/readyz && exit 0; sleep 1; done
           exit 1
       - run: npm run test:integration -- --grep "healthy backend|Telegram SDK"
@@ -89,10 +97,17 @@ jobs:
       - name: Inject server-side fault in test-only API instance
         run: |
           uvicorn --app-dir tests/integration fault_app:app --host 127.0.0.1 --port 8001 --no-access-log > "$RUNNER_TEMP/sg-fault.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/sg-fault.pid"
           for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:8001/healthz; then break; fi; sleep 1; done
           SG_API_PROXY_TARGET=http://127.0.0.1:8001 npm run test:integration -- --grep "injected server fault"
       - name: Verify frontend source cleanliness
         run: test -z "$(git status --porcelain --untracked-files=all -- . ../../.github/workflows/frontend-ci.yml)"
+      - name: Stop isolated API processes
+        if: always()
+        run: |
+          for pid_file in "$RUNNER_TEMP/sg-api.pid" "$RUNNER_TEMP/sg-fault.pid"; do
+            if [ -f "$pid_file" ]; then kill "$(cat "$pid_file")" || true; fi
+          done
       - name: Clean disposable test database
         if: always() && env.BACKEND_ROOT != ''
         run: docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" down -v

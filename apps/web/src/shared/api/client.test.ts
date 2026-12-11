@@ -55,6 +55,7 @@ describe("API transport", () => {
       kind: "network",
     });
   });
+
   it("preserves validated server error details and correlation ID", async () => {
     const error = {
       code: "dependency_unavailable",
@@ -98,14 +99,13 @@ describe("API transport", () => {
       );
     const api = createApiClient(base, fetcher, () => true);
     for (let i = 0; i < 2; i++) {
-      await expect(api.request({ path: "test", decode })).rejects.toMatchObject(
-        {
-          kind: "http",
-          status: 500,
-          serverError: undefined,
-          requestId: "known",
-        },
-      );
+      const pending = api.request({ path: "test", decode });
+      await expect(pending).rejects.toMatchObject({
+        kind: "http",
+        status: 500,
+        serverError: undefined,
+        requestId: "known",
+      });
     }
   });
 });
