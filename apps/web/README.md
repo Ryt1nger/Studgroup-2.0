@@ -61,28 +61,37 @@ from a previous cookie before the current launch is verified. The UI tests
 exercise local view reset only; actual session isolation and stale-response
 handling require the final backend contract and real integration tests.
 
-## SG-FE-002.1 — live API integration in isolated test mode
+## SG-FE-002.1 / 002.2 — isolated gateway acceptance
 
-The main Telegram route now mounts RegistrationApp. Ordinary production/local
-builds fail closed: no initData/profile exchange until real legal consent is
-approved. The separate Vite mode registration-test requires HTTPS
-registration.test:5443 and an explicit synthetic consent action. The test
-host fixture imports the real app and SDK; it never implements authentication.
-The Node test signer generates synthetic proofs, the browser receives only
-the signed proof. Browser cookies are issued by real FastAPI on isolated
-PostgreSQL; the frontend never reads them. Context UUID is instance memory
-only; GET/PUT/DELETE carry X-Registration-Session-ID. A new launch always
-POSTs proof and confirms GET before displaying state. 401/409, invalid
-responses and expiry discard local state; no logout for another context.
-Responses from aborted/disposed requests are ignored. Mutations are never
-automatically retried; reconnect/foreground revalidates with GET.
-The name completion view is only reached after server confirmation.
-No academic-group screen or real consent flow is implemented.
+The main Telegram route is fail-closed in production until real legal consent
+is approved. The separate registration-test Vite config compiles only the
+test host fixture to an external temporary directory; normal Vite config
+rejects that mode. The production build excludes the synthetic registration
+composition and is scanned by node scripts/check-production.mjs dist.
+No browser query parameter or storage flag enables it.
 
-CI generates a disposable TLS certificate and synthetic signer, starts
-a local FastAPI test process with the approved backend settings, exercises
-actual requests via the HTTPS Vite proxy (loopback only), and stops the
-disposable DB for the 503 check. Run playwright.registration.config.ts
-only with this isolated setup. This equivalent harness is not a deployment
-or a physical Telegram WebView test. Screenshots/videos contain synthetic
-data only and are stored as registration-api-evidence.
+The controller keeps the confirmed session context and unsaved name draft in
+instance memory only. Revalidation hides the form while checking GET; only
+a matching user/context can recover the draft. Successful save, expiry,
+invalid context, logout and disposal clear it. A logout attempt removes the
+profile immediately; on failure, retain only the context for an explicit
+DELETE retry, never auto-restore the old profile or retry a mutation.
+
+CI reads the immutable gateway and Dockerfile from PR #7 SHA
+6de12d192c5b0161e1cd8308b2033a7a4742af19 into a temporary build context
+without changing that branch or the gateway source. It builds the actual
+delivery image and tests production assets, then runs the same image with
+a separate read-only test asset mount at /app/web. Uvicorn serves TLS at
+https://studgroup.test:8443, with the original /api Mount, a disposable
+certificate, a synthetic signing key and isolated PostgreSQL. Playwright
+maps the hostname to loopback and accepts the ephemeral certificate only
+in its test context. Backend issues the genuine HttpOnly Secure cookie.
+The production and test asset builds are separate; no test asset is copied
+into the delivery image. The test gate is enabled only on disposable CI.
+Screenshots/videos use synthetic names only. No live deployment.
+
+Living Matter retains the approved 3600-particle algorithm. CI measures
+draw callback time and actual rendered frame cadence at a 390x844 mobile
+viewport, DPR 3 (Canvas capped at 2), 2x Chromium CPU throttling, with
+a 15 fps minimum and 65 ms p95 callback budget. This is a reproducible
+runner regression check, not a physical mobile device benchmark.

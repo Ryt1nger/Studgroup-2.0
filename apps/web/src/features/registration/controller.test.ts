@@ -91,3 +91,43 @@ it("expires local state, cancels work and never reuses a stale context", async (
   expect(api.state).toHaveBeenCalledTimes(1);
   controller.dispose();
 });
+
+it("preserves the unsubmitted draft only after matching session verification", async () => {
+  const { api, publish, controller } = setup();
+  await controller.authenticate("synthetic-proof");
+  controller.editName("  Synthetic draft  ");
+  await controller.resume();
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: "name", initialName: "  Synthetic draft  ",
+  }));
+  api.state.mockRejectedValueOnce(new ApiFailure("http", 409));
+  await controller.resume();
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: "auth-error", retryable: false,
+  }));
+  await controller.resume();
+  expect(api.state).toHaveBeenCalledTimes(3);
+  controller.dispose();
+});
+
+it("failed logout never restores profile; explicit retry revokes only the same context", async () => {
+  const { initial, api, publish, controller } = setup();
+  const saved = { ...initial, next_step: "academic_group", display_name: "Synthetic" } satisfies RegistrationState;
+  api.authenticate.mockResolvedValue(saved);
+  api.state.mockResolvedValue(saved);
+  await controller.authenticate("synthetic-proof");
+  api.logout.mockRejectedValueOnce(new ApiFailure("http", 503));
+  await controller.logout();
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: "auth-error", retryable: true,
+  }));
+  await controller.resume();
+  expect(api.state).toHaveBeenCalledTimes(1);
+  await controller.retry();
+  expect(api.logout).toHaveBeenCalledTimes(2);
+  expect(api.logout).toHaveBeenLastCalledWith(initial.registration_session_id, expect.any(AbortSignal));
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: "auth-error", retryable: false,
+  }));
+  controller.dispose();
+});

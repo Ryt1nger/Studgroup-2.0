@@ -101,3 +101,66 @@ test("Registration UI: clears stale account view", async ({ page }) => {
   await expect(input).toHaveValue("");
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
 });
+
+test("Registration UI: Living Matter mobile rendering budget", async ({ browser }, testInfo) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 3,
+    isMobile: true,
+    hasTouch: true,
+  });
+  const page = await context.newPage();
+  try {
+    await page.addInitScript(() => {
+      const samples: number[] = [];
+      const times: number[] = [];
+      Object.assign(window, { matterSamples: samples, matterTimes: times });
+      const raf = window.requestAnimationFrame.bind(window);
+      const clear = CanvasRenderingContext2D.prototype.clearRect;
+      let drew = false;
+      CanvasRenderingContext2D.prototype.clearRect = function (x, y, w, h) {
+        if (this.canvas.closest(".reg-screen")) drew = true;
+        return clear.call(this, x, y, w, h);
+      };
+      window.requestAnimationFrame = (callback) => raf((timestamp) => {
+        drew = false;
+        const start = performance.now();
+        callback(timestamp);
+        if (drew) {
+          samples.push(performance.now() - start);
+          times.push(timestamp);
+        }
+      });
+    });
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 2 });
+    await page.goto(fixture + "?matter");
+    await expect(page.locator("canvas")).toBeVisible();
+    await page.waitForTimeout(3000);
+    const stats = await page.evaluate(() => {
+      const measured = window as Window & { matterSamples: number[]; matterTimes: number[] };
+      const sorted = [...measured.matterSamples].sort((a, b) => a - b);
+      const start = measured.matterTimes[0] ?? 0;
+      const end = measured.matterTimes.at(-1) ?? 0;
+      const canvas = document.querySelector("canvas");
+      if (!canvas) throw new Error("Canvas missing");
+      return {
+        frames: sorted.length,
+        fps: (sorted.length - 1) * 1000 / Math.max(1, end - start),
+        p95Ms: sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] ?? 0,
+        cssWidth: canvas.clientWidth,
+        bitmapWidth: canvas.width,
+      };
+    });
+    const fs = await import("node:fs/promises");
+    await fs.writeFile(testInfo.outputPath("living-matter-performance.json"), JSON.stringify(stats, null, 2));
+    process.stdout.write("Living Matter mobile metrics: " + JSON.stringify(stats) + "\n");
+    expect(stats.frames).toBeGreaterThanOrEqual(35);
+    expect(stats.fps).toBeGreaterThanOrEqual(15);
+    expect(stats.p95Ms).toBeLessThanOrEqual(65);
+    expect(stats.bitmapWidth).toBeLessThanOrEqual(stats.cssWidth * 2 + 1);
+    await page.screenshot({ path: testInfo.outputPath("living-matter-mobile.png") });
+  } finally {
+    await context.close();
+  }
+});
