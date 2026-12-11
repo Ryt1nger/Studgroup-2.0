@@ -56,9 +56,9 @@ def load_schema() -> tuple[str, dict[str, TableSpec]]:
 CHECKSUM, TABLES = load_schema()
 
 
-def describe_exact(driver: Any, database: str, table: str, settings: Any) -> None:
+def describe_exact(session: Any, database: str, table: str, settings: Any) -> None:
     spec = TABLES[table]
-    entry = driver.table_client.describe_table(f"{database}/{table}", settings)
+    entry = session.describe_table(f"{database}/{table}", settings)
     expected = {
         name: str(getattr(ydb.PrimitiveType, kind) if name == spec.key else
                   ydb.OptionalType(getattr(ydb.PrimitiveType, kind)))

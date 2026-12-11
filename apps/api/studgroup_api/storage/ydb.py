@@ -39,8 +39,8 @@ class YdbStore:
         if not settings.ydb_endpoint or not settings.ydb_database:
             return
         credentials = (
-            ydb.AccessTokenCredentials(settings.ydb_access_token.get_secret_value())
-            if settings.ydb_access_token is not None else ydb.AnonymousCredentials()
+            ydb.AccessTokenCredentials(settings.ydb_access_token.get_secret_value())  # type: ignore[no-untyped-call]
+            if settings.ydb_access_token is not None else ydb.AnonymousCredentials()  # type: ignore[no-untyped-call]
         )
         root_certificates = (
             Path(settings.ydb_ca_file).read_bytes() if settings.ydb_ca_file else None
@@ -78,7 +78,7 @@ class YdbStore:
     def transaction_once(self, callback: Callable[[YdbRepository], T], deadline: float) -> T:
         self.connect(deadline)
         with self.pool.checkout(timeout=remaining(deadline)) as session:
-            tx = session.transaction(ydb.QuerySerializableReadWrite())
+            tx = session.transaction(ydb.QuerySerializableReadWrite())  # type: ignore[no-untyped-call]
             try:
                 tx.begin(settings=request_settings(deadline))
                 result = callback(YdbRepository(tx, lambda: request_settings(deadline)))
@@ -127,8 +127,17 @@ class YdbStore:
         self.connect(deadline)
         if self.database is None:
             raise DependencyUnavailable()
-        for table in TABLES:
-            describe_exact(self.driver, self.database, table, request_settings(deadline))
+        # Direct metadata session, not TableClient.describe_table (which hides
+        # its own retry loop). One session for all metadata under one deadline.
+        session = self.driver.table_client.session().create(settings=request_settings(deadline))
+        try:
+            for table in TABLES:
+                describe_exact(session, self.database, table, request_settings(deadline))
+        finally:
+            try:
+                session.delete(settings=request_settings(deadline))
+            except Exception:
+                pass
 
     def check_version(self, repo: YdbRepository) -> None:
         rows = repo.rows("SELECT version, checksum, applied_at FROM schema_migrations LIMIT 2;")
@@ -152,13 +161,13 @@ class YdbStore:
         self.connect(monotonic() + 30.0)
         if self.database is None:
             raise DependencyUnavailable()
-        for name, spec in TABLES.items():
+        for spec in TABLES.values():
             deadline = monotonic() + 15.0
             with self.pool.checkout(timeout=remaining(deadline)) as session:
                 with session.execute(spec.ddl, settings=request_settings(deadline)) as results:
                     for _ in results:
                         pass
-            describe_exact(self.driver, self.database, name, request_settings(deadline))
+        self.verify_schema(monotonic() + 15.0)
 
         def record(repo: YdbRepository) -> None:
             rows = repo.rows("SELECT version, checksum, applied_at FROM schema_migrations LIMIT 2;")
