@@ -14,19 +14,21 @@ function captureHostCss(): () => void {
   const style = document.documentElement.style;
   const isHostVariable = (name: string) =>
     name.startsWith("--tg-theme-") || name.startsWith("--tg-viewport-");
-  const names = () =>
-    Array.from({ length: style.length }, (_, index) => style.item(index)).filter(
-      isHostVariable,
-    );
-  const initial = new Map(
-    names().map((name) => [
-      name,
-      {
-        value: style.getPropertyValue(name),
-        priority: style.getPropertyPriority(name),
-      },
-    ]),
-  );
+  const names = () => {
+    const result: string[] = [];
+    for (let index = 0; index < style.length; index += 1) {
+      const name = style.item(index);
+      if (isHostVariable(name)) result.push(name);
+    }
+    return result;
+  };
+  const initial = new Map<string, { value: string; priority: string }>();
+  for (const name of names()) {
+    initial.set(name, {
+      value: style.getPropertyValue(name),
+      priority: style.getPropertyPriority(name),
+    });
+  }
   return () => {
     for (const name of names()) style.removeProperty(name);
     for (const [name, { value, priority }] of initial) {
