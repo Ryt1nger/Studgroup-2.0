@@ -94,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Trust no client-supplied correlation identifier; issue a fresh UUID.
         request.state.request_id = str(uuid4())
         started = perf_counter()
+        response: Response
         try:
             if request.url.path not in REGISTRATION_PATHS and (
                 request.url.path.rstrip("/") in REGISTRATION_PATHS

@@ -169,9 +169,15 @@ async def test_identity_restore_context_switch_and_replay(live_app) -> None:
         assert b["user_id"] != a["user_id"] and b["display_name"] is None
         token_b = browser.cookies.get(COOKIE)
         assert token_b != token_a
-        check_error(await browser.get("/registration/state", headers=context(a)), 409, "session_context_mismatch")
-        check_error(await browser.put("/registration/profile", json={"display_name": "Wrong tab"}, headers=context(a)), 409, "session_context_mismatch")
-        check_error(await browser.delete("/auth/session", headers=context(a)), 409, "session_context_mismatch")
+        stale_read, stale_write, stale_logout, current_read = await asyncio.gather(
+            browser.get("/registration/state", headers=context(a)),
+            browser.put("/registration/profile", json={"display_name": "Wrong tab"}, headers=context(a)),
+            browser.delete("/auth/session", headers=context(a)),
+            browser.get("/registration/state", headers=context(b)),
+        )
+        for stale in (stale_read, stale_write, stale_logout):
+            check_error(stale, 409, "session_context_mismatch")
+        assert current_read.json() == b
         check_error(await browser.post("/auth/telegram", json=payload(launch(a_id)), headers=context(a)), 409, "session_context_mismatch")
         assert browser.cookies.get(COOKIE) == token_b
         assert (await browser.get("/registration/state", headers=context(b))).json() == b
