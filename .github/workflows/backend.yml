@@ -84,6 +84,27 @@ jobs:
                           credentials=ydb.AnonymousCredentials()) as driver:
               driver.wait(timeout=90, fail_fast=False)
           PY
+          # Diagnose static public schema DDL against the anonymous disposable node.
+          python - <<'PY'
+          import ydb
+          from studgroup_api.config import Settings
+          from studgroup_api.storage.ydb import YdbStore
+          from studgroup_api.storage.ydb_schema import TABLES
+          store = YdbStore(Settings())
+          try:
+              with store.pool.checkout(timeout=5) as session:
+                  for name, spec in TABLES.items():
+                      try:
+                          with session.execute(spec.ddl) as results:
+                              for _ in results:
+                                  pass
+                      except ydb.BadRequest as exc:
+                          # This diagnostic contains only fixed schema DDL and anonymous local server errors.
+                          print("Synthetic DDL diagnostic:", name, str(exc).replace("/local", "[test-db]"))
+                          raise SystemExit(1) from None
+          finally:
+              store.close()
+          PY
           python -m studgroup_api.migrate_ydb
           python -m studgroup_api.migrate_ydb
       - name: API, PostgreSQL and YDB tests
