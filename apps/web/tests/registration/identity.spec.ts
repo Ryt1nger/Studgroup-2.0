@@ -7,6 +7,7 @@ function proof(user: number, age = 0) {
   const fields = new URLSearchParams({
     auth_date: String(Math.floor(Date.now() / 1000) - age),
     query_id: randomUUID(),
+    signature: "synthetic",
     user: JSON.stringify({ id: user, first_name: "Synthetic" }),
   });
   const data = [...fields]
