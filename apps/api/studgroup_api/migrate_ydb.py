@@ -19,11 +19,12 @@ def migrate_isolated(store: YdbStore) -> None:
             return
         except ydb.BadRequest as exc:
             if (
-                "database doesn't have storage pools at all" not in str(exc)
+                "have storage pools at all" not in str(exc)
                 or attempt == 9
                 or monotonic() + 1.0 >= deadline
             ):
                 raise
+            emit_event("ydb.local_storage_initializing")
             sleep(1.0)
 
 
