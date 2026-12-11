@@ -25,6 +25,17 @@
     calc(var(--sg-safe-bottom, 0px) + 42px)
     calc(var(--sg-safe-left, 0px) + clamp(24px, 7.4vw, 36px));
 }
+.reg-screen :focus-visible {
+  outline-color: var(--reg-ink);
+}
+.reg-sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .reg-screen > * {
   inline-size: min(100%, 430px);
   margin-inline: auto;

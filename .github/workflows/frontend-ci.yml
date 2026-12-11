@@ -51,7 +51,9 @@ jobs:
         if: always()
         with:
           name: registration-ui-evidence
-          path: apps/web/test-results/**/*.png
+          path: |
+            apps/web/test-results/**/*.png
+            apps/web/test-results/**/*.webm
           if-no-files-found: ignore
       - uses: actions/setup-python@v5
         with:

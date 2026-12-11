@@ -1,7 +1,7 @@
 // Only served by Vite dev during test; never imported into the production entry.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { NameStep } from "../../src/features/registration/NameStep";
+import { IdentityView } from "../../src/features/registration/IdentityView";
 import { LivingMatter } from "../../src/features/registration/ui/LivingMatter";
 import {
   RegistrationFrame,
@@ -21,6 +21,8 @@ function Fixture() {
     params.has("matter") ? "loading" : "name",
   );
   const [saved, setSaved] = useState(params.has("restored") ? "Тест" : "");
+  const [contextKey, setContextKey] = useState(0);
+  const [authError, setAuthError] = useState(false);
   if (state === "loading" && params.has("matter")) {
     return (
       <RegistrationFrame>
@@ -31,27 +33,53 @@ function Fixture() {
       </RegistrationFrame>
     );
   }
-  if (state === "success") {
-    return (
-      <RegistrationFrame>
-        <RegistrationStatus kind="success">Сохранено</RegistrationStatus>
-      </RegistrationFrame>
-    );
-  }
   return (
-    <NameStep
-      initialName={saved}
-      submitting={state === "loading"}
-      error={state === "error" ? "Не удалось сохранить имя" : undefined}
-      onSubmit={(name) => {
-        setSaved(name);
-        setState("loading");
-        window.setTimeout(
-          () => setState(params.has("error") ? "error" : "success"),
-          350,
-        );
-      }}
-    />
+    <>
+      {params.has("account-test") && (
+        <div>
+          <button
+            onClick={() => {
+              setSaved("");
+              setContextKey((value) => value + 1);
+              setState("name");
+            }}
+          >
+            Сменить тестовый аккаунт
+          </button>
+          <button onClick={() => setAuthError(true)}>Ошибка входа</button>
+        </div>
+      )}
+      <IdentityView
+        state={
+          authError
+            ? { kind: "auth-error", message: "Не удалось войти" }
+            : state === "success"
+              ? { kind: "saved" }
+              : {
+                  kind: "name",
+                  contextKey,
+                  initialName: saved,
+                  submitting: state === "loading",
+                  error:
+                    state === "error" ? "Не удалось сохранить имя" : undefined,
+                }
+        }
+        onRetry={() => {
+          setSaved("");
+          setContextKey((value) => value + 1);
+          setState("name");
+          setAuthError(false);
+        }}
+        onSubmit={(name) => {
+          setSaved(name);
+          setState("loading");
+          window.setTimeout(
+            () => setState(params.has("error") ? "error" : "success"),
+            350,
+          );
+        }}
+      />
+    </>
   );
 }
 

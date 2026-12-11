@@ -50,3 +50,13 @@ The name screen and Living Matter are presentation components under src/features
 Production routing is intentionally unchanged until the backend publishes the registration contract and architecture confirms the consent order. The test-only Vite fixture exercises the name, restored view, loading, errors, success and Canvas; it is not authentication or persistence. It is never imported by the production application. Run `npm run test:integration -- --grep "Registration UI"` to exercise it. CI stores screenshots as test artifacts.
 
 After contract approval: wire the existing platform launch proof to backend, resume server state, and save name using generated OpenAPI types. Never treat a local UI state as server confirmation. No personal data is persisted by this implementation.
+
+Registration identity integration follows PR #5 and its approved refinements:
+same-origin HTTPS, server-owned HttpOnly Secure cookie, server-validated
+session context, no token or profile persistence in browser storage. The UI
+receives only a confirmed presentation state and a nonsecret render epoch.
+A context switch or auth failure must discard previous inputs immediately,
+cancel pending requests and reject late results. Do not mount the name view
+from a previous cookie before the current launch is verified. The UI tests
+exercise local view reset only; actual session isolation and stale-response
+handling require the final backend contract and real integration tests.

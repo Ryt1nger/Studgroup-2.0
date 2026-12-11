@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 
 const fixture = "/tests/integration/registration.html";
 
+test.use({ video: "on" });
+
 test("Registration UI: name, clear, validation, and confirmed view", async ({
   page,
 }) => {
@@ -60,14 +62,45 @@ test("Registration UI: Living Matter moves and reduced motion freezes", async ({
   const canvas = page.locator("canvas");
   await expect(canvas).toBeVisible();
   const sample = () =>
-    canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+    canvas.evaluate((element: HTMLCanvasElement) => {
+      const ctx = element.getContext("2d");
+      if (!ctx) throw new Error("Missing Canvas context");
+      const data = ctx.getImageData(0, 0, element.width, element.height).data;
+      let hash = 2166136261;
+      for (const byte of data) hash = Math.imul(hash ^ byte, 16777619);
+      return hash >>> 0;
+    });
   const first = await sample();
   await expect.poll(sample).not.toBe(first);
   await page.emulateMedia({ reducedMotion: "reduce" });
+  // Media query change events are delivered asynchronously by the browser.
+  await page.evaluate(
+    () => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }),
+  );
   const stable = await sample();
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(180);
   expect(await sample()).toBe(stable);
   await page.screenshot({ path: testInfo.outputPath("living-matter.png") });
   await page.getByRole("button", { name: "Назад" }).click();
   await expect(canvas).toHaveCount(0);
+});
+
+test("Registration UI: previous account state is removed on context change and auth error", async ({
+  page,
+}) => {
+  await page.goto(fixture + "?restored&account-test");
+  const input = page.getByRole("textbox", { name: "Имя" });
+  await expect(input).toHaveValue("Тест");
+  await input.fill("Старый черновик");
+  await page.getByRole("button", { name: "Сменить тестовый аккаунт" }).click();
+  await expect(input).toHaveValue("");
+  await input.fill("Другой черновик");
+  await page.getByRole("button", { name: "Ошибка входа" }).click();
+  await expect(input).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText("Не удалось войти");
+  await page.getByRole("button", { name: "Повторить" }).click();
+  await expect(input).toHaveValue("");
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
 });

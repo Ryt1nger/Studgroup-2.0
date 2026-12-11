@@ -1,0 +1,71 @@
+import { NameStep } from "./NameStep";
+import { LivingMatter } from "./ui/LivingMatter";
+import {
+  RegistrationFrame,
+  RegistrationStatus,
+  TextAction,
+} from "./ui/RegistrationUi";
+
+// Presentation model only. The future API controller supplies confirmed state.
+// contextKey is an ephemeral render key, never a credential or session token.
+export type IdentityViewState =
+  | { kind: "loading" }
+  | { kind: "auth-error"; message: string }
+  | {
+      kind: "name";
+      contextKey: number;
+      initialName: string;
+      submitting: boolean;
+      error?: string;
+    }
+  | { kind: "saved" };
+
+export function IdentityView({
+  state,
+  onSubmit,
+  onRetry,
+  onFeedback,
+}: {
+  state: IdentityViewState;
+  onSubmit: (name: string) => void;
+  onRetry: () => void;
+  onFeedback?: () => void;
+}) {
+  switch (state.kind) {
+    case "loading":
+      return (
+        <RegistrationFrame>
+          <RegistrationStatus kind="loading">
+            <LivingMatter />
+            <span className="reg-sr-only">Загрузка…</span>
+          </RegistrationStatus>
+        </RegistrationFrame>
+      );
+    case "auth-error":
+      return (
+        <RegistrationFrame>
+          <RegistrationStatus kind="error">
+            {state.message}
+          </RegistrationStatus>
+          <TextAction onClick={onRetry}>Повторить</TextAction>
+        </RegistrationFrame>
+      );
+    case "name":
+      return (
+        <NameStep
+          key={state.contextKey}
+          initialName={state.initialName}
+          submitting={state.submitting}
+          error={state.error}
+          onSubmit={onSubmit}
+          onFeedback={onFeedback}
+        />
+      );
+    case "saved":
+      return (
+        <RegistrationFrame>
+          <RegistrationStatus kind="success">Сохранено</RegistrationStatus>
+        </RegistrationFrame>
+      );
+  }
+}
