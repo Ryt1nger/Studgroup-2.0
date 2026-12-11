@@ -1,10 +1,30 @@
 """Explicit migration command for the isolated YDB schema."""
 
+from time import monotonic, sleep
+
 import ydb
 
 from studgroup_api.config import Settings
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.ydb import YdbStore
+
+
+def migrate_isolated(store: YdbStore) -> None:
+    # Discovery can complete before the local node binds its storage pools.
+    # Only this specific known startup error is retried, outside the API.
+    deadline = monotonic() + 45.0
+    for attempt in range(10):
+        try:
+            store.migrate()
+            return
+        except ydb.BadRequest as exc:
+            if (
+                "database doesn't have storage pools at all" not in str(exc)
+                or attempt == 9
+                or monotonic() + 1.0 >= deadline
+            ):
+                raise
+            sleep(1.0)
 
 
 def main() -> None:
@@ -16,7 +36,7 @@ def main() -> None:
         if settings.environment not in {"test", "local"}:
             raise RuntimeError("Only isolated schema initialization is currently approved")
         store = YdbStore(settings)
-        store.migrate()
+        migrate_isolated(store)
     except Exception as exc:
         # Fixed categories, no exception messages, query parameters, paths or credentials.
         kind = "unexpected"

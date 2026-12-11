@@ -98,7 +98,7 @@ values. Only display_name and revoked_at may be missing in valid data.
 The schema runner validates exact column types, nullability, PK and
 indexes/TTL, then records v0001 and SHA-256 checksum. Re-run is
 idempotent; schema mismatch fails closed, no destructive recovery.
-Migration CLI is for isolated DBs and one operator at a time.
+Migration CLI is for isolated DBs and one operator at a time. Discovery can succeed before the local storage pools bind; the explicit local migration command retries only this specific startup refusal, with a fixed maximum of ten attempts, and never retries arbitrary DDL failures.
 Do not use old PostgreSQL registration code for rollback after transition;
 gate closed, restore a compatible YDB-aware build instead. No
 automated delete/TTL of proof ledger.
