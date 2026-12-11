@@ -141,7 +141,7 @@ test("Registration UI: Living Matter mobile rendering budget", async ({
     await expect(page.locator("canvas")).toBeVisible();
     await page.waitForTimeout(3000);
     const stats = await page.evaluate(() => {
-      const measured = window as Window & {
+      const measured = window as unknown as Window & {
         matterSamples: number[];
         matterTimes: number[];
       };
