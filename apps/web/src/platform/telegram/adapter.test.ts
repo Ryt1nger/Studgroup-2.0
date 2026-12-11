@@ -1,0 +1,95 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { startTelegram } from "./adapter";
+
+const sdk = vi.hoisted(() => ({
+  launch: vi.fn(),
+  init: vi.fn(),
+  restore: vi.fn(),
+  raw: vi.fn(),
+  themeMount: vi.fn(),
+  themeBind: vi.fn(),
+  themeMounted: vi.fn(),
+  themeUnmount: vi.fn(),
+  viewportMount:
+    vi.fn<(options: { timeout: number; signal: AbortSignal }) => Promise<void>>(),
+  viewportBind: vi.fn(),
+  ready: vi.fn(),
+}));
+
+vi.mock("@tma.js/sdk", () => ({
+  retrieveLaunchParams: sdk.launch,
+  init: sdk.init,
+  initData: { restore: sdk.restore, raw: sdk.raw },
+  themeParams: {
+    mount: sdk.themeMount,
+    bindCssVars: sdk.themeBind,
+    isMounted: sdk.themeMounted,
+    unmount: sdk.themeUnmount,
+  },
+  viewport: {
+    mount: sdk.viewportMount,
+    bindCssVars: sdk.viewportBind,
+  },
+  miniApp: { ready: sdk.ready },
+}));
+
+describe("Telegram host adapter", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    sdk.viewportMount.mockResolvedValue(undefined);
+    sdk.raw.mockReturnValue("synthetic-launch-proof");
+    sdk.themeMounted.mockReturnValue(true);
+  });
+
+  it("does not initialize the SDK in a normal browser", () => {
+    sdk.launch.mockImplementation(() => {
+      throw new Error("Missing launch parameters");
+    });
+    expect(startTelegram(vi.fn())).toBeUndefined();
+    expect(sdk.init).not.toHaveBeenCalled();
+  });
+
+  it("binds host state and disposes resources once", async () => {
+    const cleanup = vi.fn();
+    const unbindTheme = vi.fn();
+    const unbindViewport = vi.fn();
+    const disposeBrowser = vi.fn();
+    sdk.init.mockReturnValue(cleanup);
+    sdk.themeBind.mockReturnValue(unbindTheme);
+    sdk.viewportBind.mockReturnValue(unbindViewport);
+    const platform = startTelegram(disposeBrowser);
+    expect(platform?.kind).toBe("telegram");
+    await expect(platform?.ready).resolves.toBe("ready");
+    expect(platform?.getLaunchProof()).toBe("synthetic-launch-proof");
+    expect(sdk.ready).toHaveBeenCalledOnce();
+    expect(sdk.viewportBind).toHaveBeenCalledOnce();
+    platform?.dispose();
+    platform?.dispose();
+    expect(platform?.getLaunchProof()).toBeUndefined();
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(unbindTheme).toHaveBeenCalledOnce();
+    expect(unbindViewport).toHaveBeenCalledOnce();
+    expect(disposeBrowser).toHaveBeenCalledOnce();
+  });
+
+  it("reports a failed viewport mount instead of pretending success", async () => {
+    sdk.viewportMount.mockRejectedValue(new Error("Timeout"));
+    const platform = startTelegram(vi.fn());
+    await expect(platform?.ready).resolves.toBe("degraded");
+    expect(sdk.viewportBind).not.toHaveBeenCalled();
+    platform?.dispose();
+  });
+
+  it("cancels a pending mount during disposal", async () => {
+    sdk.viewportMount.mockImplementation(
+      ({ signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason));
+        }),
+    );
+    const platform = startTelegram(vi.fn());
+    platform?.dispose();
+    await expect(platform?.ready).resolves.toBe("degraded");
+    expect(sdk.viewportBind).not.toHaveBeenCalled();
+  });
+});
