@@ -54,8 +54,11 @@ Backend and frontend may work in parallel, but they must not invent conflicting 
 
 ## Registration baseline
 
-The first end-to-end feature is:
+The first end-to-end feature supports two paths:
 
-`Telegram → user identity → display name → group code → add bot to group → grant administrator rights → backend verification → completed registration`.
+- First member: `Telegram → identity → institution + academic group code → create academic group → add bot to group chat → grant rights → verify → active membership`.
+- Later member: `Telegram → identity → same institution + group code → find academic group → verify Telegram chat membership → active membership`.
 
-Use `telegram_user_id` as the stable Telegram identifier. Never use `username` as a permanent identity key.
+The academic-group key is `(institution_id, group_code)`. Group code alone is not globally unique and is not sufficient authorization. A later member receives shared group data only after backend verification that their `telegram_user_id` belongs to the linked Telegram chat.
+
+Use `telegram_user_id` as the stable Telegram identifier. Never use `username` as a permanent identity key. See `docs/REGISTRATION_FLOW.md`.
