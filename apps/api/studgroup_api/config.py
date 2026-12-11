@@ -1,3 +1,4 @@
+import re
 from typing import Literal, Self
 
 from pydantic import SecretStr, field_validator, model_validator
@@ -16,6 +17,9 @@ class Settings(BaseSettings):
 
     environment: Literal["local", "test", "staging", "production"] = "local"
     database_url: SecretStr = SecretStr("")
+    registration_test_enabled: bool = False
+    registration_test_signing_key: SecretStr | None = None
+    registration_test_origin: str = "https://testserver"
 
     @field_validator("database_url")
     @classmethod
@@ -41,4 +45,16 @@ class Settings(BaseSettings):
                 raise ValueError("Local/test database must be named studgroup_test")
         elif url.query.get("sslmode") != "verify-full":
             raise ValueError("Staging/production PostgreSQL requires sslmode=verify-full")
+        if self.registration_test_enabled:
+            key = self.registration_test_signing_key
+            if (
+                self.environment != "test"
+                or key is None
+                or not re.fullmatch(r"synthetic-[A-Za-z0-9_-]{32,128}", key.get_secret_value())
+                or not re.fullmatch(
+                    r"https://(?:testserver|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.test)(?::[0-9]{1,5})?",
+                    self.registration_test_origin,
+                )
+            ):
+                raise ValueError("Registration requires isolated synthetic test configuration")
         return self
