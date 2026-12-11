@@ -75,3 +75,15 @@ def normalize_display_name(value: str) -> str:
     if not 1 <= len(result) <= 80 or not any(category(c)[0] in "LNS" for c in result):
         raise RegistrationError(RegistrationCode.VALIDATION)
     return result
+
+@dataclass(frozen=True)
+class AuthSession:
+    id: UUID
+    user_id: UUID
+    token_digest: bytes
+    proof_digest: bytes
+    proof_valid_until: datetime
+    scope: str
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None

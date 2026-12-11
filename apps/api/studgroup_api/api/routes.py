@@ -30,4 +30,5 @@ def healthz() -> HealthResponse:
 )
 def readyz(request: Request) -> HealthResponse:
     ensure_ready(cast(ReadinessProbe, request.app.state.database))
+    ensure_ready(cast(ReadinessProbe, request.app.state.registration_store))
     return HealthResponse(status="ok")

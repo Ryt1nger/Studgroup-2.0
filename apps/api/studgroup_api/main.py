@@ -22,6 +22,7 @@ from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import RegistrationError
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.database import Database
+from studgroup_api.storage.ydb import YdbStore
 
 
 def application_path(scope: Scope) -> str:
@@ -49,17 +50,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             resolved_settings = settings if settings is not None else Settings()
             database = Database(resolved_settings)
+            try:
+                user_store = YdbStore(resolved_settings)
+            except Exception:
+                database.close()
+                raise
         except Exception as exc:
             emit_failure("api.startup_failed", exc)
             raise RuntimeError("API startup failed; see diagnostic event") from None
         app.state.database = database
+        app.state.registration_store = user_store
         app.state.settings = resolved_settings
         emit_event("api.started")
         try:
             yield
         finally:
             try:
-                database.close()
+                try:
+                    user_store.close()
+                finally:
+                    database.close()
             except Exception as exc:
                 emit_failure("api.shutdown_failed", exc)
                 raise RuntimeError("API shutdown failed; see diagnostic event") from None

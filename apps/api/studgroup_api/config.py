@@ -1,5 +1,6 @@
 import re
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,6 +18,10 @@ class Settings(BaseSettings):
 
     environment: Literal["local", "test", "staging", "production"] = "local"
     database_url: SecretStr = SecretStr("")
+    ydb_endpoint: str | None = None
+    ydb_database: str | None = None
+    ydb_access_token: SecretStr | None = None
+    ydb_ca_file: str | None = None
     registration_test_enabled: bool = False
     registration_test_signing_key: SecretStr | None = None
     registration_test_origin: str = "https://testserver"
@@ -45,6 +50,7 @@ class Settings(BaseSettings):
                 raise ValueError("Local/test database must be named studgroup_test")
         elif url.query.get("sslmode") != "verify-full":
             raise ValueError("Staging/production PostgreSQL requires sslmode=verify-full")
+        self.validate_ydb()
         if self.registration_test_enabled:
             key = self.registration_test_signing_key
             if (
@@ -58,3 +64,35 @@ class Settings(BaseSettings):
             ):
                 raise ValueError("Registration requires isolated synthetic test configuration")
         return self
+
+    def validate_ydb(self) -> None:
+        if self.ydb_endpoint is None and self.ydb_database is None:
+            if self.ydb_access_token is not None or self.ydb_ca_file is not None:
+                raise ValueError("Incomplete YDB configuration")
+            return
+        if not self.ydb_endpoint or not self.ydb_database:
+            raise ValueError("Incomplete YDB configuration")
+        try:
+            url = urlsplit(self.ydb_endpoint)
+            port = url.port
+        except ValueError:
+            raise ValueError("Invalid YDB endpoint") from None
+        if (
+            not url.hostname or port is None or url.username or url.password
+            or url.path or url.query or url.fragment
+            or not re.fullmatch(r"/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", self.ydb_database)
+        ):
+            raise ValueError("Invalid YDB endpoint or database")
+        if self.environment in {"local", "test"}:
+            if (
+                url.scheme != "grpc" or url.hostname not in {"localhost", "127.0.0.1", "::1", "ydb"}
+                or self.ydb_database != "/local"
+                or self.ydb_access_token is not None or self.ydb_ca_file is not None
+            ):
+                raise ValueError("Local/test YDB must use an isolated anonymous local database")
+        elif (
+            url.scheme != "grpcs" or self.ydb_database == "/local"
+            or self.ydb_access_token is None or not self.ydb_access_token.get_secret_value()
+            or url.hostname in {"localhost", "127.0.0.1", "::1", "ydb"}
+        ):
+            raise ValueError("Nonlocal YDB requires TLS and explicit credentials")

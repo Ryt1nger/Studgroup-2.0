@@ -22,7 +22,7 @@ from studgroup_api.domain.registration import (
     RegistrationState,
     RegistrationStep,
 )
-from studgroup_api.storage.database import Database
+from studgroup_api.domain.registration_store import RegistrationStore
 
 COOKIE = "__Host-sg_registration"
 CONTEXT_HEADER = "X-Registration-Session-ID"
@@ -150,7 +150,7 @@ def service(request: Request) -> RegistrationService:
     key = settings.registration_test_signing_key
     if key is None:
         raise RegistrationError(RegistrationCode.DISABLED)
-    return RegistrationService(cast(Database, request.app.state.database), key.get_secret_value())
+    return RegistrationService(cast(RegistrationStore, request.app.state.registration_store), key.get_secret_value())
 
 
 def cookie_token(request: Request) -> str | None:
