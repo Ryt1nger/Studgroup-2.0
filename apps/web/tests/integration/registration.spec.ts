@@ -74,11 +74,10 @@ test("Registration UI: Living Matter moves and reduced motion freezes", async ({
   await expect.poll(sample).not.toBe(first);
   await page.emulateMedia({ reducedMotion: "reduce" });
   // Media query change events are delivered asynchronously by the browser.
-  await page.evaluate(
-    () => new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-    }),
-  );
+  await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
   const stable = await sample();
   await page.waitForTimeout(180);
   expect(await sample()).toBe(stable);
@@ -87,7 +86,7 @@ test("Registration UI: Living Matter moves and reduced motion freezes", async ({
   await expect(canvas).toHaveCount(0);
 });
 
-test("Registration UI: previous account state is removed on context change and auth error", async ({
+test("Registration UI: clears stale account view", async ({
   page,
 }) => {
   await page.goto(fixture + "?restored&account-test");

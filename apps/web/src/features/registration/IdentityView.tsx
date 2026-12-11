@@ -44,9 +44,7 @@ export function IdentityView({
     case "auth-error":
       return (
         <RegistrationFrame>
-          <RegistrationStatus kind="error">
-            {state.message}
-          </RegistrationStatus>
+          <RegistrationStatus kind="error">{state.message}</RegistrationStatus>
           <TextAction onClick={onRetry}>Повторить</TextAction>
         </RegistrationFrame>
       );

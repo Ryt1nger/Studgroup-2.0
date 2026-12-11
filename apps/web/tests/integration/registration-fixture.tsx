@@ -1,5 +1,5 @@
 // Only served by Vite dev during test; never imported into the production entry.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { IdentityView } from "../../src/features/registration/IdentityView";
 import { LivingMatter } from "../../src/features/registration/ui/LivingMatter";
@@ -23,6 +23,8 @@ function Fixture() {
   const [saved, setSaved] = useState(params.has("restored") ? "Тест" : "");
   const [contextKey, setContextKey] = useState(0);
   const [authError, setAuthError] = useState(false);
+  const pending = useRef<number | undefined>(undefined);
+  const clearPending = () => window.clearTimeout(pending.current);
   if (state === "loading" && params.has("matter")) {
     return (
       <RegistrationFrame>
@@ -39,6 +41,7 @@ function Fixture() {
         <div>
           <button
             onClick={() => {
+              clearPending();
               setSaved("");
               setContextKey((value) => value + 1);
               setState("name");
@@ -46,7 +49,16 @@ function Fixture() {
           >
             Сменить тестовый аккаунт
           </button>
-          <button onClick={() => setAuthError(true)}>Ошибка входа</button>
+          <button
+            onClick={() => {
+              clearPending();
+              setSaved("");
+              setState("name");
+              setAuthError(true);
+            }}
+          >
+            Ошибка входа
+          </button>
         </div>
       )}
       <IdentityView
@@ -73,7 +85,7 @@ function Fixture() {
         onSubmit={(name) => {
           setSaved(name);
           setState("loading");
-          window.setTimeout(
+          pending.current = window.setTimeout(
             () => setState(params.has("error") ? "error" : "success"),
             350,
           );
