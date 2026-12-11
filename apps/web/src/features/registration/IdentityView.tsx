@@ -10,7 +10,7 @@ import {
 // contextKey is an ephemeral render key, never a credential or session token.
 export type IdentityViewState =
   | { kind: "loading" }
-  | { kind: "auth-error"; message: string }
+  | { kind: "auth-error"; message: string; retryable?: boolean }
   | {
       kind: "name";
       contextKey: number;
@@ -25,11 +25,13 @@ export function IdentityView({
   onSubmit,
   onRetry,
   onFeedback,
+  onLogout,
 }: {
   state: IdentityViewState;
   onSubmit: (name: string) => void;
   onRetry: () => void;
   onFeedback?: () => void;
+  onLogout?: () => void;
 }) {
   switch (state.kind) {
     case "loading":
@@ -45,7 +47,7 @@ export function IdentityView({
       return (
         <RegistrationFrame>
           <RegistrationStatus kind="error">{state.message}</RegistrationStatus>
-          <TextAction onClick={onRetry}>Повторить</TextAction>
+          {state.retryable !== false && <TextAction onClick={onRetry}>Повторить</TextAction>}
         </RegistrationFrame>
       );
     case "name":
@@ -63,6 +65,7 @@ export function IdentityView({
       return (
         <RegistrationFrame>
           <RegistrationStatus kind="success">Сохранено</RegistrationStatus>
+          {onLogout && <TextAction onClick={onLogout}>Выйти</TextAction>}
         </RegistrationFrame>
       );
   }

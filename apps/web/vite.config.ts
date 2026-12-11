@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -25,5 +26,9 @@ export default defineConfig(({ mode }) => {
       rewrite: (path: string) => path.replace(/^\/api/, ""),
     },
   };
-  return { plugins: [react()], server: { proxy }, preview: { proxy } };
+  const https = mode === "registration-test" ? {
+    key: readFileSync(process.env.SG_TEST_TLS_KEY || ""),
+    cert: readFileSync(process.env.SG_TEST_TLS_CERT || ""),
+  } : undefined;
+  return { plugins: [react()], server: { proxy, https, allowedHosts: mode === "registration-test" ? ["registration.test"] : undefined }, preview: { proxy } };
 });
