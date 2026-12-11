@@ -1,0 +1,71 @@
+name: Backend foundation
+on:
+  pull_request:
+    branches: [main, docs/architecture-baseline]
+    paths:
+      - 'apps/api/**'
+      - 'apps/worker/**'
+      - 'packages/contracts/**'
+      - 'infrastructure/compose.backend.yml'
+      - 'infrastructure/docker/backend.Dockerfile*'
+      - '.github/workflows/backend.yml'
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: studgroup
+          POSTGRES_DB: studgroup_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U studgroup -d studgroup_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      SG_ENVIRONMENT: test
+      SG_DATABASE_URL: postgresql+psycopg://studgroup@127.0.0.1:5432/studgroup_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned direct dependencies
+        run: pip install -e 'apps/api[dev]' -e apps/worker
+      - name: Ruff
+        run: ruff check --config apps/api/pyproject.toml apps/api apps/worker
+      - name: Strict type check
+        run: mypy --config-file apps/api/pyproject.toml apps/api/studgroup_api apps/worker/studgroup_worker
+      - name: Migration round trip
+        run: |
+          alembic -c apps/api/alembic.ini upgrade head
+          alembic -c apps/api/alembic.ini check
+          alembic -c apps/api/alembic.ini downgrade base
+          alembic -c apps/api/alembic.ini upgrade head
+          alembic -c apps/api/alembic.ini current
+      - name: API and PostgreSQL tests
+        run: pytest -q apps/api/tests
+      - name: OpenAPI contract
+        run: python -m studgroup_api.export_openapi --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-openapi
+          path: packages/contracts/openapi.json
+          if-no-files-found: error
+      - name: Docker smoke
+        run: |
+          docker compose -f infrastructure/compose.backend.yml up -d --build --wait
+          docker compose -f infrastructure/compose.backend.yml run --rm api alembic -c apps/api/alembic.ini upgrade head
+          curl --fail --silent http://127.0.0.1:8000/healthz | grep -Fx '{"status":"ok"}'
+          curl --fail --silent http://127.0.0.1:8000/readyz | grep -Fx '{"status":"ok"}'
+          docker compose -f infrastructure/compose.backend.yml ps
+      - name: Remove disposable CI containers
+        if: always()
+        run: docker compose -f infrastructure/compose.backend.yml down -v

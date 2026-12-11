@@ -1,0 +1,17 @@
+**
+!apps/
+!apps/api/
+!apps/api/**
+!apps/worker/
+!apps/worker/**
+**/.env
+**/.env.*
+**/.venv
+**/.venv/**
+**/__pycache__
+**/__pycache__/**
+**/*.egg-info
+**/*.egg-info/**
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
