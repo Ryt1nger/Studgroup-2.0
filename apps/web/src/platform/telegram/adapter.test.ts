@@ -73,10 +73,18 @@ describe("Telegram host adapter", () => {
 
   it("reports a failed viewport mount instead of pretending success", async () => {
     sdk.viewportMount.mockRejectedValue(new Error("Timeout"));
+    const cleanup = vi.fn();
+    const unbindTheme = vi.fn();
+    sdk.init.mockReturnValue(cleanup);
+    sdk.themeBind.mockReturnValue(unbindTheme);
     const platform = startTelegram(vi.fn());
     await expect(platform?.ready).resolves.toBe("degraded");
     expect(sdk.viewportBind).not.toHaveBeenCalled();
+    expect(platform?.getLaunchProof()).toBeUndefined();
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(unbindTheme).toHaveBeenCalledOnce();
     platform?.dispose();
+    expect(cleanup).toHaveBeenCalledOnce();
   });
 
   it("does not bind a viewport that resolves after disposal", async () => {

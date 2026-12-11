@@ -55,4 +55,20 @@ describe("API transport", () => {
       kind: "network",
     });
   });
+  it("preserves validated server error details and correlation ID", async () => {
+    const error = { code: "dependency_unavailable", message: "Database unavailable", request_id: "request-1" };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ error }), { status: 503, headers: { "X-Request-ID": "request-1" } }));
+    const api = createApiClient(base, fetcher, () => true);
+    await expect(api.request({ path: "readyz", decode })).rejects.toMatchObject({ kind: "http", status: 503, serverError: error, requestId: "request-1" });
+  });
+
+  it("ignores malformed and inconsistent error envelopes", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 3 } }), { status: 500, headers: { "X-Request-ID": "known" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "test", message: "test", request_id: "different" } }), { status: 500, headers: { "X-Request-ID": "known" } }));
+    const api = createApiClient(base, fetcher, () => true);
+    for (let i = 0; i < 2; i++) {
+      await expect(api.request({ path: "test", decode })).rejects.toMatchObject({ kind: "http", status: 500, serverError: undefined, requestId: "known" });
+    }
+  });
 });

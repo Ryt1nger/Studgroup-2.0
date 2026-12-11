@@ -42,7 +42,6 @@ function Foundation({ platform }: { platform: Platform }) {
   return (
     <section>
       <h1>StudGroup 2.0</h1>
-      <p>Технический каркас приложения.</p>
       {status === "loading" && (
         <AsyncState
           state={{ kind: "loading" }}
@@ -58,9 +57,6 @@ function Foundation({ platform }: { platform: Platform }) {
         >
           {() => null}
         </AsyncState>
-      )}
-      {status === "ready" && (
-        <p>Интерфейс готов. Авторизация ещё не подключена.</p>
       )}
     </section>
   );

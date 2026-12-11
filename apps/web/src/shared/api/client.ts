@@ -1,3 +1,15 @@
+import type { components } from "./generated";
+
+export type ServerError = components["schemas"]["ErrorDetail"];
+
+function decodeServerError(value: unknown): ServerError | undefined {
+  if (!value || typeof value !== "object" || !("error" in value)) return;
+  const detail = value.error;
+  if (!detail || typeof detail !== "object") return;
+  if (!("code" in detail) || typeof detail.code !== "string" || !("message" in detail) || typeof detail.message !== "string" || !("request_id" in detail) || typeof detail.request_id !== "string") return;
+  return { code: detail.code, message: detail.message, request_id: detail.request_id };
+}
+
 export type ApiFailureKind =
   | "offline"
   | "network"
@@ -9,6 +21,8 @@ export class ApiFailure extends Error {
   constructor(
     public readonly kind: ApiFailureKind,
     public readonly status?: number,
+    public readonly serverError?: ServerError,
+    public readonly requestId?: string,
   ) {
     super(kind);
     this.name = "ApiFailure";
@@ -21,7 +35,7 @@ export interface ApiRequest<T> {
   readonly body?: unknown;
   readonly headers?: HeadersInit;
   readonly signal?: AbortSignal;
-  // A generated contract adapter supplies validation once OpenAPI is available.
+  // Operation adapters decode untrusted response data against generated types.
   readonly decode: (data: unknown) => T;
 }
 
@@ -79,7 +93,18 @@ export function createApiClient(
               : "offline",
         );
       }
-      if (!response.ok) throw new ApiFailure("http", response.status);
+      const requestId = response.headers.get("X-Request-ID") ?? undefined;
+      if (!response.ok) {
+        let detail: ServerError | undefined;
+        try {
+          detail = decodeServerError(await response.json());
+        } catch {
+          if (request.signal?.aborted) throw new ApiFailure("aborted");
+          // Non-JSON proxy errors have no server envelope. Never expose raw body.
+        }
+        if (detail && requestId && detail.request_id !== requestId) detail = undefined;
+        throw new ApiFailure("http", response.status, detail, requestId ?? detail?.request_id);
+      }
       try {
         const data: unknown =
           response.status === 204 ? undefined : await response.json();
@@ -87,6 +112,9 @@ export function createApiClient(
       } catch {
         throw new ApiFailure(
           request.signal?.aborted ? "aborted" : "invalid-response",
+          response.status,
+          undefined,
+          requestId,
         );
       }
     },

@@ -4,3 +4,5 @@ coverage
 playwright-report
 test-results
 package-lock.json
+
+src/shared/api/generated.ts

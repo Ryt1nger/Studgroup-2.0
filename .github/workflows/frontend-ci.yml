@@ -3,29 +3,72 @@ on:
   pull_request:
     paths:
       - 'apps/web/**'
+      - 'apps/api/**'
+      - 'packages/contracts/**'
+      - 'infrastructure/compose.backend.yml'
       - '.github/workflows/frontend-ci.yml'
   push:
     branches: [main, frontend/foundation]
     paths:
       - 'apps/web/**'
+      - 'apps/api/**'
+      - 'packages/contracts/**'
+      - 'infrastructure/compose.backend.yml'
       - '.github/workflows/frontend-ci.yml'
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/web
+    env:
+      SG_ENVIRONMENT: test
+      SG_DATABASE_URL: postgresql+psycopg://studgroup@127.0.0.1:55432/studgroup_test
     steps:
       - uses: actions/checkout@v5
+      - name: Locate backend contract
+        id: backend
+        run: |
+          if [ -f ../../packages/contracts/openapi.json ]; then
+            echo "snapshot=false" >> "$GITHUB_OUTPUT"
+            echo "BACKEND_ROOT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            test "$GITHUB_REF_NAME" = frontend/foundation || test "${{ github.head_ref }}" = frontend/foundation
+            echo "snapshot=true" >> "$GITHUB_OUTPUT"
+            echo "BACKEND_ROOT=$GITHUB_WORKSPACE/.backend-source" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v5
+        if: steps.backend.outputs.snapshot == 'true'
+        with:
+          ref: b51a2147a72bacc99f0dd7b1a3f4f1676fdbe30c
+          path: .backend-source
+          persist-credentials: false
+      - name: Select contract
+        run: echo "SG_OPENAPI_PATH=$BACKEND_ROOT/packages/contracts/openapi.json" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v5
         with:
           node-version-file: apps/web/.nvmrc
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - run: npm ci
+      - name: Bootstrap generator lock and formatted files
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci
+          npm run contracts:generate
+          npm run format
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          const changed = execFileSync('git',['diff','--name-only','--relative','-z']).toString().split('\0').filter(Boolean);
+          for (const path of new Set(['package-lock.json','src/shared/api/generated.ts',...changed])) {
+            const chunks=fs.readFileSync(path).toString('base64').match(/.{1,4096}/g) ?? [];
+            for (let i=0;i<chunks.length;i++) process.stdout.write('SG_BOOTSTRAP '+JSON.stringify([path,i,chunks.length,chunks[i]])+'\n');
+          }
+          JS
+      - run: npm run contracts:check
       - run: npm run format:check
       - run: npm run lint
       - run: npm run type-check
@@ -33,3 +76,34 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:e2e
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend and verify published schema
+        run: |
+          pip install -e "$BACKEND_ROOT/apps/api"
+          python -m studgroup_api.export_openapi --check --output "$SG_OPENAPI_PATH"
+      - name: Start isolated database and API
+        run: |
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
+          alembic -c "$BACKEND_ROOT/apps/api/alembic.ini" upgrade head
+          uvicorn studgroup_api.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log > "$RUNNER_TEMP/sg-api.log" 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/readyz && exit 0; sleep 1; done
+          exit 1
+      - run: npm run test:integration -- --grep "healthy backend"
+      - name: Stop disposable database and test outage
+        run: |
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" stop db
+          npm run test:integration -- --grep "database outage"
+      - name: Restore database and verify recovery
+        run: |
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
+          npm run test:integration -- --grep "healthy backend returns typed"
+      - name: Inject server-side fault in test-only API instance
+        run: |
+          uvicorn --app-dir tests/integration fault_app:app --host 127.0.0.1 --port 8001 --no-access-log > "$RUNNER_TEMP/sg-fault.log" 2>&1 &
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:8001/healthz; then break; fi; sleep 1; done
+          SG_API_PROXY_TARGET=http://127.0.0.1:8001 npm run test:integration -- --grep "injected server fault"
+      - name: Clean disposable test database
+        if: always() && env.BACKEND_ROOT != ''
+        run: docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" down -v

@@ -22,11 +22,23 @@ export function startTelegram(
   let unbindViewport: (() => void) | undefined;
   let disposed = false;
   let initialized = false;
+  let proofRestored = false;
+  let sdkReleased = false;
+  const releaseSdk = () => {
+    if (sdkReleased) return;
+    sdkReleased = true;
+    proofRestored = false;
+    unbindViewport?.();
+    unbindTheme?.();
+    if (initialized && themeParams.isMounted()) themeParams.unmount();
+    cleanup?.();
+  };
   const ready = (async (): Promise<"ready" | "degraded"> => {
     try {
       cleanup = init();
       initialized = true;
       initData.restore();
+      proofRestored = true;
       themeParams.mount();
       unbindTheme = themeParams.bindCssVars();
       miniApp.ready();
@@ -37,6 +49,7 @@ export function startTelegram(
       unbindViewport = viewport.bindCssVars();
       return "ready";
     } catch {
+      releaseSdk();
       return "degraded";
     }
   })();
@@ -44,14 +57,11 @@ export function startTelegram(
     kind: "telegram",
     ready,
     getLaunchProof: () =>
-      initialized && !disposed ? initData.raw() : undefined,
+      proofRestored && !disposed ? initData.raw() : undefined,
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      unbindViewport?.();
-      unbindTheme?.();
-      if (themeParams.isMounted()) themeParams.unmount();
-      cleanup?.();
+      releaseSdk();
       disposeViewport();
     },
   };

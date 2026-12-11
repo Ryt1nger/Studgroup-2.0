@@ -7,9 +7,7 @@ test("foundation opens without auth or external calls", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "StudGroup 2.0" }),
   ).toBeVisible();
-  await expect(
-    page.getByText("Интерфейс готов. Авторизация ещё не подключена."),
-  ).toBeVisible();
+  await expect(page.getByRole("status")).toHaveCount(0);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,

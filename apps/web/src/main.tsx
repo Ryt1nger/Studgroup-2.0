@@ -9,7 +9,18 @@ const root = document.getElementById("root");
 if (!root) throw new Error("Missing root element");
 
 const platform = startPlatform();
-createRoot(root).render(
+const reactRoot = createRoot(root);
+const dispose = () => {
+  window.removeEventListener("pagehide", onPageHide);
+  reactRoot.unmount();
+  platform.dispose();
+};
+const onPageHide = (event: PageTransitionEvent) => {
+  if (!event.persisted) dispose();
+};
+window.addEventListener("pagehide", onPageHide);
+import.meta.hot?.dispose(dispose);
+reactRoot.render(
   <StrictMode>
     <App platform={platform} />
   </StrictMode>,
