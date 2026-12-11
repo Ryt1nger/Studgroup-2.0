@@ -3,5 +3,6 @@ export interface Platform {
   readonly kind: "browser" | "telegram";
   readonly ready: Promise<"ready" | "degraded">;
   getLaunchProof(): string | undefined;
+  hapticFeedback?(): void;
   dispose(): void;
 }

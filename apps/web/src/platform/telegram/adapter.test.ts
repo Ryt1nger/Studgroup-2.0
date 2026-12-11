@@ -13,6 +13,7 @@ const sdk = vi.hoisted(() => ({
   viewportMount: vi.fn<(options: { timeout: number }) => Promise<void>>(),
   viewportBind: vi.fn(),
   ready: vi.fn(),
+  haptic: vi.fn(),
 }));
 
 vi.mock("@tma.js/sdk", () => ({
@@ -30,6 +31,7 @@ vi.mock("@tma.js/sdk", () => ({
     bindCssVars: sdk.viewportBind,
   },
   miniApp: { ready: sdk.ready },
+  hapticFeedback: { impactOccurred: { ifAvailable: sdk.haptic } },
 }));
 
 describe("Telegram host adapter", () => {
@@ -69,6 +71,20 @@ describe("Telegram host adapter", () => {
     expect(unbindTheme).toHaveBeenCalledOnce();
     expect(unbindViewport).toHaveBeenCalledOnce();
     expect(disposeBrowser).toHaveBeenCalledOnce();
+  });
+
+  it("uses optional haptics only while the host is active", async () => {
+    const platform = startTelegram(vi.fn());
+    await expect(platform?.ready).resolves.toBe("ready");
+    platform?.hapticFeedback?.();
+    expect(sdk.haptic).toHaveBeenCalledWith("light");
+    sdk.haptic.mockImplementationOnce(() => {
+      throw new Error("Unsupported host");
+    });
+    expect(() => platform?.hapticFeedback?.()).not.toThrow();
+    platform?.dispose();
+    platform?.hapticFeedback?.();
+    expect(sdk.haptic).toHaveBeenCalledTimes(2);
   });
 
   it("reports a failed viewport mount instead of pretending success", async () => {

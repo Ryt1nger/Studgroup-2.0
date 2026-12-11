@@ -44,8 +44,19 @@ jobs:
       - run: npm run type-check
       - run: npm test
       - run: npm run build
+      - run: node scripts/check-production.mjs dist
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:e2e
+      - run: npm run test:integration -- --grep "Registration UI"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registration-ui-evidence
+          path: |
+            apps/web/test-results/**/*.png
+            apps/web/test-results/**/*.webm
+            apps/web/test-results/**/living-matter-performance.json
+          if-no-files-found: ignore
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -59,6 +70,19 @@ jobs:
           python -m pip check
           python "$BACKEND_ROOT/apps/api/check_lock.py" --dev
           python -m studgroup_api.export_openapi --check --output "$BACKEND_ROOT/packages/contracts/openapi.json"
+      - name: Read immutable reviewed gateway and Dockerfile
+        working-directory: .
+        run: |
+          mkdir -p "$RUNNER_TEMP/sg-gateway-context"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/sg-gateway-context"
+          gateway_sha=6de12d192c5b0161e1cd8308b2033a7a4742af19
+          git fetch --no-tags origin "$gateway_sha"
+          for path in infrastructure/render/staging_gateway.py infrastructure/docker/staging.Dockerfile infrastructure/docker/staging.Dockerfile.dockerignore; do
+            mkdir -p "$RUNNER_TEMP/sg-gateway-context/$(dirname "$path")"
+            git show "$gateway_sha:$path" > "$RUNNER_TEMP/sg-gateway-context/$path"
+            test "$(git hash-object "$RUNNER_TEMP/sg-gateway-context/$path")" = "$(git rev-parse "$gateway_sha:$path")"
+          done
+          echo "SG_GATEWAY_SOURCE=$RUNNER_TEMP/sg-gateway-context/infrastructure/render/staging_gateway.py" >> "$GITHUB_ENV"
       - name: Start isolated database and API
         run: |
           docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
@@ -69,6 +93,60 @@ jobs:
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/readyz && exit 0; sleep 1; done
           exit 1
       - run: npm run test:integration -- --grep "healthy backend|Telegram SDK"
+      - name: Build actual staging delivery image and isolated test assets
+        run: |
+          docker build -t sg-fe-acceptance:ci -f "$RUNNER_TEMP/sg-gateway-context/infrastructure/docker/staging.Dockerfile" "$RUNNER_TEMP/sg-gateway-context"
+          docker run --rm --entrypoint python sg-fe-acceptance:ci -c 'from pathlib import Path; files=list(Path("/app/web").rglob("*")); assert not any(p.name=="registration-live.html" for p in files); forbidden=["identity-profile-test-v1","syntheticLaunch","test_consent","Согласен на тест","/auth/telegram"]; assert not any(s.encode() in p.read_bytes() for p in files if p.is_file() for s in forbidden)'
+          export SG_TEST_ASSET_DIR="$RUNNER_TEMP/sg-gateway-assets"
+          npx vite build --config vite.registration-test.config.ts --mode registration-test
+          chmod -R a+rX "$SG_TEST_ASSET_DIR"
+      - name: Registration acceptance over actual gateway and TLS
+        run: |
+          export SG_REGISTRATION_TEST_ENABLED=true
+          export SG_REGISTRATION_TEST_SIGNING_KEY=synthetic-$(openssl rand -hex 32)
+          echo "::add-mask::$SG_REGISTRATION_TEST_SIGNING_KEY"
+          export SG_REGISTRATION_TEST_ORIGIN=https://studgroup.test:8443
+          tls="$RUNNER_TEMP/sg-gateway-tls"
+          mkdir -p "$tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=studgroup.test -addext subjectAltName=DNS:studgroup.test -keyout "$tls/key.pem" -out "$tls/cert.pem" 2>/dev/null
+          chmod 755 "$tls"
+          chmod 644 "$tls/"*.pem
+          start_gateway() {
+            docker run -d --name sg-fe-gateway-ci --network studgroup-fe-ci_default \
+              -p 127.0.0.1:8443:8443 -e SG_ENVIRONMENT=test \
+              -e SG_DATABASE_URL=postgresql+psycopg://studgroup@db:5432/studgroup_test \
+              -e SG_REGISTRATION_TEST_ENABLED -e SG_REGISTRATION_TEST_SIGNING_KEY -e SG_REGISTRATION_TEST_ORIGIN \
+              --mount "type=bind,src=$tls,dst=/test-tls,readonly" "$@" \
+              sg-fe-acceptance:ci uvicorn staging_gateway:create_gateway --factory --host 0.0.0.0 --port 8443 --ssl-keyfile /test-tls/key.pem --ssl-certfile /test-tls/cert.pem --no-access-log
+            for i in $(seq 1 30); do
+              if curl --noproxy '*' --cacert "$tls/cert.pem" --resolve studgroup.test:8443:127.0.0.1 -fsS https://studgroup.test:8443/api/readyz; then return; fi
+              sleep 1
+            done
+            return 1
+          }
+          mkdir -p "$RUNNER_TEMP/registration-evidence"
+          start_gateway
+          npx playwright test --config playwright.registration.config.ts --grep "production build"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker rm -f sg-fe-gateway-ci
+          start_gateway --mount "type=bind,src=$RUNNER_TEMP/sg-gateway-assets,dst=/app/web,readonly"
+          npx playwright test --config playwright.registration.config.ts --grep-invert "database outage|production build"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" stop db
+          npx playwright test --config playwright.registration.config.ts --grep "database outage"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
+          docker rm -f sg-fe-gateway-ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registration-api-evidence
+          path: |
+            ${{ runner.temp }}/registration-evidence/**/*.png
+            ${{ runner.temp }}/registration-evidence/**/*.webm
+            apps/web/test-results/**/*.png
+            apps/web/test-results/**/*.webm
+          if-no-files-found: ignore
       - name: Stop disposable database and test outage
         run: |
           docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" stop db
@@ -88,9 +166,15 @@ jobs:
       - name: Stop isolated API processes
         if: always()
         run: |
-          for pid_file in "$RUNNER_TEMP/sg-api.pid" "$RUNNER_TEMP/sg-fault.pid"; do
+          for pid_file in "$RUNNER_TEMP/sg-api.pid" "$RUNNER_TEMP/sg-fault.pid" "$RUNNER_TEMP/sg-registration.pid"; do
             if [ -f "$pid_file" ]; then kill "$(cat "$pid_file")" || true; fi
           done
+      - name: Clean isolated gateway and TLS material
+        if: always()
+        run: |
+          docker rm -f sg-fe-gateway-ci 2>/dev/null || true
+          docker image rm sg-fe-acceptance:ci 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/sg-gateway-tls" "$RUNNER_TEMP/sg-gateway-assets" "$RUNNER_TEMP/sg-gateway-context"
       - name: Clean disposable test database
         if: always()
         run: docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" down -v
