@@ -384,3 +384,7 @@ The browser harness is a coordination proposal, not a claim that frontend
 has implemented or passed it. The backend ASGI gateway tests are independent
 of the future browser acceptance. No frontend or live infrastructure changes
 are part of SG-BE-002.1.
+
+## 10. SG-BE-002.3 — approved storage replacement
+
+Architecture approval at 7ac561189709bf7b5663256d0b22d44a9a4cdce0 supersedes all PostgreSQL-specific registration storage, migration, locking and test infrastructure descriptions above. The public routes, DTOs, session/consent/security behavior and generated OpenAPI remain unchanged. The four logical entities and digest guards now belong exclusively to YDB; see YDB_USER_STORAGE_PROPOSAL.md and YDB_USER_STORAGE_RUNBOOK.md. Readiness requires PostgreSQL and YDB, and the isolated HTTPS harness must start both, initialize the YDB schema separately, and never enable registration in staging. No old PostgreSQL registration tables, fallback or dual-write. The prior 0002 revision was not applied to persistent environments per owner/infra confirmation and is removed before merge; the remaining Alembic head is 0001_foundation.
