@@ -1,0 +1,15 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; background: var(--sg-background); color: var(--sg-text); }
+a { color: var(--sg-accent); }
+button, input { font: inherit; }
+button, a { min-block-size: var(--sg-target); }
+button { cursor: pointer; }
+:focus-visible { outline: var(--sg-focus-width) solid var(--sg-accent); outline-offset: 3px; }
+.app-shell {
+  block-size: min(var(--sg-visible-height, 100dvh), var(--tg-viewport-height, 100dvh));
+  overflow: auto;
+  padding: calc(var(--sg-space) + var(--sg-safe-top)) calc(var(--sg-space) + var(--sg-safe-right)) calc(var(--sg-space) + var(--sg-safe-bottom)) calc(var(--sg-space) + var(--sg-safe-left));
+  overflow-wrap: anywhere;
+}
+.app-shell header { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sg-space); }
+.app-shell main { min-inline-size: 0; }
