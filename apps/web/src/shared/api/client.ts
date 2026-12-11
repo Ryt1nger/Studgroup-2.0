@@ -6,8 +6,20 @@ function decodeServerError(value: unknown): ServerError | undefined {
   if (!value || typeof value !== "object" || !("error" in value)) return;
   const detail = value.error;
   if (!detail || typeof detail !== "object") return;
-  if (!("code" in detail) || typeof detail.code !== "string" || !("message" in detail) || typeof detail.message !== "string" || !("request_id" in detail) || typeof detail.request_id !== "string") return;
-  return { code: detail.code, message: detail.message, request_id: detail.request_id };
+  if (
+    !("code" in detail) ||
+    typeof detail.code !== "string" ||
+    !("message" in detail) ||
+    typeof detail.message !== "string" ||
+    !("request_id" in detail) ||
+    typeof detail.request_id !== "string"
+  )
+    return;
+  return {
+    code: detail.code,
+    message: detail.message,
+    request_id: detail.request_id,
+  };
 }
 
 export type ApiFailureKind =
@@ -102,8 +114,14 @@ export function createApiClient(
           if (request.signal?.aborted) throw new ApiFailure("aborted");
           // Non-JSON proxy errors have no server envelope. Never expose raw body.
         }
-        if (detail && requestId && detail.request_id !== requestId) detail = undefined;
-        throw new ApiFailure("http", response.status, detail, requestId ?? detail?.request_id);
+        if (detail && requestId && detail.request_id !== requestId)
+          detail = undefined;
+        throw new ApiFailure(
+          "http",
+          response.status,
+          detail,
+          requestId ?? detail?.request_id,
+        );
       }
       try {
         const data: unknown =
