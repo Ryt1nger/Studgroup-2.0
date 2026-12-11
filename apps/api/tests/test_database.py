@@ -1,7 +1,6 @@
 import os
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from studgroup_api.config import Settings
@@ -11,7 +10,8 @@ from studgroup_api.storage.database import Database
 pytestmark = pytest.mark.integration
 
 
-def test_live_postgres_and_transaction() -> None:
+@pytest.mark.anyio
+async def test_live_postgres_and_transaction(client_factory) -> None:
     if not os.getenv("SG_DATABASE_URL"):
         pytest.skip("Set SG_DATABASE_URL for isolated PostgreSQL integration tests")
     settings = Settings(environment="test")
@@ -25,8 +25,8 @@ def test_live_postgres_and_transaction() -> None:
             raise RuntimeError("intentional rollback")
         with database.transaction() as session:
             assert session.execute(text("SELECT to_regclass('pg_temp.sg_rollback_probe')")).scalar_one() is None
-        with TestClient(create_app(settings)) as client:
-            response = client.get("/readyz")
+        async with client_factory(create_app(settings)) as client:
+            response = await client.get("/readyz")
             assert response.status_code == 200
             assert response.json() == {"status": "ok"}
     finally:

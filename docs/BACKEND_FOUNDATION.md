@@ -35,7 +35,10 @@ Do not use `down -v` unless deliberately deleting this disposable test volume.
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -e 'apps/api[dev]' -e apps/worker
+python -m pip install --no-deps -r apps/api/requirements-dev.lock
+python -m pip install --no-build-isolation --no-deps -e 'apps/api[dev]' -e apps/worker
+python -m pip check
+python apps/api/check_lock.py --dev
 docker compose -f infrastructure/compose.backend.yml up -d db
 export SG_ENVIRONMENT=test
 export SG_DATABASE_URL=postgresql+psycopg://studgroup@127.0.0.1:55432/studgroup_test
@@ -51,8 +54,15 @@ uvicorn studgroup_api.main:create_app --factory --no-access-log
 Worker: `python -m studgroup_worker.main`. It waits for SIGTERM/SIGINT; no
 jobs or integrations are started. PostgreSQL integration tests are skipped if
 the DSN is not set; CI always sets it. Run the above checks from the root.
-Direct dependencies are pinned in pyproject.toml; transitive dependency lock
-and image digest pinning are not included in this foundation.
+Runtime and build dependencies are exactly pinned in apps/api/requirements.lock;
+requirements-dev.lock extends it with test/lint/type-check tools. Docker uses the
+runtime lock; CI and native development use the dev lock. Install in a fresh
+virtual environment. No dependency resolution or isolated build downloads during
+installation; pip check and check_lock.py verify versions and dependency closure.
+When changing dependencies, resolve in a fresh environment against pyproject.toml,
+review the complete pins (including platform markers and extras), update both
+lock files and run full CI. These are version locks, not wheel hash locks;
+Python/base-image digest pinning is outside scope. Linux Python 3.12 is the CI target.
 
 ## Configuration
 
@@ -80,7 +90,17 @@ in X-Request-ID; client correlation IDs are not trusted. Error envelope:
 Other stable codes: not_found, method_not_allowed, validation_error, http_error,
 internal_error. No raw validation inputs, exception text or request payloads.
 Structured logs contain event, timestamp, request ID, known route, status and
-duration. Disable raw Uvicorn access logs as shown above.
+duration. Server failures (500/503 and startup/shutdown) produce a separate ERROR
+record with a fixed error category and innermost application module/function/line
+when available. No raw exception messages, exception class names, source text,
+locals, chained tracebacks, headers, body, raw URLs, SQL parameters or DSNs are
+included. Lifecycle failures are re-raised with generic messages. Driver/pool and
+raw Uvicorn access logging are disabled at application startup; keep --no-access-log
+for server startup as well. This is a safe logging API, not a sanitizer for arbitrary
+future third-party logs; future adapters must use the same policy. Regression tests
+exercise synthetic private data across actual ASGI requests and failure events.
+HTTPX ASGITransport runs with explicit app lifespan in tests, avoiding deprecated
+Starlette TestClient imports. Docker smoke still exercises real HTTP.
 
 Export the contract as documented in packages/contracts/README.md. Changes
 to API shape require review before frontend integration. CI checks the export,

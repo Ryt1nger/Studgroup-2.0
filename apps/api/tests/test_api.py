@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi.testclient import TestClient
+import pytest
 from pydantic import SecretStr
 
 from studgroup_api.config import Settings
@@ -14,13 +14,14 @@ def offline_settings() -> Settings:
     )
 
 
-def test_liveness_and_unavailable_database() -> None:
-    with TestClient(create_app(offline_settings())) as client:
-        health = client.get("/healthz", headers={"X-Request-ID": "untrusted"})
+@pytest.mark.anyio
+async def test_liveness_and_unavailable_database(client_factory) -> None:
+    async with client_factory(create_app(offline_settings())) as client:
+        health = await client.get("/healthz", headers={"X-Request-ID": "untrusted"})
         assert health.status_code == 200
         assert health.json() == {"status": "ok"}
         UUID(health.headers["X-Request-ID"])
-        ready = client.get("/readyz")
+        ready = await client.get("/readyz")
         assert ready.status_code == 503
         assert ready.json() == {
             "error": {
@@ -32,21 +33,22 @@ def test_liveness_and_unavailable_database() -> None:
         assert ready.headers["X-Request-ID"] != health.headers["X-Request-ID"]
 
 
-def test_safe_errors_and_openapi() -> None:
+@pytest.mark.anyio
+async def test_safe_errors_and_openapi(client_factory) -> None:
     app = create_app(offline_settings())
 
     @app.get("/test-only")
     def test_route(value: int) -> int:
         raise RuntimeError("sensitive-example")
 
-    with TestClient(app) as client:
-        assert client.get("/openapi.json").status_code == 200
-        assert client.get("/docs").status_code == 200
+    async with client_factory(app) as client:
+        assert (await client.get("/openapi.json")).status_code == 200
+        assert (await client.get("/docs")).status_code == 200
         for response, code, status in (
-            (client.get("/missing?secret=hidden"), "not_found", 404),
-            (client.post("/healthz"), "method_not_allowed", 405),
-            (client.get("/test-only?value=hidden"), "validation_error", 422),
-            (client.get("/test-only?value=1"), "internal_error", 500),
+            (await client.get("/missing?secret=hidden"), "not_found", 404),
+            (await client.post("/healthz"), "method_not_allowed", 405),
+            (await client.get("/test-only?value=hidden"), "validation_error", 422),
+            (await client.get("/test-only?value=1"), "internal_error", 500),
         ):
             assert response.status_code == status
             assert response.json()["error"]["code"] == code

@@ -12,7 +12,7 @@ from studgroup_api.api.errors import error_response, request_id
 from studgroup_api.api.routes import router
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
-from studgroup_api.observability import configure_logging, emit_event
+from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.database import Database
 
 
@@ -20,13 +20,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging()
-        database = Database(settings if settings is not None else Settings())
+        try:
+            database = Database(settings if settings is not None else Settings())
+        except Exception as exc:
+            emit_failure("api.startup_failed", exc)
+            raise RuntimeError("API startup failed; see diagnostic event") from None
         app.state.database = database
         emit_event("api.started")
         try:
             yield
         finally:
-            database.close()
+            try:
+                database.close()
+            except Exception as exc:
+                emit_failure("api.shutdown_failed", exc)
+                raise RuntimeError("API shutdown failed; see diagnostic event") from None
             emit_event("api.stopped")
 
     app = FastAPI(title="StudGroup API", version="0.1.0", lifespan=lifespan)
@@ -34,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(DependencyUnavailable)
     async def unavailable(request: Request, exc: DependencyUnavailable) -> JSONResponse:
+        emit_failure("http.server_error", exc, request_id=request_id(request), status=503)
         return error_response(request, 503, "dependency_unavailable", "Database unavailable")
 
     @app.exception_handler(RequestValidationError)
@@ -46,6 +55,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             404: ("not_found", "Resource not found"),
             405: ("method_not_allowed", "Method not allowed"),
         }.get(exc.status_code, ("http_error", "Request failed"))
+        if exc.status_code >= 500:
+            emit_failure("http.server_error", exc, request_id=request_id(request), status=exc.status_code)
         headers = {
             key: value
             for key, value in (exc.headers or {}).items()
@@ -62,7 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         started = perf_counter()
         try:
             response = await call_next(request)
-        except Exception:
+        except Exception as exc:
+            emit_failure("http.server_error", exc, request_id=request_id(request), status=500)
             # Do not serialize exception text or stack frames into public logs/responses.
             response = error_response(request, 500, "internal_error", "Internal server error")
         rid = request_id(request)

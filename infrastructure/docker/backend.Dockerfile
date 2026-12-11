@@ -3,7 +3,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY apps/api /app/apps/api
 COPY apps/worker /app/apps/worker
-RUN pip install --no-cache-dir /app/apps/api /app/apps/worker \
+RUN python -m pip install --no-cache-dir --no-deps -r /app/apps/api/requirements.lock \
+    && python -m pip install --no-cache-dir --no-build-isolation --no-deps /app/apps/api /app/apps/worker \
+    && python -m pip check \
+    && python /app/apps/api/check_lock.py \
     && useradd --uid 10001 --create-home appuser
 USER appuser
 EXPOSE 8000
