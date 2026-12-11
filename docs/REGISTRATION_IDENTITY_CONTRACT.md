@@ -1,12 +1,10 @@
 # SG-BE-002 — Registration: Identity & Profile
 ## API contract proposal (awaiting architecture approval)
 
-Status: **DRAFT — not implemented, not approved**. Base main: `b22765d38438438e0b1c611055a9cea3b6c5badf`.
-This is the first review checkpoint requested in SG-BE-002. The machine-readable
+Status: **ARCHITECTURE APPROVED with mandatory context isolation (SG-BE-002 review)**. Implementation follows in this PR. Base main: `b22765d38438438e0b1c611055a9cea3b6c5badf`.
+This records the accepted contract and the mandatory review clarifications. The machine-readable
 proposal is [registration-identity.openapi.json](../packages/contracts/proposals/registration-identity.openapi.json).
-It describes only the proposed new operations. The active generated
-`packages/contracts/openapi.json` is unchanged and remains the source of truth
-for implemented endpoints. Do not generate frontend production clients from this proposal.
+It describes the new operations; the generated active OpenAPI remains the source of truth for implemented endpoints. Coordinate frontend generation against the implementation SHA.
 
 ## 1. Scope and legal gate
 
@@ -75,6 +73,7 @@ All three state-returning operations use the same RegistrationState DTO:
 ```json
 {
   "user_id": "00000000-0000-4000-8000-000000000001",
+  "registration_session_id": "00000000-0000-4000-8000-000000000003",
   "display_name": null,
   "next_step": "display_name",
   "registration_complete": false,
@@ -87,7 +86,7 @@ After saving the name, display_name contains normalized text and next_step
 becomes academic_group; registration_complete stays false. The academic_group
 value indicates the next future step, not an implemented endpoint.
 user_id is the internal UUID, not Telegram ID. Do not return Telegram profile,
-username, chat, bot, proof digest or secret. Expiry is an RFC 3339 UTC timestamp.
+username, chat, bot, proof digest or secret. Expiry is an RFC 3339 UTC timestamp. registration_session_id is the public auth_sessions.id, not the registration progress PK and not a credential.
 No input user_id on state/profile/logout; ownership comes only from the session.
 
 PUT body:
@@ -130,6 +129,7 @@ New status/code mapping (same meanings in all operations):
 | 403 | test_consent_required | Explicit test consent rejected or unsupported; do not send data again before acceptance |
 | 403 | origin_not_allowed | Unsafe request not from approved origin; no mutation |
 | 409 | telegram_init_data_replayed | Proof already consumed without matching active session; reopen Telegram, no silent fallback to another account |
+| 409 | session_context_mismatch | Missing, malformed, duplicate or different X-Registration-Session-ID with a known cookie; clear only this tab's in-memory state and reopen Mini App; no cookie change, data or mutation |
 | 413 | request_too_large | Body exceeds cap |
 | 415 | unsupported_media_type | Body is not JSON |
 | 422 | validation_error | Malformed DTO / invalid name, same safe Foundation envelope |
@@ -137,10 +137,7 @@ New status/code mapping (same meanings in all operations):
 | 503 | dependency_unavailable | Database unavailable; retry when ready |
 | 500 | internal_error | Unexpected error; show safe message and request ID |
 
-Existing 404/405 behavior remains unchanged. DELETE is idempotent: unknown,
-missing, expired or revoked cookie does not disclose account existence; clear
-cookie and return 200. Database failure during revocation is 503 (not a fake
-success); client may retry. The new cookie is emitted only after commit.
+Existing 404/405 behavior remains unchanged. DELETE is idempotent: a missing/unknown cookie returns 200 without Set-Cookie; a known cookie requires its matching context even if expired/revoked, and then revokes/clears it with 200. No clearing of an unknown or mismatched context. Database failure during revocation is 503 (not a fake success); client may retry. Cookie issuance/clearing follows commit. A simultaneous browser cookie replacement can still cause loss of a session due to response ordering; the context check prevents account mixing, and the client must reopen rather than fall back.
 
 ## 3. Telegram verification and replay policy
 
@@ -170,18 +167,14 @@ https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
   This makes reorderings, equivalent percent encodings, hex-case changes
   and alternate wire representations share the same replay identity.
 - One verified proof may create at most one session across all processes.
-  Enforce uniqueness in PostgreSQL, not an in-memory cache; keep consumed
-  proof digest until the proof is no longer acceptable, even if session revoked.
+  Enforce uniqueness in PostgreSQL, not an in-memory cache; retain consumed proof digest even after revocation/expiry. No purge is implemented in this slice. Any later cleanup must retain it at least through proof_valid_until (inclusive) and account for in-flight transactions.
   Verify signature, age, consent and origin on every exchange, including retries.
-- A repeat with the same already-active, matching session cookie may return its
-  current state (200, same session, no new token, no expiry extension). This is
+- A repeat with the same already-active, matching session cookie and independently verified current proof may return its current state (200, same session, no new token, no expiry extension). If a context header is supplied it must match the cookie's known session; otherwise 409. This is
   an authenticated read, not a second authentication using initData.
   All other reuse returns 409 and no user data or new cookie. A response lost
   before the browser receives its cookie requires a fresh Telegram launch proof.
 - New proof for the same Telegram ID finds the existing internal UUID and
-  registration progress. Different valid proof may establish a new session;
-  revoke the old incoming cookie session in the same transaction, including
-  account switches; do not revoke unrelated devices' sessions.
+  registration progress. Different valid proof may establish a new session. If the caller explicitly supplies the old matching session context, revoke that incoming session in the same transaction, including account switches. A fresh launch with no context may replace the shared browser cookie only after fresh valid proof; do not revoke another tab's session without its matching context. Unrelated sessions expire normally. Explicit mismatched context never revokes or replaces a cookie.
   Do not silently use an existing unrelated cookie when a new proof fails.
 
 ## 4. Session design and frontend boundary
@@ -195,15 +188,10 @@ no sliding renewal. Cookie `__Host-sg_registration`: Secure, HttpOnly,
 SameSite=Lax, Path=/, no Domain, Max-Age=86400, never in URLs or localStorage.
 Use an HTTPS test transport and an allowlisted origin; no insecure cookie
 fallback. DELETE clears it with identical attributes and Max-Age=0.
-Session validation, ownership and permission are enforced server-side;
-expired/revoked/unknown tokens never authorize a request. Serialize mutations
+Session validation, ownership and permission are enforced server-side; expired/revoked/unknown tokens never authorize a request. GET state, PUT profile and DELETE session require X-Registration-Session-ID with a known cookie. This public UUID is returned by successful auth; it is not sufficient for authorization. Compare cookie-derived session ID before returning data or mutating anything. A missing, malformed, duplicate or mismatched context with a known cookie returns 409 session_context_mismatch, with no Set-Cookie or state mutation. With no valid/known cookie, state/profile return 401; logout is idempotent as above. POST auth always verifies proof and consent; an optional header identifies the prior tab context (a supplied header must match a known cookie; without a known cookie return 409 if supplied). Serialize mutations
 against the session row so revocation and write cannot race past one another.
 
-A new Mini App launch must exchange its own fresh signed initData before
-displaying any saved profile; never show previous-account state on a failed
-exchange. For a known ongoing launch, authenticated GET supports reload/resume;
-a new proof restores progress even after session expiry. If a browser loses
-its cookie or the launch proof is stale, reopen Mini App for a fresh proof.
+A new Mini App instance must exchange its own fresh signed initData before displaying any saved profile; cookie-only bootstrap is forbidden. Keep the returned context ID in instance memory, never shared localStorage, never infer it from the cookie or a different tab, and send it on each subsequent protected request. For a known running instance, GET with the matching context supports resume. A reload that loses instance memory is a new bootstrap: exchange fresh proof, or reopen Mini App if stale, replayed or cookie lost. On 409 mismatch/401 invalid session, discard only local instance state and prompt reopen; do not issue logout for the other tab or automatically retry with its context. New valid proof for a different account restores only that account's state. Concurrent requests already admitted under the old cookie can complete for that old context; frontend must ignore late responses after its instance changes context. Never show previous-account state on a failed exchange.
 Existing frontend foundation uses credentials: same-origin. A same-origin
 API proxy/hosting arrangement is assumed by this proposal. Embedded Telegram
 Web clients may block third-party cookies; real WebView/browser compatibility,
@@ -285,7 +273,7 @@ the frontend owner; backend must not edit frontend files or disable that CI.
 Plan the integration/PR order with the architecture and frontend chats.
 Do not declare full CI green until relevant checks actually pass.
 
-## 7. Decisions to approve before coding
+## 7. Approved decisions and integration gates
 
 1. Routes, DTOs and limited registration-only scope, including logout.
 2. Same-origin HttpOnly cookie, 24-hour absolute session, 5-minute proof age,
@@ -298,6 +286,4 @@ Do not declare full CI green until relevant checks actually pass.
 6. Frontend contract regeneration coordination and live cookie compatibility
    validation as separate gates.
 
-This checkpoint is documentation only. Do not merge as a finished feature.
-Implementation, migration, active OpenAPI update and feature tests follow
-explicit architecture approval of this proposal.
+Architecture review approved this contract with the session-context amendments above. Implementation, migration, active OpenAPI and feature tests are required before merge; frontend regeneration remains coordinated.

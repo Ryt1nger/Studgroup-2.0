@@ -1,11 +1,11 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "StudGroup SG-BE-002 — PROPOSAL ONLY",
-    "version": "0.1.0-draft.1",
-    "description": "Unapproved proposed new operations only. Active Foundation contract remains unchanged."
+    "title": "StudGroup SG-BE-002 — approved design",
+    "version": "0.1.0-design.2",
+    "description": "Architecture-approved design with mandatory session-context isolation; implementation generated OpenAPI is authoritative."
   },
-  "x-status": "draft-awaiting-architecture-approval",
+  "x-status": "architecture-approved-design",
   "paths": {
     "/auth/telegram": {
       "post": {
@@ -116,7 +116,7 @@
             ]
           },
           "409": {
-            "description": "Proof already consumed without matching active session",
+            "description": "Proof replay or session context mismatch",
             "headers": {
               "X-Request-ID": {
                 "description": "Server generated request ID; same as error.request_id for errors.",
@@ -141,7 +141,8 @@
               }
             },
             "x-error-codes": [
-              "telegram_init_data_replayed"
+              "telegram_init_data_replayed",
+              "session_context_mismatch"
             ]
           },
           "413": {
@@ -290,7 +291,19 @@
               "dependency_unavailable"
             ]
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Registration-Session-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional previous instance context; supplied context must match a known cookie."
+          }
+        ]
       }
     },
     "/registration/state": {
@@ -358,6 +371,35 @@
               "session_invalid"
             ]
           },
+          "409": {
+            "description": "Cookie and registration session context do not match",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "session_context_mismatch"
+            ]
+          },
           "500": {
             "description": "Unexpected server error",
             "headers": {
@@ -417,7 +459,19 @@
               "dependency_unavailable"
             ]
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Registration-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Required with a known cookie; mismatch/missing/malformed/duplicate -> 409. Logout with no known cookie is idempotent."
+          }
+        ]
       }
     },
     "/registration/profile": {
@@ -524,6 +578,35 @@
               "origin_not_allowed"
             ]
           },
+          "409": {
+            "description": "Cookie and registration session context do not match",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "session_context_mismatch"
+            ]
+          },
           "413": {
             "description": "Request body exceeds 32 KiB",
             "headers": {
@@ -670,7 +753,19 @@
               "dependency_unavailable"
             ]
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Registration-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Required with a known cookie; mismatch/missing/malformed/duplicate -> 409. Logout with no known cookie is idempotent."
+          }
+        ]
       }
     },
     "/auth/session": {
@@ -685,7 +780,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Session revoked or absent; cookie cleared",
+            "description": "Matching session revoked and cleared; unknown/absent cookie returns ok without Set-Cookie",
             "headers": {
               "X-Request-ID": {
                 "description": "Server generated request ID; same as error.request_id for errors.",
@@ -743,6 +838,35 @@
             },
             "x-error-codes": [
               "origin_not_allowed"
+            ]
+          },
+          "409": {
+            "description": "Cookie and registration session context do not match",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "session_context_mismatch"
             ]
           },
           "500": {
@@ -804,7 +928,19 @@
               "dependency_unavailable"
             ]
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Registration-Session-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Required with a known cookie; mismatch/missing/malformed/duplicate -> 409. Logout with no known cookie is idempotent."
+          }
+        ]
       }
     }
   },
@@ -959,6 +1095,11 @@
             "type": "string",
             "format": "date-time",
             "description": "Absolute UTC expiry."
+          },
+          "registration_session_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Public context identifier, not a credential."
           }
         },
         "required": [
@@ -967,7 +1108,8 @@
           "next_step",
           "registration_complete",
           "access_scope",
-          "session_expires_at"
+          "session_expires_at",
+          "registration_session_id"
         ],
         "additionalProperties": false
       }
