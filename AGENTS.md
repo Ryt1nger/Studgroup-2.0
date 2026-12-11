@@ -8,7 +8,8 @@ Before changing code, read:
 
 1. `README.md`
 2. `docs/DEVELOPMENT_RULES.md`
-3. Any more specific `AGENTS.md` in the directory being changed.
+3. `docs/ARCHITECTURE.md` and `docs/REGISTRATION_FLOW.md`
+4. Any more specific `AGENTS.md` in the directory being changed.
 
 ## Mandatory operating rules
 
@@ -54,7 +55,7 @@ Backend and frontend may work in parallel, but they must not invent conflicting 
 
 ## Registration baseline
 
-The first end-to-end feature supports two paths:
+The first end-to-end feature supports two paths. RANEPA is the sole supported institution at launch; one linked chat per academic group; student is the only student-facing role. Both paths require applicable separate legal consents and verified connection of the student's own university account before full access. No live integration without approval. Screen order follows approved designs.
 
 - First member: `Telegram → identity → institution + academic group code → create academic group → add bot to group chat → grant rights → verify → active membership`.
 - Later member: `Telegram → identity → same institution + group code → find academic group → verify Telegram chat membership → active membership`.

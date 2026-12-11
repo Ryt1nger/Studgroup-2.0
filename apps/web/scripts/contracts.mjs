@@ -4,9 +4,7 @@ import { pathToFileURL } from "node:url";
 import process from "node:process";
 import openapiTS, { astToString } from "openapi-typescript";
 
-const source = resolve(
-  process.env.SG_OPENAPI_PATH || "../../packages/contracts/openapi.json",
-);
+const source = resolve("../../packages/contracts/openapi.json");
 const output = resolve("src/shared/api/generated.ts");
 const ast = await openapiTS(pathToFileURL(source));
 const result =

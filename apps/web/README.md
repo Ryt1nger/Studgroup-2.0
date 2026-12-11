@@ -25,7 +25,7 @@ All browser API calls use same-origin /api/. Vite dev and preview proxy strip /a
 
 ## API contracts
 
-The backend owns packages/contracts/openapi.json. Run npm run contracts:generate after an approved contract change; commit generated.ts. npm run contracts:check compares exact deterministic generator output and fails on drift. The optional SG_OPENAPI_PATH points to an explicit read-only contract for isolated pre-merge verification; the default is the repository contract. The CI pre-merge snapshot is pinned to PR #4's published SHA only while main lacks the backend. Remove this checkout after the dependency PRs are merged. API operation wrappers use generated types plus runtime decoders. HTTP errors preserve validated error.code, error.message, error.request_id and the correlation header; malformed envelopes are not exposed. Network, offline, cancellation and invalid response remain distinct. No automatic retry of mutations.
+The backend owns packages/contracts/openapi.json. Run npm run contracts:generate after an approved contract change; commit generated.ts. npm run contracts:check compares exact deterministic generator output and fails on drift. Contract generation and CI use only the shared contract in this checkout; synchronize with main before working on contract-dependent changes. API operation wrappers use generated types plus runtime decoders. HTTP errors preserve validated error.code, error.message, error.request_id and the correlation header; malformed envelopes are not exposed. Network, offline, cancellation and invalid response remain distinct. No automatic retry of mutations.
 
 ## Structure
 

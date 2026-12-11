@@ -4,14 +4,16 @@ on:
     paths:
       - 'apps/web/**'
       - 'apps/api/**'
+      - 'apps/worker/**'
       - 'packages/contracts/**'
       - 'infrastructure/compose.backend.yml'
       - '.github/workflows/frontend-ci.yml'
   push:
-    branches: [main, frontend/foundation]
+    branches: [main]
     paths:
       - 'apps/web/**'
       - 'apps/api/**'
+      - 'apps/worker/**'
       - 'packages/contracts/**'
       - 'infrastructure/compose.backend.yml'
       - '.github/workflows/frontend-ci.yml'
@@ -25,30 +27,11 @@ jobs:
       run:
         working-directory: apps/web
     env:
-      PR_HEAD: ${{ github.head_ref }}
+      BACKEND_ROOT: ${{ github.workspace }}
       SG_ENVIRONMENT: test
       SG_DATABASE_URL: postgresql+psycopg://studgroup@127.0.0.1:55432/studgroup_test
     steps:
       - uses: actions/checkout@v5
-      - name: Locate backend contract
-        id: backend
-        run: |
-          if [ -f ../../packages/contracts/openapi.json ]; then
-            echo "snapshot=false" >> "$GITHUB_OUTPUT"
-            echo "BACKEND_ROOT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-          else
-            test "$GITHUB_REF_NAME" = frontend/foundation || test "$PR_HEAD" = frontend/foundation
-            echo "snapshot=true" >> "$GITHUB_OUTPUT"
-            echo "BACKEND_ROOT=$GITHUB_WORKSPACE/.backend-source" >> "$GITHUB_ENV"
-          fi
-      - uses: actions/checkout@v5
-        if: steps.backend.outputs.snapshot == 'true'
-        with:
-          ref: ccee9f2a62507723596d1f0a1e31cc0fe9751297
-          path: .backend-source
-          persist-credentials: false
-      - name: Select contract
-        run: echo "SG_OPENAPI_PATH=$BACKEND_ROOT/packages/contracts/openapi.json" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v5
         with:
           node-version-file: apps/web/.nvmrc
@@ -75,7 +58,7 @@ jobs:
           python -m pip install --no-deps --no-build-isolation -e "$BACKEND_ROOT/apps/api[dev]" -e "$BACKEND_ROOT/apps/worker"
           python -m pip check
           python "$BACKEND_ROOT/apps/api/check_lock.py" --dev
-          python -m studgroup_api.export_openapi --check --output "$SG_OPENAPI_PATH"
+          python -m studgroup_api.export_openapi --check --output "$BACKEND_ROOT/packages/contracts/openapi.json"
       - name: Start isolated database and API
         run: |
           docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
@@ -109,5 +92,5 @@ jobs:
             if [ -f "$pid_file" ]; then kill "$(cat "$pid_file")" || true; fi
           done
       - name: Clean disposable test database
-        if: always() && env.BACKEND_ROOT != ''
+        if: always()
         run: docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" down -v
