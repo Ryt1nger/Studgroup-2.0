@@ -62,14 +62,12 @@ describe("API transport", () => {
       message: "Database unavailable",
       request_id: "request-1",
     };
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ error }), {
-          status: 503,
-          headers: { "X-Request-ID": "request-1" },
-        }),
-      );
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ error }), {
+        status: 503,
+        headers: { "X-Request-ID": "request-1" },
+      }),
+    );
     const api = createApiClient(base, fetcher, () => true);
     const pending = api.request({ path: "readyz", decode });
     await expect(pending).rejects.toMatchObject({

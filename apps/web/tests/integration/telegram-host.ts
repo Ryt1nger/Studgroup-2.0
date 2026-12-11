@@ -3,7 +3,7 @@ import { startTelegram } from "../../src/platform/telegram/adapter";
 
 export async function exerciseTelegramHost() {
   const calls: string[] = [];
-  const theme = { bg_color: "#112233", text_color: "#ffffff" };
+  const theme = { bg_color: "#112233", text_color: "#ffffff" } as const;
   const insets = { left: 0, top: 12, right: 0, bottom: 8 };
   const proof = new URLSearchParams({
     user: JSON.stringify({ id: 1, first_name: "Synthetic" }),
