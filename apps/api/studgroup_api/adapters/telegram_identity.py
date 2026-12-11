@@ -30,6 +30,10 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def reject_constant(_: str) -> object:
+    raise invalid()
+
+
 def ensure_fresh(proof: VerifiedProof, now: datetime) -> None:
     if now > proof.valid_until or proof.auth_date > now + timedelta(
         seconds=PROOF_FUTURE_TOLERANCE_SECONDS
@@ -71,7 +75,9 @@ def verify_init_data(raw: str, signing_key: str, now: datetime) -> VerifiedProof
             raise invalid()
         auth_date = datetime.fromtimestamp(int(date_text), UTC)
         valid_until = auth_date + timedelta(seconds=PROOF_MAX_AGE_SECONDS)
-        user = json.loads(fields["user"], object_pairs_hook=unique_object)
+        user = json.loads(
+            fields["user"], object_pairs_hook=unique_object, parse_constant=reject_constant,
+        )
         if not isinstance(user, dict):
             raise invalid()
         telegram_id = user.get("id")

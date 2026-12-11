@@ -5,7 +5,8 @@ from hashlib import sha256
 from secrets import token_urlsafe
 from uuid import UUID, uuid4
 
-from sqlalchemy.exc import InterfaceError, OperationalError, TimeoutError as DatabaseTimeout
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as DatabaseTimeout
 
 from studgroup_api.adapters.telegram_identity import ensure_fresh, verify_init_data
 from studgroup_api.domain.health import DependencyUnavailable

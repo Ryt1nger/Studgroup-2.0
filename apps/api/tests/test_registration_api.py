@@ -11,6 +11,7 @@ import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import func, select, text
+from test_registration_domain import TEST_KEY, proof_fields, signed
 
 from studgroup_api.api.registration import COOKIE, CONTEXT_HEADER
 from studgroup_api.config import Settings
@@ -23,8 +24,6 @@ from studgroup_api.storage.registration_models import (
     TelegramAccount,
     User,
 )
-
-from test_registration_domain import TEST_KEY, proof_fields, signed
 
 ORIGIN = "https://testserver"
 CONSENT = {"version": "identity-profile-test-v1", "accepted": True}
@@ -273,3 +272,53 @@ async def test_privacy_and_revocation_race(live_app, caplog, monkeypatch) -> Non
     logs = stream.getvalue() + caplog.text
     for secret in (raw, TEST_KEY, token, name, str(user_id), state["user_id"], state["registration_session_id"], "synthetic-private-name"):
         assert secret not in logs
+
+@pytest.mark.integration
+@pytest.mark.anyio
+async def test_rollback_does_not_consume_proof_or_create_identity(live_app, monkeypatch) -> None:
+    from studgroup_api.storage.registration import RegistrationRepository
+
+    user_id = (1 << 51) + int(uuid4().hex[:10], 16)
+    raw = launch(user_id)
+    original = RegistrationRepository.add_session
+
+    def fail_after_flush(repo, auth):
+        original(repo, auth)
+        raise RuntimeError("synthetic transaction failure")
+
+    monkeypatch.setattr(RegistrationRepository, "add_session", fail_after_flush)
+    async with client_for(live_app) as c:
+        check_error(await c.post("/auth/telegram", json=payload(raw)), 500, "internal_error")
+        db: Database = live_app.state.database
+        with db.transaction() as session:
+            assert session.get(TelegramAccount, user_id) is None
+        monkeypatch.setattr(RegistrationRepository, "add_session", original)
+        result = await login(c, raw)
+        assert result["next_step"] == "display_name"
+
+
+@pytest.mark.integration
+@pytest.mark.anyio
+async def test_context_header_failures_do_not_clear_or_revoke(live_app) -> None:
+    user_id = (1 << 51) + int(uuid4().hex[:10], 16)
+    raw = launch(user_id)
+    async with client_for(live_app) as c:
+        state = await login(c, raw)
+        token = c.cookies.get(COOKIE)
+        for supplied in (None, "not-a-uuid", str(uuid4())):
+            headers = {} if supplied is None else {CONTEXT_HEADER: supplied}
+            check_error(await c.get("/registration/state", headers=headers), 409, "session_context_mismatch")
+            check_error(await c.delete("/auth/session", headers=headers), 409, "session_context_mismatch")
+        duplicate = [
+            ("Origin", ORIGIN),
+            (CONTEXT_HEADER, state["registration_session_id"]),
+            (CONTEXT_HEADER, str(uuid4())),
+        ]
+        check_error(await c.get("/registration/state", headers=duplicate), 409, "session_context_mismatch")
+        check_error(await c.delete("/auth/session", headers=duplicate), 409, "session_context_mismatch")
+        assert c.cookies.get(COOKIE) == token
+        assert (await c.get("/registration/state", headers=context(state))).json() == state
+        # The same valid proof can bootstrap a fresh instance, but only with its matching cookie.
+        assert (await c.post("/auth/telegram", json=payload(raw))).json() == state
+        check_error(await c.post("/auth/telegram", json=payload(launch(user_id, age=301))), 401, "telegram_init_data_expired")
+        assert c.cookies.get(COOKIE) == token

@@ -1,3 +1,4 @@
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, Literal, cast
@@ -107,7 +108,7 @@ class RegistrationRoute(APIRoute):
 
         async def handler(request: Request) -> Response:
             settings = gate(request)
-            if request.url.scheme != "https" or (
+            if f"{request.url.scheme}://{request.url.netloc}" != settings.registration_test_origin or (
                 request.method != "GET"
                 and request.headers.getlist("origin") != [settings.registration_test_origin]
             ):
@@ -154,8 +155,6 @@ def service(request: Request) -> RegistrationService:
 
 def cookie_token(request: Request) -> str | None:
     # Do not let duplicate cookie names silently select another session.
-    import re
-
     tokens: list[str] = []
     for header in request.headers.getlist("cookie"):
         for part in header.split(";"):

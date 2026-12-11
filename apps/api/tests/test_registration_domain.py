@@ -66,7 +66,7 @@ def test_time_window(offset, accepted) -> None:
 @pytest.mark.parametrize("user", [
     '{"id":0}', '{"id":-1}', '{"id":4503599627370496}',
     '{"id":true}', '{"id":"123"}', '{"id":1.0}', '{"id":1,"id":2}',
-    '{"username":"synthetic"}', '[]', '{bad',
+    '{"username":"synthetic"}', '[]', '{bad', '{"id":1,"name":NaN}',
 ])
 def test_invalid_signed_identity(user) -> None:
     with pytest.raises(RegistrationError) as exc:
