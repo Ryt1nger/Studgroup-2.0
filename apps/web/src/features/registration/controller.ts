@@ -105,7 +105,11 @@ export function createRegistrationController(
       return;
     }
     if (logoutContext) {
-      emit({ kind: "auth-error", message: "Не удалось выйти. " + message(error), retryable: true });
+      emit({
+        kind: "auth-error",
+        message: "Не удалось выйти. " + message(error),
+        retryable: true,
+      });
     } else if (prior && view.kind === "name") render(prior, message(error));
     else {
       // Hide all profile fields while state is unverified.
@@ -166,7 +170,8 @@ export function createRegistrationController(
       }
     },
     editName(name: string) {
-      if (!stopped && confirmed && view.kind === "name" && !view.submitting) draft = name;
+      if (!stopped && confirmed && view.kind === "name" && !view.submitting)
+        draft = name;
     },
     async save(name: string) {
       if (stopped || active || !confirmed || view.kind !== "name") return;

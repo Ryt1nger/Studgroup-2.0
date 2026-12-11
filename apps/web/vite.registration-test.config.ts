@@ -7,7 +7,9 @@ import react from "@vitejs/plugin-react";
 export default defineConfig(({ mode }) => {
   const outDir = process.env.SG_TEST_ASSET_DIR;
   if (mode !== "registration-test" || !outDir || !outDir.startsWith("/")) {
-    throw new Error("An isolated registration test output directory is required");
+    throw new Error(
+      "An isolated registration test output directory is required",
+    );
   }
   return {
     plugins: [react()],

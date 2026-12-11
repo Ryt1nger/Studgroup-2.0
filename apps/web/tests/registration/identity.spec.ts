@@ -166,19 +166,25 @@ test("real backend: database outage returns 503 without profile", async ({
   await expect(page.getByRole("textbox")).toHaveCount(0);
 });
 
-test("real backend: draft survives foreground verification without submission", async ({ page }) => {
+test("real backend: draft survives foreground verification without submission", async ({
+  page,
+}) => {
   await launch(page, proof(id()));
   const field = page.getByRole("textbox", { name: "Имя" });
   await field.fill("  Черновик  ");
-  const revalidated = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === "/api/registration/state"
+  const revalidated = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/registration/state",
   );
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   expect((await revalidated).status()).toBe(200);
   await expect(field).toHaveValue("  Черновик  ");
 });
 
-test("real backend: failed logout stays hidden until explicit retry", async ({ page, context }) => {
+test("real backend: failed logout stays hidden until explicit retry", async ({
+  page,
+  context,
+}) => {
   await launch(page, proof(id()));
   await page.getByRole("textbox", { name: "Имя" }).fill("Тест выхода");
   await page.getByRole("button", { name: "Продолжить" }).click();
@@ -193,10 +199,15 @@ test("real backend: failed logout stays hidden until explicit retry", async ({ p
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await page.getByRole("button", { name: "Повторить" }).click();
   await expect(page.getByRole("alert")).toContainText("Вы вышли");
-  expect((await context.cookies()).find((c) => c.name === "__Host-sg_registration")).toBeUndefined();
+  expect(
+    (await context.cookies()).find((c) => c.name === "__Host-sg_registration"),
+  ).toBeUndefined();
 });
 
-test("real backend: retry logout cannot revoke a replacement account", async ({ page, context }) => {
+test("real backend: retry logout cannot revoke a replacement account", async ({
+  page,
+  context,
+}) => {
   await launch(page, proof(id()));
   await page.getByRole("textbox", { name: "Имя" }).fill("Старый профиль");
   await page.getByRole("button", { name: "Продолжить" }).click();
@@ -216,10 +227,13 @@ test("real backend: retry logout cannot revoke a replacement account", async ({ 
   await expect(other.getByRole("status")).toHaveText("Сохранено");
 });
 
-test("production build: no synthetic authorization even with launch parameters", async ({ page }) => {
+test("production build: no synthetic authorization even with launch parameters", async ({
+  page,
+}) => {
   const calls: string[] = [];
   page.on("request", (req) => {
-    if (new URL(req.url()).pathname.startsWith("/api/")) calls.push(req.method());
+    if (new URL(req.url()).pathname.startsWith("/api/"))
+      calls.push(req.method());
   });
   const params = new URLSearchParams({
     tgWebAppData: proof(id()),
@@ -228,8 +242,12 @@ test("production build: no synthetic authorization even with launch parameters",
     tgWebAppPlatform: "android",
   });
   await page.goto("/#" + params.toString());
-  await expect(page.getByRole("alert")).toContainText("Регистрация пока недоступна");
-  await expect(page.getByRole("button", { name: "Согласен на тест" })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText(
+    "Регистрация пока недоступна",
+  );
+  await expect(
+    page.getByRole("button", { name: "Согласен на тест" }),
+  ).toHaveCount(0);
   await expect(page.getByRole("textbox")).toHaveCount(0);
   expect(calls).toEqual([]);
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
