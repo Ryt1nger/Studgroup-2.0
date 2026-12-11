@@ -1,0 +1,78 @@
+name: Staging delivery smoke
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/contracts/**'
+      - 'infrastructure/**'
+      - '.github/workflows/staging-delivery.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'packages/contracts/**'
+      - 'infrastructure/**'
+      - '.github/workflows/staging-delivery.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Build deployable image
+        run: docker build -f infrastructure/docker/staging.Dockerfile -t studgroup-staging:ci .
+      - name: Start disposable database and gateway
+        run: |
+          docker compose -p studgroup-staging-ci -f infrastructure/compose.backend.yml up -d --wait db
+          docker run -d --name sg-staging-gateway --network studgroup-staging-ci_default \
+            -p 127.0.0.1:10000:10000 \
+            -e SG_ENVIRONMENT=test \
+            -e SG_DATABASE_URL=postgresql+psycopg://studgroup@db:5432/studgroup_test \
+            studgroup-staging:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:10000/api/readyz; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify same-origin routing and SPA
+        run: |
+          python - <<'PY'
+          import json, urllib.request, urllib.error
+          origin = "http://127.0.0.1:10000"
+          def get(path, accept="application/json"):
+              req = urllib.request.Request(origin + path, headers={"Accept": accept})
+              try:
+                  return urllib.request.urlopen(req, timeout=5)
+              except urllib.error.HTTPError as error:
+                  return error
+          for path in ("/api/healthz", "/api/readyz"):
+              with get(path) as r:
+                  assert r.status == 200 and json.load(r) == {"status": "ok"}
+                  assert r.headers.get("X-Request-ID")
+          with get("/", "text/html") as r:
+              html = r.read()
+              assert r.status == 200 and b'id="root"' in html
+              assert r.headers.get("Cache-Control") == "no-store"
+          with get("/registration-resume", "text/html") as r:
+              assert r.status == 200 and r.read() == html
+          with get("/assets/missing.js", "text/html") as r:
+              assert r.status == 404
+          with get("/api/missing", "text/html") as r:
+              assert r.status == 404
+              body = json.load(r)
+              assert body["error"]["code"] == "not_found"
+              assert body["error"]["request_id"] == r.headers["X-Request-ID"]
+          print("Same-origin smoke passed")
+          PY
+      - name: Stop disposable DB and verify readiness
+        run: |
+          docker compose -p studgroup-staging-ci -f infrastructure/compose.backend.yml stop db
+          test "$(curl -s -o /tmp/sg-readiness.json -w '%{http_code}' http://127.0.0.1:10000/api/readyz)" = 503
+          curl -fsS http://127.0.0.1:10000/api/healthz
+      - name: Clean test containers
+        if: always()
+        run: |
+          docker rm -f sg-staging-gateway 2>/dev/null || true
+          docker compose -p studgroup-staging-ci -f infrastructure/compose.backend.yml down -v
