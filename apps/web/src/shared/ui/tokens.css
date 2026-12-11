@@ -7,8 +7,32 @@
   --sg-space: 1rem;
   --sg-focus-width: 2px;
   --sg-target: 44px;
-  --sg-safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-viewport-safe-area-inset-top, 0px)) + var(--tg-viewport-content-safe-area-inset-top, 0px));
-  --sg-safe-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-viewport-safe-area-inset-bottom, 0px)) + var(--tg-viewport-content-safe-area-inset-bottom, 0px));
-  --sg-safe-left: calc(max(env(safe-area-inset-left, 0px), var(--tg-viewport-safe-area-inset-left, 0px)) + var(--tg-viewport-content-safe-area-inset-left, 0px));
-  --sg-safe-right: calc(max(env(safe-area-inset-right, 0px), var(--tg-viewport-safe-area-inset-right, 0px)) + var(--tg-viewport-content-safe-area-inset-right, 0px));
+  --sg-safe-top: calc(
+    max(
+        env(safe-area-inset-top, 0px),
+        var(--tg-viewport-safe-area-inset-top, 0px)
+      ) +
+      var(--tg-viewport-content-safe-area-inset-top, 0px)
+  );
+  --sg-safe-bottom: calc(
+    max(
+        env(safe-area-inset-bottom, 0px),
+        var(--tg-viewport-safe-area-inset-bottom, 0px)
+      ) +
+      var(--tg-viewport-content-safe-area-inset-bottom, 0px)
+  );
+  --sg-safe-left: calc(
+    max(
+        env(safe-area-inset-left, 0px),
+        var(--tg-viewport-safe-area-inset-left, 0px)
+      ) +
+      var(--tg-viewport-content-safe-area-inset-left, 0px)
+  );
+  --sg-safe-right: calc(
+    max(
+        env(safe-area-inset-right, 0px),
+        var(--tg-viewport-safe-area-inset-right, 0px)
+      ) +
+      var(--tg-viewport-content-safe-area-inset-right, 0px)
+  );
 }

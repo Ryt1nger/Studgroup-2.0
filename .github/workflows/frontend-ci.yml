@@ -5,7 +5,7 @@ on:
       - 'apps/web/**'
       - '.github/workflows/frontend-ci.yml'
   push:
-    branches: [frontend/foundation]
+    branches: [main, frontend/foundation]
     paths:
       - 'apps/web/**'
       - '.github/workflows/frontend-ci.yml'
@@ -19,32 +19,13 @@ jobs:
       run:
         working-directory: apps/web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version-file: apps/web/.nvmrc
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install --no-audit --no-fund
-          fi
-      - name: Bootstrap lockfile and formatting output
-        run: |
-          if ! git ls-files --error-unmatch package-lock.json >/dev/null 2>&1; then
-            npm run format
-            node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          import {execFileSync} from 'node:child_process';
-          const changed = execFileSync('git',['diff','--name-only','--relative','-z']).toString().split('\0').filter(Boolean);
-          for (const path of ['package-lock.json', ...changed]) {
-            const value=fs.readFileSync(path).toString('base64');
-            const chunks=value.match(/.{1,4096}/g) ?? [];
-            for (let i=0;i<chunks.length;i++) process.stdout.write('SG_BOOTSTRAP '+JSON.stringify([path,i,chunks.length,chunks[i]])+'\n');
-          }
-          JS
-          fi
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
       - run: npm run format:check
       - run: npm run lint
       - run: npm run type-check

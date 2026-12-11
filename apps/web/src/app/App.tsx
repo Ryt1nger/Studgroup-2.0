@@ -8,38 +8,91 @@ import { getApiBase } from "../shared/config/env";
 
 function Shell() {
   const online = useOnline();
-  return <div className="app-shell">
-    <header><strong>StudGroup</strong><nav aria-label="Основная навигация"><Link to="/">Главная</Link></nav></header>
-    {!online && <p role="status">Нет подключения к сети. Проверьте соединение.</p>}
-    <main id="main"><Outlet /></main>
-  </div>;
+  return (
+    <div className="app-shell">
+      <header>
+        <strong>StudGroup</strong>
+        <nav aria-label="Основная навигация">
+          <Link to="/">Главная</Link>
+        </nav>
+      </header>
+      {!online && (
+        <p role="status">Нет подключения к сети. Проверьте соединение.</p>
+      )}
+      <main id="main">
+        <Outlet />
+      </main>
+    </div>
+  );
 }
 
 function Foundation({ platform }: { platform: Platform }) {
-  const [status, setStatus] = useState<"loading" | "ready" | "degraded">("loading");
+  const [status, setStatus] = useState<"loading" | "ready" | "degraded">(
+    "loading",
+  );
   useEffect(() => {
     let active = true;
-    void platform.ready.then((value) => { if (active) setStatus(value); });
-    return () => { active = false; };
+    void platform.ready.then((value) => {
+      if (active) setStatus(value);
+    });
+    return () => {
+      active = false;
+    };
   }, [platform]);
-  return <section>
-    <h1>StudGroup 2.0</h1>
-    <p>Технический каркас приложения.</p>
-    {status === "loading" && <AsyncState state={{ kind: "loading" }} onRetry={() => window.location.reload()}>{() => null}</AsyncState>}
-    {status === "degraded" && <AsyncState state={{ kind: "error" }} onRetry={() => window.location.reload()}>{() => null}</AsyncState>}
-    {status === "ready" && <p>Интерфейс готов. Авторизация ещё не подключена.</p>}
-  </section>;
+  return (
+    <section>
+      <h1>StudGroup 2.0</h1>
+      <p>Технический каркас приложения.</p>
+      {status === "loading" && (
+        <AsyncState
+          state={{ kind: "loading" }}
+          onRetry={() => window.location.reload()}
+        >
+          {() => null}
+        </AsyncState>
+      )}
+      {status === "degraded" && (
+        <AsyncState
+          state={{ kind: "error" }}
+          onRetry={() => window.location.reload()}
+        >
+          {() => null}
+        </AsyncState>
+      )}
+      {status === "ready" && (
+        <p>Интерфейс готов. Авторизация ещё не подключена.</p>
+      )}
+    </section>
+  );
 }
 
 function NotFound() {
-  return <section><h1>Страница не найдена</h1><Link to="/">На главную</Link></section>;
+  return (
+    <section>
+      <h1>Страница не найдена</h1>
+      <Link to="/">На главную</Link>
+    </section>
+  );
 }
 
 function ConfiguredApp({ platform }: { platform: Platform }) {
   getApiBase();
-  return <BrowserRouter><Routes><Route element={<Shell />}><Route index element={<Foundation platform={platform} />} /><Route path="*" element={<NotFound />} /></Route></Routes></BrowserRouter>;
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<Shell />}>
+          <Route index element={<Foundation platform={platform} />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
 }
 
 export function App({ platform }: { platform: Platform }) {
-  return <ErrorBoundary><ConfiguredApp platform={platform} /></ErrorBoundary>;
+  return (
+    <ErrorBoundary>
+      <ConfiguredApp platform={platform} />
+    </ErrorBoundary>
+  );
 }

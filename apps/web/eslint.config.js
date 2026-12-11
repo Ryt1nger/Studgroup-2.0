@@ -4,7 +4,15 @@ import hooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "node_modules/**", "coverage/**", "playwright-report/**", "test-results/**"] },
+  {
+    ignores: [
+      "dist/**",
+      "node_modules/**",
+      "coverage/**",
+      "playwright-report/**",
+      "test-results/**",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -21,7 +29,10 @@ export default tseslint.config(
     files: ["src/**/*.ts", "src/**/*.tsx"],
     ignores: ["src/platform/telegram/**"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: ["@tma.js/*", "@telegram-apps/*"] }],
+      "no-restricted-imports": [
+        "error",
+        { patterns: ["@tma.js/*", "@telegram-apps/*"] },
+      ],
     },
   },
 );
