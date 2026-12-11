@@ -1,7 +1,9 @@
 """Explicit migration command for the isolated YDB schema."""
 
+import ydb
+
 from studgroup_api.config import Settings
-from studgroup_api.observability import configure_logging
+from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.ydb import YdbStore
 
 
@@ -15,7 +17,16 @@ def main() -> None:
             raise RuntimeError("Only isolated schema initialization is currently approved")
         store = YdbStore(settings)
         store.migrate()
-    except Exception:
+    except Exception as exc:
+        # Fixed categories, no exception messages, query parameters, paths or credentials.
+        kind = "unexpected"
+        for name in ("BadRequest", "SchemeError", "PreconditionFailed", "Unavailable",
+                     "Aborted", "Timeout", "Undetermined", "InternalError"):
+            if isinstance(exc, getattr(ydb, name, ())):
+                kind = name
+                break
+        emit_event("ydb.migration_failed", error_kind=kind)
+        emit_failure("api.startup_failed", exc)
         raise SystemExit("YDB migration failed; inspect configuration/schema safely") from None
     finally:
         if store is not None:

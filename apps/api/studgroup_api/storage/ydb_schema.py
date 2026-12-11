@@ -8,6 +8,8 @@ from typing import Any
 
 import ydb
 
+from studgroup_api.observability import emit_event
+
 VERSION = 1
 SCHEMA_FILE = Path(__file__).parent / "ydb_migrations" / "0001_registration_identity.yql"
 
@@ -71,4 +73,5 @@ def describe_exact(session: Any, database: str, table: str, settings: Any) -> No
         or entry.indexes
         or getattr(entry, "ttl_settings", None) is not None
     ):
+        emit_event(f"ydb.schema_mismatch.{table}", error_kind="schema_metadata_mismatch")
         raise RuntimeError("YDB schema mismatch")

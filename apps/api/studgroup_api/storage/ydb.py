@@ -12,6 +12,7 @@ import ydb
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration_store import RegistrationRepository
+from studgroup_api.observability import emit_event
 from studgroup_api.storage.ydb_repository import KeyConflict, YdbRepository
 from studgroup_api.storage.ydb_schema import CHECKSUM, TABLES, VERSION, describe_exact
 
@@ -161,12 +162,14 @@ class YdbStore:
         self.connect(monotonic() + 30.0)
         if self.database is None:
             raise DependencyUnavailable()
-        for spec in TABLES.values():
+        for name, spec in TABLES.items():
+            emit_event(f"ydb.migration.table.{name}")
             deadline = monotonic() + 15.0
             with self.pool.checkout(timeout=remaining(deadline)) as session:
                 with session.execute(spec.ddl, settings=request_settings(deadline)) as results:
                     for _ in results:
                         pass
+        emit_event("ydb.migration.verify_schema")
         self.verify_schema(monotonic() + 15.0)
 
         def record(repo: YdbRepository) -> None:
@@ -178,5 +181,7 @@ class YdbStore:
                 "version": VERSION, "checksum": CHECKSUM, "applied_at": datetime.now(UTC),
             })
 
+        emit_event("ydb.migration.record_version")
         self.run_native(record)
+        emit_event("ydb.migration.check")
         self.check()

@@ -77,7 +77,7 @@ jobs:
             -p 127.0.0.1:2136:2136 \
             -e GRPC_PORT=2136 -e GRPC_TLS_PORT=2135 -e MON_PORT=8765 \
             -e YDB_USE_IN_MEMORY_PDISKS=1 \
-            ydbplatform/local-ydb:26.2.1.16
+            ydbplatform/local-ydb:26.2.1.16@sha256:b5ccc8fa737321094f17963193c2e4213694a3bda261742ea582cadece63bb09
           python - <<'PY'
           import ydb
           with ydb.Driver(endpoint="grpc://127.0.0.1:2136", database="/local",
