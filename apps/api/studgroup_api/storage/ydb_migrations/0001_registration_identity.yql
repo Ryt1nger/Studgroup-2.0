@@ -1,0 +1,52 @@
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version Uint32 NOT NULL,
+    checksum Utf8,
+    applied_at Timestamp,
+    PRIMARY KEY (version)
+);
+CREATE TABLE IF NOT EXISTS users (
+    id Utf8 NOT NULL,
+    telegram_user_id Uint64,
+    display_name Utf8,
+    created_at Timestamp,
+    updated_at Timestamp,
+    PRIMARY KEY (id)
+);
+CREATE TABLE IF NOT EXISTS telegram_accounts (
+    telegram_user_id Uint64 NOT NULL,
+    user_id Utf8,
+    created_at Timestamp,
+    PRIMARY KEY (telegram_user_id)
+);
+CREATE TABLE IF NOT EXISTS registration_sessions (
+    user_id Utf8 NOT NULL,
+    next_step Utf8,
+    test_consent_version Utf8,
+    test_consent_at Timestamp,
+    created_at Timestamp,
+    updated_at Timestamp,
+    PRIMARY KEY (user_id)
+);
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    id Utf8 NOT NULL,
+    user_id Utf8,
+    token_digest String,
+    proof_digest String,
+    proof_valid_until Timestamp,
+    scope Utf8,
+    created_at Timestamp,
+    expires_at Timestamp,
+    revoked_at Timestamp,
+    PRIMARY KEY (id)
+);
+CREATE TABLE IF NOT EXISTS auth_token_keys (
+    token_digest String NOT NULL,
+    session_id Utf8,
+    PRIMARY KEY (token_digest)
+);
+CREATE TABLE IF NOT EXISTS consumed_proofs (
+    proof_digest String NOT NULL,
+    session_id Utf8,
+    proof_valid_until Timestamp,
+    PRIMARY KEY (proof_digest)
+);
