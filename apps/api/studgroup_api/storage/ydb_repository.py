@@ -9,7 +9,6 @@ import ydb
 
 from studgroup_api.domain.registration import (
     MAX_TELEGRAM_ID,
-    SESSION_LIFETIME_SECONDS,
     TEST_CONSENT_VERSION,
     AuthSession,
     RegistrationState,
