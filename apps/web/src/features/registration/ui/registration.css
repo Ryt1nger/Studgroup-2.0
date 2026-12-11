@@ -9,12 +9,21 @@
   color-scheme: light;
   color: var(--reg-ink);
   background: var(--reg-surface);
-  font-family: system-ui, -apple-system, sans-serif;
-  block-size: min(var(--sg-visible-height, 100dvh), var(--tg-viewport-height, 100dvh));
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  block-size: min(
+    var(--sg-visible-height, 100dvh),
+    var(--tg-viewport-height, 100dvh)
+  );
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  padding: calc(var(--sg-safe-top, 0px) + 27px) calc(var(--sg-safe-right, 0px) + clamp(24px, 7.4vw, 36px)) calc(var(--sg-safe-bottom, 0px) + 42px) calc(var(--sg-safe-left, 0px) + clamp(24px, 7.4vw, 36px));
+  padding: calc(var(--sg-safe-top, 0px) + 27px)
+    calc(var(--sg-safe-right, 0px) + clamp(24px, 7.4vw, 36px))
+    calc(var(--sg-safe-bottom, 0px) + 42px)
+    calc(var(--sg-safe-left, 0px) + clamp(24px, 7.4vw, 36px));
 }
 .reg-screen > * {
   inline-size: min(100%, 430px);
@@ -72,7 +81,9 @@
   border: 1px solid var(--reg-border);
   border-radius: 17px;
   background: #f8f8f8;
-  transition: border-color var(--reg-motion) var(--reg-easing), background var(--reg-motion) var(--reg-easing);
+  transition:
+    border-color var(--reg-motion) var(--reg-easing),
+    background var(--reg-motion) var(--reg-easing);
 }
 .reg-field:focus-within {
   border-color: var(--reg-ink);
@@ -126,7 +137,9 @@
   color: white;
   font-size: 17px;
   font-weight: 500;
-  transition: transform 120ms var(--reg-easing), opacity var(--reg-motion) var(--reg-easing);
+  transition:
+    transform 120ms var(--reg-easing),
+    opacity var(--reg-motion) var(--reg-easing);
 }
 .reg-primary:disabled,
 .reg-clear:disabled {
@@ -162,19 +175,32 @@
   animation: reg-enter var(--reg-motion) var(--reg-easing) both;
 }
 @keyframes reg-enter {
-  from { opacity: 0; translate: 0 6px; }
-  to { opacity: 1; translate: 0 0; }
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
 }
 .reg-exit {
   animation: reg-exit var(--reg-motion) var(--reg-easing) both;
 }
 @keyframes reg-exit {
-  from { opacity: 1; translate: 0 0; }
-  to { opacity: 0; translate: 0 -6px; }
+  from {
+    opacity: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    translate: 0 -6px;
+  }
 }
 @media (max-height: 510px) {
   .reg-screen {
-    padding-block: calc(var(--sg-safe-top, 0px) + 12px) calc(var(--sg-safe-bottom, 0px) + 12px);
+    padding-block: calc(var(--sg-safe-top, 0px) + 12px)
+      calc(var(--sg-safe-bottom, 0px) + 12px);
   }
   .reg-body {
     min-block-size: 150px;
@@ -182,7 +208,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reg-screen *, .reg-screen *::before, .reg-screen *::after {
+  .reg-screen *,
+  .reg-screen *::before,
+  .reg-screen *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }

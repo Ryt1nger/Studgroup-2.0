@@ -36,7 +36,13 @@ export function createParticles(): Particle[] {
 export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
   const particles = createParticles();
   const clusters = Array.from({ length: 9 }, () => ({ x: 0, y: 0, z: 0 }));
-  const dots = particles.map(() => ({ x: 0, y: 0, depth: 0, radius: 0, opacity: 0 }));
+  const dots = particles.map(() => ({
+    x: 0,
+    y: 0,
+    depth: 0,
+    radius: 0,
+    opacity: 0,
+  }));
   const order = dots.slice();
   return (t: number, w: number) => {
     const R = w * 0.398;
@@ -50,20 +56,33 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
       a.z = 0.67 * Math.sin(t * 0.43 + i * 3.1);
     });
     particles.forEach((p, i) => {
-      const u = Math.sin(p.y * 4.5 + p.z * 3.6 + t * 1.35) + 0.5 * Math.sin(p.x * 7 - p.z * 5 - t * 0.9);
-      const v = Math.cos(p.z * 4.2 + p.x * 3.2 - t * 1.15) + 0.5 * Math.cos(p.y * 6 + p.x * 5 + t * 1.2);
-      const q = Math.sin(p.x * 4.8 + p.y * 4 - t * 0.95) + 0.5 * Math.sin(p.z * 7 - p.y * 4 + t * 0.9);
+      const u =
+        Math.sin(p.y * 4.5 + p.z * 3.6 + t * 1.35) +
+        0.5 * Math.sin(p.x * 7 - p.z * 5 - t * 0.9);
+      const v =
+        Math.cos(p.z * 4.2 + p.x * 3.2 - t * 1.15) +
+        0.5 * Math.cos(p.y * 6 + p.x * 5 + t * 1.2);
+      const q =
+        Math.sin(p.x * 4.8 + p.y * 4 - t * 0.95) +
+        0.5 * Math.sin(p.z * 7 - p.y * 4 + t * 0.9);
       const breathing = 1 + 0.025 * Math.sin(t * 1.25 + p.p);
       const X = p.x * breathing + 0.061 * u + 0.023 * Math.sin(p.p + t * p.f);
-      const Y = p.y * breathing + 0.061 * v + 0.023 * Math.cos(p.p + t * p.f * 0.7);
+      const Y =
+        p.y * breathing + 0.061 * v + 0.023 * Math.cos(p.p + t * p.f * 0.7);
       const Z = p.z * breathing + 0.061 * q;
       let energy = 0;
       for (const a of clusters) {
         const dist = (X - a.x) ** 2 + (Y - a.y) ** 2 + (Z - a.z) ** 2;
         energy += Math.exp(-dist * 5.2);
       }
-      const turbulence = 0.5 + 0.5 * Math.sin(X * 9 + Y * 7 + Math.sin(Z * 9 + t * 1.3) * 3 + t * 1.45);
-      energy = Math.min(1, 0.16 + energy * 0.48 + turbulence * turbulence * 0.48);
+      const turbulence =
+        0.5 +
+        0.5 *
+          Math.sin(X * 9 + Y * 7 + Math.sin(Z * 9 + t * 1.3) * 3 + t * 1.45);
+      energy = Math.min(
+        1,
+        0.16 + energy * 0.48 + turbulence * turbulence * 0.48,
+      );
       const x = X * ca + Z * sa;
       const z = Z * ca - X * sa;
       const y = Y * 0.97 - z * 0.243;
@@ -75,8 +94,14 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
       dot.x = w / 2 + x * R * persp;
       dot.y = w / 2 + y * R * persp;
       dot.depth = depth;
-      dot.radius = (0.32 + p.s * 0.21 + Math.pow(energy, 2) * 2.1) * persp * scale;
-      dot.opacity = Math.min(0.99, (0.16 + Math.pow(energy, 1.3) * 0.84) * (0.48 + 0.52 * (depth + 1) / 2) * flicker);
+      dot.radius =
+        (0.32 + p.s * 0.21 + Math.pow(energy, 2) * 2.1) * persp * scale;
+      dot.opacity = Math.min(
+        0.99,
+        (0.16 + Math.pow(energy, 1.3) * 0.84) *
+          (0.48 + (0.52 * (depth + 1)) / 2) *
+          flicker,
+      );
     });
     order.sort((a, b) => a.depth - b.depth);
     ctx.clearRect(0, 0, w, w);

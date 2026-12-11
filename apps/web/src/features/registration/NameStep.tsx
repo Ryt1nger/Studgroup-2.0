@@ -1,5 +1,10 @@
 import { useId, useState, type FormEvent } from "react";
-import { NameField, PrimaryAction, RegistrationFrame, StepHeading } from "./ui/RegistrationUi";
+import {
+  NameField,
+  PrimaryAction,
+  RegistrationFrame,
+  StepHeading,
+} from "./ui/RegistrationUi";
 
 // View state only. It is not a backend DTO or proof of authorization.
 export interface NameStepProps {
@@ -10,7 +15,13 @@ export interface NameStepProps {
   onFeedback?: () => void;
 }
 
-export function NameStep({ initialName, submitting, error, onSubmit, onFeedback }: NameStepProps) {
+export function NameStep({
+  initialName,
+  submitting,
+  error,
+  onSubmit,
+  onFeedback,
+}: NameStepProps) {
   const formId = useId();
   const [name, setName] = useState(initialName);
   const [validation, setValidation] = useState<string>();
@@ -25,10 +36,25 @@ export function NameStep({ initialName, submitting, error, onSubmit, onFeedback 
     onSubmit(name.trim());
   };
   return (
-    <RegistrationFrame footer={<PrimaryAction form={formId} busy={submitting}>{submitting ? "Сохранение…" : "Продолжить"}</PrimaryAction>}>
+    <RegistrationFrame
+      footer={
+        <PrimaryAction form={formId} busy={submitting}>
+          {submitting ? "Сохранение…" : "Продолжить"}
+        </PrimaryAction>
+      }
+    >
       <form id={formId} onSubmit={submit} noValidate>
         <StepHeading step={1}>Как к вам обращаться в приложении</StepHeading>
-        <NameField value={name} disabled={submitting} error={validation || error} onFeedback={onFeedback} onChange={(value) => { setName(value); setValidation(undefined); }} />
+        <NameField
+          value={name}
+          disabled={submitting}
+          error={validation || error}
+          onFeedback={onFeedback}
+          onChange={(value) => {
+            setName(value);
+            setValidation(undefined);
+          }}
+        />
       </form>
     </RegistrationFrame>
   );

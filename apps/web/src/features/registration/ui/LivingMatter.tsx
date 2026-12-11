@@ -65,5 +65,9 @@ export function LivingMatter() {
       reduced.removeEventListener("change", sync);
     };
   }, []);
-  return <div className="living-matter"><canvas ref={canvas} aria-hidden="true" /></div>;
+  return (
+    <div className="living-matter">
+      <canvas ref={canvas} aria-hidden="true" />
+    </div>
+  );
 }
