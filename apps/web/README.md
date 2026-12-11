@@ -42,3 +42,11 @@ The backend owns packages/contracts/openapi.json. Run npm run contracts:generate
 Launch parameters establish the host, not identity. Launch proof stays in memory; no transmission until an approved auth contract exists. SDK initialization and partial-failure cleanup are isolated; pagehide (except bfcache) and Vite HMR dispose the app. SDK 3.3.0 has bounded viewport mount, but no public viewport.unmount in installed types; late completion cannot bind CSS after disposal. Browser visualViewport is used for visible height. Real Telegram iOS/Android keyboard, safe-area and native behavior need a device check in an approved test bot. No live external integration, native apps or deployment included.
 
 CI runs on frontend, backend and shared contract changes and validates the backend export, generated types, lint/type-check, unit tests, production build and actual API integration.
+
+## SG-FE-002 — Registration UI foundation (pre-contract)
+
+The name screen and Living Matter are presentation components under src/features/registration. The canvas is a port of the approved 3600-particle HTML algorithm. The wordmark is a vector reconstruction from the recovered reference image; exact font and source assets still need verification against the full ZIP. No new API DTOs or endpoints are declared.
+
+Production routing is intentionally unchanged until the backend publishes the registration contract and architecture confirms the consent order. The test-only Vite fixture exercises the name, restored view, loading, errors, success and Canvas; it is not authentication or persistence. It is never imported by the production application. Run `npm run test:integration -- --grep "Registration UI"` to exercise it. CI stores screenshots as test artifacts.
+
+After contract approval: wire the existing platform launch proof to backend, resume server state, and save name using generated OpenAPI types. Never treat a local UI state as server confirmation. No personal data is persisted by this implementation.

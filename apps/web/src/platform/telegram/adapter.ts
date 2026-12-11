@@ -1,4 +1,5 @@
 import {
+  hapticFeedback,
   init,
   initData,
   miniApp,
@@ -92,6 +93,14 @@ export function startTelegram(
     ready,
     getLaunchProof: () =>
       proofRestored && !disposed ? initData.raw() : undefined,
+    hapticFeedback: () => {
+      if (sdkReleased || disposed || !initialized) return;
+      try {
+        hapticFeedback.impactOccurred.ifAvailable("light");
+      } catch {
+        // Haptics are optional, never block an action.
+      }
+    },
     dispose: () => {
       if (disposed) return;
       disposed = true;

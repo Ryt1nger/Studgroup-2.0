@@ -1,0 +1,189 @@
+/* Registration-specific tokens, based on the recovered name screen. */
+.reg-screen {
+  --reg-ink: #0a0a0a;
+  --reg-muted: #707070;
+  --reg-border: #c9c9c9;
+  --reg-surface: #fff;
+  --reg-motion: 220ms;
+  --reg-easing: cubic-bezier(0.2, 0.75, 0.25, 1);
+  color-scheme: light;
+  color: var(--reg-ink);
+  background: var(--reg-surface);
+  font-family: system-ui, -apple-system, sans-serif;
+  block-size: min(var(--sg-visible-height, 100dvh), var(--tg-viewport-height, 100dvh));
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: calc(var(--sg-safe-top, 0px) + 27px) calc(var(--sg-safe-right, 0px) + clamp(24px, 7.4vw, 36px)) calc(var(--sg-safe-bottom, 0px) + 42px) calc(var(--sg-safe-left, 0px) + clamp(24px, 7.4vw, 36px));
+}
+.reg-screen > * {
+  inline-size: min(100%, 430px);
+  margin-inline: auto;
+}
+.reg-header {
+  flex: none;
+  display: flex;
+  justify-content: center;
+}
+.reg-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+.reg-logo svg {
+  inline-size: 37px;
+  block-size: 25px;
+  overflow: visible;
+}
+.reg-body {
+  flex: 1 0 auto;
+  display: grid;
+  align-items: center;
+  min-block-size: 200px;
+  padding-block: 24px;
+}
+.reg-content {
+  transform: translateY(3%);
+}
+.reg-heading h1 {
+  margin: 0;
+  font-size: clamp(32px, 8.8vw, 43px);
+  font-weight: 750;
+  letter-spacing: -0.045em;
+  line-height: 1.12;
+}
+.reg-heading p {
+  margin: 6px 0 21px;
+  color: var(--reg-muted);
+  font-size: clamp(14px, 3.65vw, 17px);
+  line-height: 1.4;
+}
+.reg-field-group {
+  min-inline-size: 0;
+}
+.reg-field {
+  display: flex;
+  align-items: center;
+  min-block-size: 54px;
+  border: 1px solid var(--reg-border);
+  border-radius: 17px;
+  background: #f8f8f8;
+  transition: border-color var(--reg-motion) var(--reg-easing), background var(--reg-motion) var(--reg-easing);
+}
+.reg-field:focus-within {
+  border-color: var(--reg-ink);
+  background: white;
+}
+.reg-field input {
+  color: var(--reg-ink);
+  min-inline-size: 0;
+  flex: 1;
+  background: transparent;
+  border: 0;
+  padding: 14px 0 14px 17px;
+  outline: none;
+  font-size: 16px;
+}
+.reg-field input::placeholder {
+  color: var(--reg-muted);
+  opacity: 1;
+}
+.reg-clear {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  min-block-size: 44px;
+  background: transparent;
+  border: 0;
+  color: var(--reg-ink);
+  transition: transform 120ms var(--reg-easing);
+}
+.reg-clear svg,
+.reg-primary svg,
+.reg-status svg {
+  inline-size: 23px;
+  block-size: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.reg-primary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+  min-block-size: 51px;
+  padding: 11px 20px;
+  border-radius: 21px;
+  border: 0;
+  background: var(--reg-ink);
+  color: white;
+  font-size: 17px;
+  font-weight: 500;
+  transition: transform 120ms var(--reg-easing), opacity var(--reg-motion) var(--reg-easing);
+}
+.reg-primary:disabled,
+.reg-clear:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.reg-primary:not(:disabled):active,
+.reg-clear:not(:disabled):active,
+.reg-text-action:active {
+  transform: scale(0.97);
+}
+.reg-text-action {
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transition: transform 120ms var(--reg-easing);
+}
+.reg-error {
+  font-size: 14px;
+  color: var(--reg-ink);
+  margin: 8px 0 0;
+}
+.reg-status {
+  text-align: center;
+}
+.reg-status svg {
+  display: block;
+  margin: 0 auto 12px;
+}
+.reg-enter {
+  animation: reg-enter var(--reg-motion) var(--reg-easing) both;
+}
+@keyframes reg-enter {
+  from { opacity: 0; translate: 0 6px; }
+  to { opacity: 1; translate: 0 0; }
+}
+.reg-exit {
+  animation: reg-exit var(--reg-motion) var(--reg-easing) both;
+}
+@keyframes reg-exit {
+  from { opacity: 1; translate: 0 0; }
+  to { opacity: 0; translate: 0 -6px; }
+}
+@media (max-height: 510px) {
+  .reg-screen {
+    padding-block: calc(var(--sg-safe-top, 0px) + 12px) calc(var(--sg-safe-bottom, 0px) + 12px);
+  }
+  .reg-body {
+    min-block-size: 150px;
+    padding-block: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reg-screen *, .reg-screen *::before, .reg-screen *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
