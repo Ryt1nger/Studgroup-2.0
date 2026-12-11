@@ -86,9 +86,7 @@ test("Registration UI: Living Matter moves and reduced motion freezes", async ({
   await expect(canvas).toHaveCount(0);
 });
 
-test("Registration UI: clears stale account view", async ({
-  page,
-}) => {
+test("Registration UI: clears stale account view", async ({ page }) => {
   await page.goto(fixture + "?restored&account-test");
   const input = page.getByRole("textbox", { name: "Имя" });
   await expect(input).toHaveValue("Тест");
