@@ -26,10 +26,25 @@ async function launch(page: Page, raw: string) {
       configurable: true,
     });
   }, raw);
-  await page.goto("/tests/integration/registration-live.html");
-  await expect(
-    page.getByRole("button", { name: "Согласен на тест" }),
-  ).toBeVisible();
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.name));
+  const response = await page.goto("/tests/integration/registration-live.html");
+  expect(response?.status()).toBe(200);
+  const consent = page.getByRole("button", { name: "Согласен на тест" });
+  try {
+    await expect(consent).toBeVisible({ timeout: 10_000 });
+  } catch (error) {
+    // Report only static boot diagnostics, not raw launch proof or credentials.
+    console.log("Boot diagnostics", {
+      runtimeErrors,
+      origin: new URL(page.url()).origin,
+      rootChildren: await page.locator("#root").count(),
+      hasApp: await page.locator(".reg-screen").count(),
+      hasFoundation: await page.locator(".app-shell").count(),
+      body: (await page.locator("body").innerText()).slice(0, 100),
+    });
+    throw error;
+  }
   await page.getByRole("button", { name: "Согласен на тест" }).click();
 }
 
