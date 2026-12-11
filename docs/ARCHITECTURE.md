@@ -12,15 +12,15 @@
 - Монетизация отложена.
 
 ## Стек (утверждён)
-React/TypeScript/Vite, Telegram Mini App SDK; Python/FastAPI/Pydantic/SQLAlchemy/Alembic; Supabase PostgreSQL; OpenAPI; отдельный Python worker; Pytest/Vitest/Playwright; Docker/GitHub Actions. Версии фиксируются при создании фундамента.
+React/TypeScript/Vite, Telegram Mini App SDK; Python/FastAPI/Pydantic/SQLAlchemy/Alembic; Supabase PostgreSQL для общих данных, YDB + официальный Python SDK для пользовательских данных; OpenAPI; отдельный Python worker; Pytest/Vitest/Playwright; Docker/GitHub Actions. Версии фиксируются при создании фундамента.
 
 ## Границы фундамента (проектное решение)
 Модульный монолит с независимыми API и worker-процессами. Внутренний UUID пользователя, Telegram ID отдельно; академическая группа уникальна по (institution_id, normalized_group_code). Один чат на группу и одна группа на чат. Проверки доступа на backend. Личные расписания, оценки, учётные данные, сессии изолированы; групповой контент хранится один раз. Не создавать отдельный workspace для текущей модели.
 - apps/api — API и доменная логика; apps/worker — фоновые процессы, использующие то же доменное ядро.
 - apps/web — frontend; packages/contracts — OpenAPI и генерируемые типы; packages/config — общие конфигурации при реальной необходимости.
 - infrastructure — локальная контейнеризация; docs — архитектура; tests — E2E.
-- PostgreSQL — основное хранилище; клиент общается только с API. Миграции Alembic — источник истины. Изолированная локальная тестовая БД; существующую Supabase и Render не изменять. Хранилище реквизитов и размещение ПД требуют отдельного решения.
-- Общие health/readiness endpoints: GET /healthz, GET /readyz; JSON { "status": "ok" } для успешного ответа, readiness 503 при недоступности БД; общий формат ошибок уточняется в OpenAPI до интеграции.
+- **Хранилища (решение владельца SG-BE-002.3):** YDB — единственный источник пользовательских и персональных данных, Telegram identities, прогресса регистрации, авторизационных сессий и digest. Supabase PostgreSQL — только общие продуктовые данные. Без dual-write, fallback или копий персональных данных в PostgreSQL. Клиент общается только с API. Alembic — схема PostgreSQL; отдельные версионируемые YQL миграции — схема YDB. Изолированные локальные тестовые БД; legacy, существующие облачные БД и Render не изменять. Реквизиты, юридические согласия и live deployment требуют отдельного разрешения. См. [YDB User Storage](YDB_USER_STORAGE_PROPOSAL.md).
+- Общие health/readiness endpoints: GET /healthz, GET /readyz; JSON { "status": "ok" } для успешного ответа, readiness 503 при недоступности хотя бы одной из PostgreSQL/YDB или несовместимой схеме YDB; общий формат ошибок уточняется в OpenAPI до интеграции.
 - Единая durable queue и scheduler; конкретный механизм выбирается до фоновых модулей. Без платных вызовов в CI.
 - Регистрация — первый вертикальный модуль после фундамента. Точные поля, маршруты и последовательность экранов после макетов.
 

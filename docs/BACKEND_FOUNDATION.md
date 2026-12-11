@@ -12,11 +12,16 @@ imported into migration metadata and accompanied by new revisions.
 
 ## Local startup
 
+SG-BE-002.3 replaces the original PostgreSQL-only startup. Registration uses YDB exclusively. See [the YDB runbook](YDB_USER_STORAGE_RUNBOOK.md) for native integration tests and cloud preparation.
+
 From repository root, with Docker Compose v2:
 
 ```sh
-docker compose -f infrastructure/compose.backend.yml up -d --build --wait
+docker compose -f infrastructure/compose.backend.yml up -d --wait db ydb
+docker compose -f infrastructure/compose.backend.yml build api
 docker compose -f infrastructure/compose.backend.yml run --rm api alembic -c apps/api/alembic.ini upgrade head
+docker compose -f infrastructure/compose.backend.yml run --rm api python -m studgroup_api.migrate_ydb
+docker compose -f infrastructure/compose.backend.yml up -d --build --wait
 curl -i http://127.0.0.1:8000/healthz
 curl -i http://127.0.0.1:8000/readyz
 curl -s http://127.0.0.1:8000/openapi.json
@@ -40,10 +45,14 @@ python -m pip install --no-build-isolation --no-deps -e 'apps/api[dev]' -e apps/
 python -m pip check
 python apps/api/check_lock.py --dev
 docker compose -f infrastructure/compose.backend.yml up -d db
+# Start the separate loopback-only YDB test node as described in the YDB runbook.
 export SG_ENVIRONMENT=test
+export SG_YDB_ENDPOINT=grpc://127.0.0.1:2136
+export SG_YDB_DATABASE=/local
 export SG_DATABASE_URL=postgresql+psycopg://studgroup@127.0.0.1:55432/studgroup_test
 alembic -c apps/api/alembic.ini upgrade head
 alembic -c apps/api/alembic.ini check
+python -m studgroup_api.migrate_ydb
 ruff check --config apps/api/pyproject.toml apps/api apps/worker
 mypy --config-file apps/api/pyproject.toml apps/api/check_lock.py apps/api/studgroup_api apps/worker/studgroup_worker
 pytest -q apps/api/tests
@@ -77,14 +86,12 @@ Python/base-image digest pinning is outside scope. Linux Python 3.12 is the CI t
 
 API creates one lazy connection pool per process; connections are validated,
 sessions use explicit commit/rollback/close; pool and connection/statement timeouts
-are bounded. Application startup does not run migrations. Readiness checks only
-database connectivity, not migration revision or worker status.
+are bounded. Application startup does not run migrations. Readiness checks PostgreSQL connectivity and YDB connectivity plus exact schema metadata and version/checksum. It does not check worker status.
 
 ## Contract and logging
 
 GET /healthz and GET /readyz return HTTP 200 and exactly `{"status":"ok"}`
-when successful. Readiness returns 503 when PostgreSQL is unavailable. Health
-does not connect to PostgreSQL. All HTTP responses contain a fresh server UUID
+when successful. Readiness returns 503 when either PostgreSQL or YDB is unavailable or the YDB schema is not ready. Health does not connect to either database. All HTTP responses contain a fresh server UUID
 in X-Request-ID; client correlation IDs are not trusted. Error envelope:
 `{"error":{"code":"dependency_unavailable","message":"Database unavailable","request_id":"..."}}`.
 Other stable codes: not_found, method_not_allowed, validation_error, http_error,
@@ -104,6 +111,5 @@ Starlette TestClient imports. Docker smoke still exercises real HTTP.
 
 Export the contract as documented in packages/contracts/README.md. Changes
 to API shape require review before frontend integration. CI checks the export,
-lint, strict type checking, API tests, migrations, live PostgreSQL and Docker
-startup. CI also checks that no tracked or non-ignored untracked files were
+lint, strict type checking, API tests, migrations, live PostgreSQL, isolated native YDB and Docker startup. CI also checks that no tracked or non-ignored untracked files were
 created or modified. CI and local use synthetic test data only.

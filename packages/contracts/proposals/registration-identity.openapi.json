@@ -1,0 +1,1205 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "StudGroup SG-BE-002 — approved design",
+    "version": "0.1.0-design.2",
+    "description": "Architecture-approved design; active generated packages/contracts/openapi.json is authoritative for implementation."
+  },
+  "x-status": "architecture-approved-design",
+  "paths": {
+    "/auth/telegram": {
+      "post": {
+        "operationId": "authenticateTelegram",
+        "summary": "Establish registration-only session",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramAuthRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated state; cookie only on newly established session",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Set-Cookie": {
+                "description": "On new authentication only: __Host-sg_registration; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400; no Domain. On logout, Max-Age=0.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired verified launch proof",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "telegram_init_data_invalid",
+              "telegram_init_data_expired"
+            ]
+          },
+          "403": {
+            "description": "Origin or synthetic consent rejected",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "origin_not_allowed",
+              "test_consent_required"
+            ]
+          },
+          "409": {
+            "description": "Proof replay or session context mismatch",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "telegram_init_data_replayed",
+              "session_context_mismatch"
+            ]
+          },
+          "413": {
+            "description": "Request body exceeds 32 KiB",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "request_too_large"
+            ]
+          },
+          "415": {
+            "description": "JSON media type required",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "unsupported_media_type"
+            ]
+          },
+          "422": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "validation_error"
+            ]
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "internal_error"
+            ]
+          },
+          "503": {
+            "description": "Registration disabled or database unavailable",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "registration_disabled",
+              "dependency_unavailable"
+            ]
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Registration-Session-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional previous instance context; supplied context must match a known cookie."
+          }
+        ]
+      }
+    },
+    "/registration/state": {
+      "get": {
+        "operationId": "getRegistrationState",
+        "summary": "Read own registration state",
+        "security": [
+          {
+            "RegistrationCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current registration state",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked session",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "session_invalid"
+            ]
+          },
+          "403": {
+            "description": "Origin not allowed",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "origin_not_allowed"
+            ]
+          },
+          "409": {
+            "description": "Cookie and registration session context do not match",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "session_context_mismatch"
+            ]
+          },
+          "422": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "validation_error"
+            ]
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "internal_error"
+            ]
+          },
+          "503": {
+            "description": "Registration disabled or database unavailable",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "registration_disabled",
+              "dependency_unavailable"
+            ]
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Registration-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Required with a known cookie; mismatch/missing/malformed/duplicate -> 409. Logout with no known cookie is idempotent."
+          }
+        ]
+      }
+    },
+    "/registration/profile": {
+      "put": {
+        "operationId": "saveRegistrationProfile",
+        "summary": "Save own normalized display name",
+        "security": [
+          {
+            "RegistrationCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveProfileRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved registration state",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked session",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "session_invalid"
+            ]
+          },
+          "403": {
+            "description": "Origin not allowed",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "origin_not_allowed"
+            ]
+          },
+          "409": {
+            "description": "Cookie and registration session context do not match",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "session_context_mismatch"
+            ]
+          },
+          "413": {
+            "description": "Request body exceeds 32 KiB",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "request_too_large"
+            ]
+          },
+          "415": {
+            "description": "JSON media type required",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "unsupported_media_type"
+            ]
+          },
+          "422": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "validation_error"
+            ]
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "internal_error"
+            ]
+          },
+          "503": {
+            "description": "Registration disabled or database unavailable",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "registration_disabled",
+              "dependency_unavailable"
+            ]
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Registration-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Required with a known cookie; mismatch/missing/malformed/duplicate -> 409. Logout with no known cookie is idempotent."
+          }
+        ]
+      }
+    },
+    "/auth/session": {
+      "delete": {
+        "operationId": "revokeRegistrationSession",
+        "summary": "Idempotently revoke current registration session",
+        "security": [
+          {},
+          {
+            "RegistrationCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching session revoked and cleared; unknown/absent cookie returns ok without Set-Cookie",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Set-Cookie": {
+                "description": "On new authentication only: __Host-sg_registration; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400; no Domain. On logout, Max-Age=0.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin not allowed",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "origin_not_allowed"
+            ]
+          },
+          "409": {
+            "description": "Cookie and registration session context do not match",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "session_context_mismatch"
+            ]
+          },
+          "422": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "validation_error"
+            ]
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "internal_error"
+            ]
+          },
+          "503": {
+            "description": "Registration disabled or database unavailable",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "registration_disabled",
+              "dependency_unavailable"
+            ]
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Registration-Session-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Required with a known cookie; mismatch/missing/malformed/duplicate -> 409. Logout with no known cookie is idempotent."
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "RegistrationCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-sg_registration",
+        "description": "Opaque registration-only session; Secure, HttpOnly, SameSite=Lax, Path=/."
+      }
+    },
+    "schemas": {
+      "ErrorDetail": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "ErrorDetail",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "TelegramAuthRequest": {
+        "type": "object",
+        "properties": {
+          "init_data": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "Raw signed Telegram Mini App query string; never log or persist."
+          },
+          "test_consent": {
+            "$ref": "#/components/schemas/TestConsent"
+          }
+        },
+        "required": [
+          "init_data",
+          "test_consent"
+        ],
+        "additionalProperties": false
+      },
+      "TestConsent": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Only identity-profile-test-v1 is accepted."
+          },
+          "accepted": {
+            "type": "boolean",
+            "description": "Explicit affirmative synthetic consent required; false rejected."
+          }
+        },
+        "required": [
+          "version",
+          "accepted"
+        ],
+        "additionalProperties": false
+      },
+      "SaveProfileRequest": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Pre-normalization bound; normalized result must be 1..80 code points."
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "additionalProperties": false
+      },
+      "RegistrationState": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_step": {
+            "type": "string",
+            "enum": [
+              "display_name",
+              "academic_group"
+            ]
+          },
+          "registration_complete": {
+            "type": "boolean",
+            "const": false
+          },
+          "access_scope": {
+            "type": "string",
+            "const": "registration"
+          },
+          "session_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Absolute UTC expiry."
+          },
+          "registration_session_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Public context identifier, not a credential."
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "next_step",
+          "registration_complete",
+          "access_scope",
+          "session_expires_at",
+          "registration_session_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
