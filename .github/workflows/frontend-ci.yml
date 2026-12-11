@@ -1,0 +1,96 @@
+name: Frontend CI
+on:
+  pull_request:
+    paths:
+      - 'apps/web/**'
+      - 'apps/api/**'
+      - 'apps/worker/**'
+      - 'packages/contracts/**'
+      - 'infrastructure/compose.backend.yml'
+      - '.github/workflows/frontend-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/web/**'
+      - 'apps/api/**'
+      - 'apps/worker/**'
+      - 'packages/contracts/**'
+      - 'infrastructure/compose.backend.yml'
+      - '.github/workflows/frontend-ci.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      BACKEND_ROOT: ${{ github.workspace }}
+      SG_ENVIRONMENT: test
+      SG_DATABASE_URL: postgresql+psycopg://studgroup@127.0.0.1:55432/studgroup_test
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: apps/web/.nvmrc
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run contracts:check
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run type-check
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:e2e
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend and verify published schema
+        run: |
+          python -m venv "$RUNNER_TEMP/sg-python"
+          source "$RUNNER_TEMP/sg-python/bin/activate"
+          echo "$RUNNER_TEMP/sg-python/bin" >> "$GITHUB_PATH"
+          python -m pip install --no-deps -r "$BACKEND_ROOT/apps/api/requirements-dev.lock"
+          python -m pip install --no-deps --no-build-isolation -e "$BACKEND_ROOT/apps/api[dev]" -e "$BACKEND_ROOT/apps/worker"
+          python -m pip check
+          python "$BACKEND_ROOT/apps/api/check_lock.py" --dev
+          python -m studgroup_api.export_openapi --check --output "$BACKEND_ROOT/packages/contracts/openapi.json"
+      - name: Start isolated database and API
+        run: |
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
+          alembic -c "$BACKEND_ROOT/apps/api/alembic.ini" upgrade head
+          python -m pytest -q "$BACKEND_ROOT/apps/api/tests"
+          uvicorn studgroup_api.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log > "$RUNNER_TEMP/sg-api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/sg-api.pid"
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/readyz && exit 0; sleep 1; done
+          exit 1
+      - run: npm run test:integration -- --grep "healthy backend|Telegram SDK"
+      - name: Stop disposable database and test outage
+        run: |
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" stop db
+          npm run test:integration -- --grep "database outage"
+      - name: Restore database and verify recovery
+        run: |
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
+          npm run test:integration -- --grep "healthy backend returns typed"
+      - name: Inject server-side fault in test-only API instance
+        run: |
+          uvicorn --app-dir tests/integration fault_app:app --host 127.0.0.1 --port 8001 --no-access-log > "$RUNNER_TEMP/sg-fault.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/sg-fault.pid"
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:8001/healthz; then break; fi; sleep 1; done
+          SG_API_PROXY_TARGET=http://127.0.0.1:8001 npm run test:integration -- --grep "injected server fault"
+      - name: Verify frontend source cleanliness
+        run: test -z "$(git status --porcelain --untracked-files=all -- . ../../.github/workflows/frontend-ci.yml)"
+      - name: Stop isolated API processes
+        if: always()
+        run: |
+          for pid_file in "$RUNNER_TEMP/sg-api.pid" "$RUNNER_TEMP/sg-fault.pid"; do
+            if [ -f "$pid_file" ]; then kill "$(cat "$pid_file")" || true; fi
+          done
+      - name: Clean disposable test database
+        if: always()
+        run: docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" down -v

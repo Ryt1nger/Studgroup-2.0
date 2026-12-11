@@ -1,0 +1,102 @@
+import {
+  init,
+  initData,
+  miniApp,
+  retrieveLaunchParams,
+  themeParams,
+  viewport,
+} from "@tma.js/sdk";
+import type { Platform } from "../types";
+
+// SDK 3.3.0 unbinds theme subscriptions but can leave inline variables behind.
+function captureHostCss(): () => void {
+  if (typeof document === "undefined") return () => {};
+  const style = document.documentElement.style;
+  const isHostVariable = (name: string) =>
+    name.startsWith("--tg-theme-") || name.startsWith("--tg-viewport-");
+  const names = () => {
+    const result: string[] = [];
+    for (let index = 0; index < style.length; index += 1) {
+      const name = style.item(index);
+      if (isHostVariable(name)) result.push(name);
+    }
+    return result;
+  };
+  const initial = new Map<string, { value: string; priority: string }>();
+  for (const name of names()) {
+    initial.set(name, {
+      value: style.getPropertyValue(name),
+      priority: style.getPropertyPriority(name),
+    });
+  }
+  return () => {
+    for (const name of names()) style.removeProperty(name);
+    for (const [name, { value, priority }] of initial) {
+      style.setProperty(name, value, priority);
+    }
+  };
+}
+
+// Launch parameters establish the host only; never authorize a user.
+export function startTelegram(
+  disposeViewport: () => void,
+): Platform | undefined {
+  try {
+    retrieveLaunchParams();
+  } catch {
+    return undefined;
+  }
+  const restoreHostCss = captureHostCss();
+  let cleanup: (() => void) | undefined;
+  let unbindTheme: (() => void) | undefined;
+  let unbindViewport: (() => void) | undefined;
+  let disposed = false;
+  let initialized = false;
+  let proofRestored = false;
+  let sdkReleased = false;
+  const releaseSdk = () => {
+    if (sdkReleased) return;
+    sdkReleased = true;
+    proofRestored = false;
+    try {
+      unbindViewport?.();
+      unbindTheme?.();
+      if (initialized && themeParams.isMounted()) themeParams.unmount();
+      cleanup?.();
+    } finally {
+      restoreHostCss();
+    }
+  };
+  const ready = (async (): Promise<"ready" | "degraded"> => {
+    try {
+      cleanup = init();
+      initialized = true;
+      initData.restore();
+      proofRestored = true;
+      themeParams.mount();
+      unbindTheme = themeParams.bindCssVars();
+      miniApp.ready();
+      await viewport.mount({ timeout: 2000 });
+      if (disposed) {
+        return "degraded";
+      }
+      unbindViewport = viewport.bindCssVars();
+      return "ready";
+    } catch {
+      releaseSdk();
+      return "degraded";
+    }
+  })();
+  return {
+    kind: "telegram",
+    ready,
+    getLaunchProof: () =>
+      proofRestored && !disposed ? initData.raw() : undefined,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      releaseSdk();
+      disposeViewport();
+    },
+  };
+}

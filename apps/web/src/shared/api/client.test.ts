@@ -1,0 +1,109 @@
+import { describe, expect, it, vi } from "vitest";
+import { createApiClient } from "./client";
+
+const base = new URL("https://example.test/api/");
+const decode = (data: unknown): string => {
+  if (typeof data !== "string") throw new Error("Invalid");
+  return data;
+};
+
+describe("API transport", () => {
+  it("uses a typed decoder and scoped URL", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify("ok")));
+    const api = createApiClient(base, fetcher, () => true);
+    await expect(api.request({ path: "test", decode })).resolves.toBe("ok");
+    expect(fetcher.mock.calls[0]?.[0].toString()).toBe(
+      "https://example.test/api/test",
+    );
+  });
+
+  it("rejects offline, escaping paths and abort without fetching", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const api = createApiClient(base, fetcher, () => false);
+    await expect(api.request({ path: "test", decode })).rejects.toMatchObject({
+      kind: "offline",
+    });
+    await expect(
+      api.request({ path: "../private", decode }),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      api.request({ path: "https://evil.test", decode }),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      api.request({ path: "test", decode, signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ kind: "aborted" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("normalizes HTTP, invalid response and network failures", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("secret", { status: 503 }))
+      .mockResolvedValueOnce(new Response("{}"))
+      .mockRejectedValueOnce(new Error("network"));
+    const api = createApiClient(base, fetcher, () => true);
+    await expect(api.request({ path: "test", decode })).rejects.toMatchObject({
+      kind: "http",
+      status: 503,
+    });
+    await expect(api.request({ path: "test", decode })).rejects.toMatchObject({
+      kind: "invalid-response",
+    });
+    await expect(api.request({ path: "test", decode })).rejects.toMatchObject({
+      kind: "network",
+    });
+  });
+
+  it("preserves validated server error details and correlation ID", async () => {
+    const error = {
+      code: "dependency_unavailable",
+      message: "Database unavailable",
+      request_id: "request-1",
+    };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ error }), {
+        status: 503,
+        headers: { "X-Request-ID": "request-1" },
+      }),
+    );
+    const api = createApiClient(base, fetcher, () => true);
+    const pending = api.request({ path: "readyz", decode });
+    await expect(pending).rejects.toMatchObject({
+      kind: "http",
+      status: 503,
+      serverError: error,
+      requestId: "request-1",
+    });
+  });
+
+  it("ignores malformed and inconsistent error envelopes", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { code: 3 } }), {
+          status: 500,
+          headers: { "X-Request-ID": "known" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: { code: "test", message: "test", request_id: "different" },
+          }),
+          { status: 500, headers: { "X-Request-ID": "known" } },
+        ),
+      );
+    const api = createApiClient(base, fetcher, () => true);
+    for (let i = 0; i < 2; i++) {
+      const pending = api.request({ path: "test", decode });
+      await expect(pending).rejects.toMatchObject({
+        kind: "http",
+        status: 500,
+        serverError: undefined,
+        requestId: "known",
+      });
+    }
+  });
+});

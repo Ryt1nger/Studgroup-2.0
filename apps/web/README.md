@@ -1,0 +1,44 @@
+# StudGroup 2.0 — frontend foundation
+
+Technical foundation SG-FE-001/001.1. No product screens, approved design, registration or fake authentication.
+
+## Local development
+
+Node 22.16.0 and npm 10. From the repository root, start the isolated backend using docs/BACKEND_FOUNDATION.md. Then:
+
+```sh
+cd apps/web
+npm ci
+npm run contracts:check
+npm run dev
+npm run format:check
+npm run lint
+npm run type-check
+npm test
+npm run build
+npx playwright install chromium webkit
+npm run test:e2e
+npm run test:integration -- --grep "healthy backend"
+```
+
+All browser API calls use same-origin /api/. Vite dev and preview proxy strip /api and forward to http://127.0.0.1:8000 by default. Change the local loopback target only with server-side SG_API_PROXY_TARGET (see .env.example). Production must configure its reverse proxy for /api/ before SPA fallback, preserving status and X-Request-ID; no production deployment is part of this PR. No API call is made on startup. Browser mode does not authenticate or impersonate Telegram.
+
+## API contracts
+
+The backend owns packages/contracts/openapi.json. Run npm run contracts:generate after an approved contract change; commit generated.ts. npm run contracts:check compares exact deterministic generator output and fails on drift. Contract generation and CI use only the shared contract in this checkout; synchronize with main before working on contract-dependent changes. API operation wrappers use generated types plus runtime decoders. HTTP errors preserve validated error.code, error.message, error.request_id and the correlation header; malformed envelopes are not exposed. Network, offline, cancellation and invalid response remain distinct. No automatic retry of mutations.
+
+## Structure
+
+- src/app: composition, shell, routing and generic boundary; no demo screens.
+- src/platform: host adapter interface and browser/Telegram implementations. SDK imports stay inside platform/telegram; future native clients may provide their own adapter.
+- src/shared/config: same-origin API base.
+- src/shared/api: transport, generated OpenAPI types and health/readiness operation adapters.
+- src/shared/ui: neutral semantic tokens, reusable async states and accessible error recovery.
+- tests/e2e: browser smoke against production build.
+- tests/integration: actual frontend transport via Vite proxy to isolated backend; offline/reconnect, 404, 503 and test-only 500 injection. CI stops/restarts only its disposable database and uses an isolated second API instance for fault injection; no added production route.
+
+## Telegram lifecycle and limits
+
+Launch parameters establish the host, not identity. Launch proof stays in memory; no transmission until an approved auth contract exists. SDK initialization and partial-failure cleanup are isolated; pagehide (except bfcache) and Vite HMR dispose the app. SDK 3.3.0 has bounded viewport mount, but no public viewport.unmount in installed types; late completion cannot bind CSS after disposal. Browser visualViewport is used for visible height. Real Telegram iOS/Android keyboard, safe-area and native behavior need a device check in an approved test bot. No live external integration, native apps or deployment included.
+
+CI runs on frontend, backend and shared contract changes and validates the backend export, generated types, lint/type-check, unit tests, production build and actual API integration.
