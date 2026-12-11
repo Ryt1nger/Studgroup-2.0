@@ -58,6 +58,17 @@ jobs:
           alembic -c apps/api/alembic.ini downgrade base
           alembic -c apps/api/alembic.ini upgrade head
           alembic -c apps/api/alembic.ini current
+      - name: Locate reviewed delivery gateway
+        run: |
+          gateway=infrastructure/render/staging_gateway.py
+          if test -f "$gateway"; then
+            echo "SG_GATEWAY_SOURCE=$PWD/$gateway" >> "$GITHUB_ENV"
+          else
+            # PR #7 is independent until merged. Read only the pinned reviewed source.
+            git fetch --no-tags origin 6de12d192c5b0161e1cd8308b2033a7a4742af19
+            git show "6de12d192c5b0161e1cd8308b2033a7a4742af19:$gateway" > "$RUNNER_TEMP/staging_gateway.py"
+            echo "SG_GATEWAY_SOURCE=$RUNNER_TEMP/staging_gateway.py" >> "$GITHUB_ENV"
+          fi
       - name: API and PostgreSQL tests
         run: pytest -q apps/api/tests
       - name: OpenAPI contract

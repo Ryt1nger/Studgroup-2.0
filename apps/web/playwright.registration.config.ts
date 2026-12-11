@@ -10,10 +10,16 @@ export default defineConfig({
     baseURL: "https://registration.test:5443",
     ignoreHTTPSErrors: true,
     video: "on",
-    launchOptions: { args: ["--no-proxy-server", "--host-resolver-rules=MAP registration.test 127.0.0.1"] },
+    launchOptions: {
+      args: [
+        "--no-proxy-server",
+        "--host-resolver-rules=MAP registration.test 127.0.0.1",
+      ],
+    },
   },
   webServer: {
-    command: "npm run dev -- --mode registration-test --host 127.0.0.1 --port 5443 --strictPort",
+    command:
+      "npm run dev -- --mode registration-test --host 127.0.0.1 --port 5443 --strictPort",
     url: "https://127.0.0.1:5443",
     ignoreHTTPSErrors: true,
     reuseExistingServer: false,

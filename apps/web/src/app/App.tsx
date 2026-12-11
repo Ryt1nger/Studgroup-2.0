@@ -77,9 +77,13 @@ function ConfiguredApp({ platform }: { platform: Platform }) {
   return (
     <BrowserRouter>
       <Routes>
-        {platform.kind === "telegram" && <Route index element={<RegistrationApp platform={platform} />} />}
+        {platform.kind === "telegram" && (
+          <Route index element={<RegistrationApp platform={platform} />} />
+        )}
         <Route element={<Shell />}>
-          {platform.kind === "browser" && <Route index element={<Foundation platform={platform} />} />}
+          {platform.kind === "browser" && (
+            <Route index element={<Foundation platform={platform} />} />
+          )}
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

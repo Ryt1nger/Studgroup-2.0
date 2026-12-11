@@ -26,9 +26,21 @@ export default defineConfig(({ mode }) => {
       rewrite: (path: string) => path.replace(/^\/api/, ""),
     },
   };
-  const https = mode === "registration-test" ? {
-    key: readFileSync(process.env.SG_TEST_TLS_KEY || ""),
-    cert: readFileSync(process.env.SG_TEST_TLS_CERT || ""),
-  } : undefined;
-  return { plugins: [react()], server: { proxy, https, allowedHosts: mode === "registration-test" ? ["registration.test"] : undefined }, preview: { proxy } };
+  const https =
+    mode === "registration-test"
+      ? {
+          key: readFileSync(process.env.SG_TEST_TLS_KEY || ""),
+          cert: readFileSync(process.env.SG_TEST_TLS_CERT || ""),
+        }
+      : undefined;
+  return {
+    plugins: [react()],
+    server: {
+      proxy,
+      https,
+      allowedHosts:
+        mode === "registration-test" ? ["registration.test"] : undefined,
+    },
+    preview: { proxy },
+  };
 });

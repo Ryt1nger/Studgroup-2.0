@@ -9,7 +9,10 @@ function proof(user: number, age = 0) {
     query_id: randomUUID(),
     user: JSON.stringify({ id: user, first_name: "Synthetic" }),
   });
-  const data = [...fields].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => k + "=" + v).join("\n");
+  const data = [...fields]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => k + "=" + v)
+    .join("\n");
   const secret = createHmac("sha256", "WebAppData").update(key).digest();
   fields.set("hash", createHmac("sha256", secret).update(data).digest("hex"));
   return fields.toString();
@@ -18,41 +21,67 @@ const id = () => 2 ** 50 + randomInt(1, 2 ** 40);
 
 async function launch(page: Page, raw: string) {
   await page.addInitScript((value) => {
-    Object.defineProperty(window, "syntheticLaunch", { value, configurable: true });
+    Object.defineProperty(window, "syntheticLaunch", {
+      value,
+      configurable: true,
+    });
   }, raw);
   await page.goto("/tests/integration/registration-live.html");
-  await expect(page.getByRole("button", { name: "Согласен на тест" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Согласен на тест" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Согласен на тест" }).click();
 }
 
-test("real backend: consent, validate, save, restore and logout", async ({ page, context }, info) => {
+test("real backend: consent, validate, save, restore and logout", async ({
+  page,
+  context,
+}, info) => {
   const user = id();
   const requests: string[] = [];
-  page.on("request", (req) => { if (new URL(req.url()).pathname.startsWith("/api/")) requests.push(req.method() + " " + new URL(req.url()).pathname); });
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/"))
+      requests.push(req.method() + " " + new URL(req.url()).pathname);
+  });
   await launch(page, proof(user));
   const field = page.getByRole("textbox", { name: "Имя" });
   await expect(field).toBeVisible();
   await page.screenshot({ path: info.outputPath("01-name.png") });
   const cookies = await context.cookies();
-  expect(cookies.find((c) => c.name === "__Host-sg_registration")).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax" });
+  expect(
+    cookies.find((c) => c.name === "__Host-sg_registration"),
+  ).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax" });
   await field.fill("A".repeat(81));
   await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Проверьте имя и повторите.");
+  await expect(page.getByRole("alert")).toHaveText(
+    "Проверьте имя и повторите.",
+  );
   await field.fill("Тестовое имя");
   await page.getByRole("button", { name: "Продолжить" }).click();
   await expect(page.getByRole("status")).toHaveText("Сохранено");
   await page.screenshot({ path: info.outputPath("01-confirmed.png") });
-  expect(requests).toEqual(expect.arrayContaining(["POST /api/auth/telegram", "GET /api/registration/state", "PUT /api/registration/profile"]));
+  expect(requests).toEqual(
+    expect.arrayContaining([
+      "POST /api/auth/telegram",
+      "GET /api/registration/state",
+      "PUT /api/registration/profile",
+    ]),
+  );
   const next = await context.newPage();
   await launch(next, proof(user));
   await expect(next.getByRole("status")).toHaveText("Сохранено");
   await next.getByRole("button", { name: "Выйти" }).click();
   await expect(next.getByRole("alert")).toContainText("Вы вышли");
-  expect((await context.cookies()).find((c) => c.name === "__Host-sg_registration")).toBeUndefined();
+  expect(
+    (await context.cookies()).find((c) => c.name === "__Host-sg_registration"),
+  ).toBeUndefined();
   expect(await next.evaluate(() => localStorage.length)).toBe(0);
 });
 
-test("real backend: account switch refuses stale writes without clearing other cookie", async ({ page, context }) => {
+test("real backend: account switch refuses stale writes without clearing other cookie", async ({
+  page,
+  context,
+}) => {
   await launch(page, proof(id()));
   await expect(page.getByRole("textbox", { name: "Имя" })).toBeVisible();
   const other = await context.newPage();
@@ -67,9 +96,14 @@ test("real backend: account switch refuses stale writes without clearing other c
   await expect(other.getByRole("status")).toHaveText("Сохранено");
 });
 
-test("real backend: expired launch and absent cookie do not expose profile", async ({ page, context }) => {
+test("real backend: expired launch and absent cookie do not expose profile", async ({
+  page,
+  context,
+}) => {
   await launch(page, proof(id(), 600));
-  await expect(page.getByRole("alert")).toContainText("Откройте приложение заново");
+  await expect(page.getByRole("alert")).toContainText(
+    "Откройте приложение заново",
+  );
   await expect(page.getByRole("textbox")).toHaveCount(0);
   const next = await context.newPage();
   await launch(next, proof(id()));
@@ -81,7 +115,10 @@ test("real backend: expired launch and absent cookie do not expose profile", asy
   await expect(next.getByRole("textbox")).toHaveCount(0);
 });
 
-test("real backend: offline save does not confirm and reconnect revalidates", async ({ page, context }) => {
+test("real backend: offline save does not confirm and reconnect revalidates", async ({
+  page,
+  context,
+}) => {
   await launch(page, proof(id()));
   const field = page.getByRole("textbox", { name: "Имя" });
   await expect(field).toBeVisible();

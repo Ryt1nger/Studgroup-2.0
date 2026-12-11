@@ -47,7 +47,9 @@ export function IdentityView({
       return (
         <RegistrationFrame>
           <RegistrationStatus kind="error">{state.message}</RegistrationStatus>
-          {state.retryable !== false && <TextAction onClick={onRetry}>Повторить</TextAction>}
+          {state.retryable !== false && (
+            <TextAction onClick={onRetry}>Повторить</TextAction>
+          )}
         </RegistrationFrame>
       );
     case "name":

@@ -5,7 +5,10 @@ import type { IdentityViewState } from "./IdentityView";
 type Api = ReturnType<typeof createRegistrationApi>;
 export type RegistrationView = IdentityViewState | { kind: "consent" };
 
-export function createRegistrationController(api: Api, publish: (view: RegistrationView) => void) {
+export function createRegistrationController(
+  api: Api,
+  publish: (view: RegistrationView) => void,
+) {
   let confirmed: RegistrationState | undefined;
   let active: AbortController | undefined;
   let epoch = 0;
@@ -36,7 +39,8 @@ export function createRegistrationController(api: Api, publish: (view: Registrat
     active = request;
     return request;
   };
-  const current = (request: AbortController) => !stopped && active === request && !request.signal.aborted;
+  const current = (request: AbortController) =>
+    !stopped && active === request && !request.signal.aborted;
   const render = (state: RegistrationState, error?: string) => {
     if (Date.parse(state.session_expires_at) <= Date.now()) {
       reset("Сессия истекла. Откройте приложение заново.");
@@ -44,12 +48,25 @@ export function createRegistrationController(api: Api, publish: (view: Registrat
     }
     confirmed = state;
     clearTimeout(expiry);
-    expiry = setTimeout(() => reset("Сессия истекла. Откройте приложение заново."), Date.parse(state.session_expires_at) - Date.now());
+    expiry = setTimeout(
+      () => reset("Сессия истекла. Откройте приложение заново."),
+      Date.parse(state.session_expires_at) - Date.now(),
+    );
     if (state.next_step === "academic_group") emit({ kind: "saved" });
-    else emit({ kind: "name", contextKey: epoch, initialName: state.display_name ?? "", submitting: false, error });
+    else
+      emit({
+        kind: "name",
+        contextKey: epoch,
+        initialName: state.display_name ?? "",
+        submitting: false,
+        error,
+      });
   };
   const check = (result: RegistrationState, expected: RegistrationState) => {
-    if (result.registration_session_id !== expected.registration_session_id || result.user_id !== expected.user_id) {
+    if (
+      result.registration_session_id !== expected.registration_session_id ||
+      result.user_id !== expected.user_id
+    ) {
       reset("Контекст сессии изменился. Откройте приложение заново.");
       return false;
     }
@@ -57,16 +74,27 @@ export function createRegistrationController(api: Api, publish: (view: Registrat
   };
   const message = (error: unknown) => {
     if (error instanceof ApiFailure) {
-      if (error.kind === "offline" || error.kind === "network") return "Нет подключения. Проверьте сеть и повторите.";
+      if (error.kind === "offline" || error.kind === "network")
+        return "Нет подключения. Проверьте сеть и повторите.";
       if (error.status === 422) return "Проверьте имя и повторите.";
-      if (error.status === 503) return "Сервис временно недоступен. Повторите позже.";
+      if (error.status === 503)
+        return "Сервис временно недоступен. Повторите позже.";
     }
     return "Не удалось выполнить запрос. Повторите позже.";
   };
-  const failed = (error: unknown, request: AbortController, prior?: RegistrationState) => {
+  const failed = (
+    error: unknown,
+    request: AbortController,
+    prior?: RegistrationState,
+  ) => {
     if (!current(request)) return;
     active = undefined;
-    if (error instanceof ApiFailure && (error.status === 401 || error.status === 409 || error.kind === "invalid-response")) {
+    if (
+      error instanceof ApiFailure &&
+      (error.status === 401 ||
+        error.status === 409 ||
+        error.kind === "invalid-response")
+    ) {
       reset("Сессия недействительна. Откройте приложение заново.");
       return;
     }
@@ -85,10 +113,22 @@ export function createRegistrationController(api: Api, publish: (view: Registrat
       const request = start();
       emit({ kind: "loading" });
       try {
-        const state = await api.authenticate({ init_data: proof, test_consent: { accepted: true, version: "identity-profile-test-v1" } }, request.signal);
+        const state = await api.authenticate(
+          {
+            init_data: proof,
+            test_consent: {
+              accepted: true,
+              version: "identity-profile-test-v1",
+            },
+          },
+          request.signal,
+        );
         if (!current(request)) return;
         // A successful POST is not enough: verify the browser received its cookie.
-        const restored = await api.state(state.registration_session_id, request.signal);
+        const restored = await api.state(
+          state.registration_session_id,
+          request.signal,
+        );
         if (!current(request) || !check(restored, state)) return;
         active = undefined;
         render(restored);
@@ -104,7 +144,10 @@ export function createRegistrationController(api: Api, publish: (view: Registrat
       // Revalidate in the existing instance; never bootstrap from cookie alone.
       emit({ kind: "loading" });
       try {
-        const result = await api.state(prior.registration_session_id, request.signal);
+        const result = await api.state(
+          prior.registration_session_id,
+          request.signal,
+        );
         if (!current(request) || !check(result, prior)) return;
         active = undefined;
         render(result);
@@ -118,7 +161,11 @@ export function createRegistrationController(api: Api, publish: (view: Registrat
       const request = start();
       emit({ ...view, submitting: true, error: undefined });
       try {
-        const result = await api.save(prior.registration_session_id, { display_name: name }, request.signal);
+        const result = await api.save(
+          prior.registration_session_id,
+          { display_name: name },
+          request.signal,
+        );
         if (!current(request) || !check(result, prior)) return;
         if (result.next_step !== "academic_group" || !result.display_name) {
           reset("Сервер не подтвердил сохранение. Откройте приложение заново.");

@@ -308,3 +308,79 @@ The active OpenAPI contains RegistrationStateResponse and RegistrationStep
 schema names; fields are as approved. No frontend files are modified in this PR.
 Proof rows are intentionally retained (including revoked/expired sessions); a
 later retention policy requires separate approval before processing real data.
+
+## 9. SG-BE-002.1 — delivery gateway and HTTPS integration
+
+The same public origin serves the web application and /api/*; canonical
+OpenAPI paths remain relative to the API base, not hardcoded to /api.
+Starlette Mount preserves the external path in ASGI scope["path"] and
+provides the accumulated mount prefix in scope["root_path"]. The middleware
+uses the router-relative path with a segment-boundary check, never a header
+or a raw URL. For all four registration routes and trailing-slash aliases,
+including 4xx/5xx, return Cache-Control: no-store and a server request ID;
+aliases return structured 404 without a Location header. Logs contain
+only canonical allowlisted route labels; no query, cookie, context ID,
+profile, initData or unrecognized raw path.
+
+Regression tests: apps/api/tests/test_registration_mount.py. Both an isolated
+Mount/lifespan fixture and the actual infrastructure gateway are exercised.
+While PR #7 is independent, backend CI reads its reviewed immutable SHA
+6de12d192c5b0161e1cd8308b2033a7a4742af19 into RUNNER_TEMP without merging
+or editing its branch. After the gateway file exists in the checkout, CI uses
+that file. Only the gateway's static asset directory and API settings are
+substituted in tests; the actual Mount and lifespan are unchanged. ASGI HTTPS
+transport does not perform TLS negotiation. For local combined regression,
+set SG_GATEWAY_SOURCE to the reviewed staging_gateway.py and run pytest with
+the disposable DB migrated to head.
+
+### Frontend coordination: proposed browser acceptance harness
+
+Use a disposable combined checkout containing the accepted backend SHA,
+frontend registration work and PR #7 gateway, after architecture approval
+of the integration order. Do not edit the backend from the frontend PR or
+weaken the test gate. Build the actual staging image (frontend types must
+already be regenerated), run the actual gateway over TLS, and use one
+local-only HTTPS origin: https://studgroup.test:8443. Map studgroup.test to
+127.0.0.1 in the isolated runner (hosts entry or Chromium host resolver);
+generate a short-lived test certificate with SAN DNS:studgroup.test and
+trust it only in the isolated test runner/browser. Do not change global
+TLS settings or use an insecure cookie fallback. The existing HTTP Vite
+dev/proxy test configuration is not sufficient for this registration flow.
+
+Suggested reproducible setup in the combined checkout (Linux CI; the frontend
+owner may implement an equivalent isolated HTTPS runner):
+- Start a fresh Compose project using infrastructure/compose.backend.yml,
+  service db only; apply Alembic upgrade head against that disposable database.
+  Do not point at Supabase or Render.
+- Build infrastructure/docker/staging.Dockerfile as a test image. Start its
+  staging_gateway:create_gateway with uvicorn --factory --host 0.0.0.0
+  --port 8443 --ssl-keyfile /test-tls/key.pem --ssl-certfile /test-tls/cert.pem
+  --no-access-log, overriding only the test container entrypoint. Mount the
+  generated temporary key/cert read-only with permissions appropriate for the
+  container user; bind host port 8443 to 127.0.0.1 only. Join the Compose
+  project's default network; use db:5432/studgroup_test in SG_DATABASE_URL.
+  Migration command may be executed in a separate disposable container on
+  that same network, before the gateway starts.
+- Set SG_ENVIRONMENT=test, SG_REGISTRATION_TEST_ENABLED=true,
+  SG_REGISTRATION_TEST_ORIGIN=https://studgroup.test:8443 and a freshly
+  generated synthetic signing key in SG_REGISTRATION_TEST_SIGNING_KEY
+  (synthetic- plus 32–128 URL-safe characters). Pass the same key exclusively
+  to the isolated test signer, not to the web bundle, browser or logs.
+- Playwright baseURL https://studgroup.test:8443; API base /api/; no cross-origin
+  calls, no redirects and no artificial injection of the session cookie.
+  Generate signed initData with current auth_date, unique query_id, synthetic
+  user ID and HMAC-SHA256 using the test signer; inject only the signed
+  proof into the test-only Telegram host fixture. Obtain explicit test consent
+  before exchanging proof. Keep context UUID in each instance's memory.
+- Assert genuine Set-Cookie flags and browser cookie round trip, POST
+  /api/auth/telegram, GET /api/registration/state, PUT /api/registration/profile,
+  DELETE /api/auth/session, stale/missing context, cross-tab account switching,
+  expired/replayed proof, no-store and no redirect on aliases. Avoid logging
+  response bodies, proof or cookies; sanitize screenshots/traces and keep
+  all data synthetic. Cleanup the gateway, Compose project/volume and temporary
+  TLS material after tests, including failure paths.
+
+The browser harness is a coordination proposal, not a claim that frontend
+has implemented or passed it. The backend ASGI gateway tests are independent
+of the future browser acceptance. No frontend or live infrastructure changes
+are part of SG-BE-002.1.
