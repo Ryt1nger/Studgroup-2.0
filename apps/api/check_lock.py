@@ -37,7 +37,7 @@ def main() -> None:
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
     lock = locked_versions(root / ("requirements-dev.lock" if args.dev else "requirements.lock"))
-    installed = {
+    installed: dict[str, str] = {
         canonicalize_name(dist.metadata["Name"]): dist.version
         for dist in distributions()
     }
