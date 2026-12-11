@@ -138,10 +138,11 @@ export function createRegistrationController(
       }
     },
     async resume() {
-      if (stopped || !accepted || !confirmed || active) return;
+      if (stopped || !accepted || !confirmed) return;
       const prior = confirmed;
       const request = start();
-      // Revalidate in the existing instance; never bootstrap from cookie alone.
+      // Revalidate on foreground/reconnect, even if an old write is in flight.
+      // Its response is ignored; the server decides what actually committed.
       emit({ kind: "loading" });
       try {
         const result = await api.state(

@@ -57,12 +57,16 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       if (!document.hidden) void instance.resume();
     };
     window.addEventListener("online", resume);
+    window.addEventListener("focus", resume);
+    window.addEventListener("pageshow", resume);
     document.addEventListener("visibilitychange", resume);
     return () => {
       alive = false;
       instance.dispose();
       controller.current = null;
       window.removeEventListener("online", resume);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pageshow", resume);
       document.removeEventListener("visibilitychange", resume);
     };
   }, [platform]);

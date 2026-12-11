@@ -39,7 +39,21 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run contracts:check
-      - run: npm run format:check
+      - name: Check formatting
+        run: |
+          npm run format:check || {
+            npm run format
+            node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          const changed = execFileSync('git',['diff','--name-only','--relative','-z']).toString().split('\0').filter(Boolean);
+          for (const path of changed) {
+            const chunks=fs.readFileSync(path).toString('base64').match(/.{1,4096}/g) ?? [];
+            for (let i=0;i<chunks.length;i++) process.stdout.write('SG_FORMAT '+JSON.stringify([path,i,chunks.length,chunks[i]])+'\n');
+          }
+          JS
+            exit 1
+          }
       - run: npm run lint
       - run: npm run type-check
       - run: npm test
