@@ -137,8 +137,8 @@ def actual_gateway(source: Path, tmp_path: Path, monkeypatch, api):
 @pytest.mark.anyio
 @pytest.mark.parametrize("delivery_gateway", [False, True])
 async def test_mounted_full_registration(delivery_gateway, tmp_path, monkeypatch, caplog):
-    if not os.getenv("SG_DATABASE_URL"):
-        pytest.skip("Set isolated PostgreSQL DSN")
+    if not os.getenv("SG_YDB_ENDPOINT"):
+        pytest.skip("Set isolated YDB endpoint")
     api = create_app(settings())
     if delivery_gateway:
         source = os.getenv("SG_GATEWAY_SOURCE")

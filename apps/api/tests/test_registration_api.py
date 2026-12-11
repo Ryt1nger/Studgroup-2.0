@@ -10,20 +10,14 @@ from uuid import uuid4
 import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import func, select, text
 from test_registration_domain import TEST_KEY, proof_fields, signed
 
 from studgroup_api.api.registration import CONTEXT_HEADER, COOKIE
 from studgroup_api.config import Settings
 from studgroup_api.main import create_app
 from studgroup_api.observability import LOGGER
-from studgroup_api.storage.database import Database
-from studgroup_api.storage.registration_models import (
-    AuthSession,
-    RegistrationProgress,
-    TelegramAccount,
-    User,
-)
+from studgroup_api.storage.ydb import YdbStore
+from studgroup_api.storage.ydb_repository import YdbRepository, timestamp
 
 ORIGIN = "https://testserver"
 CONSENT = {"version": "identity-profile-test-v1", "accepted": True}
@@ -49,6 +43,8 @@ def settings(*, enabled: bool = True, live: bool = True) -> Settings:
     ) or "postgresql+psycopg://studgroup@127.0.0.1:1/studgroup_test"
     return Settings(
         environment="test", database_url=SecretStr(dsn),
+        ydb_endpoint=os.getenv("SG_YDB_ENDPOINT") if live else None,
+        ydb_database=os.getenv("SG_YDB_DATABASE") if live else None,
         registration_test_enabled=enabled,
         registration_test_signing_key=SecretStr(TEST_KEY),
     )
@@ -65,8 +61,8 @@ async def client_for(app) -> AsyncIterator[httpx.AsyncClient]:
 
 @pytest.fixture
 async def live_app():
-    if not os.getenv("SG_DATABASE_URL"):
-        pytest.skip("Set isolated PostgreSQL DSN")
+    if not os.getenv("SG_YDB_ENDPOINT"):
+        pytest.skip("Set isolated YDB endpoint")
     app = create_app(settings())
     # Only synthetic identities in the explicitly validated local test DB.
     async with app.router.lifespan_context(app):
@@ -200,17 +196,24 @@ async def test_identity_restore_context_switch_and_replay(live_app) -> None:
         assert again.status_code == 200 and "set-cookie" not in again.headers
         check_error(await browser.post("/auth/telegram", json=payload(raw_a)), 409, "telegram_init_data_replayed")
 
-    db: Database = live_app.state.database
-    with db.transaction() as session:
-        account = session.get(TelegramAccount, a_id)
+    db: YdbStore = live_app.state.registration_store
+
+    def inspect(repo: YdbRepository):
+        account = repo.one("telegram_accounts", a_id)
         assert account is not None
-        assert session.scalar(select(func.count()).select_from(TelegramAccount).where(TelegramAccount.telegram_user_id == a_id)) == 1
-        assert session.scalar(select(func.count()).select_from(RegistrationProgress).where(RegistrationProgress.user_id == account.user_id)) == 1
-        sessions = session.scalars(select(AuthSession).where(AuthSession.user_id == account.user_id)).all()
+        user_id = account["user_id"]
+        assert len(repo.select("telegram_accounts", {"telegram_user_id": a_id})) == 1
+        assert len(repo.select("registration_sessions", {"user_id": user_id})) == 1
+        sessions = repo.select("auth_sessions", {"user_id": user_id})
         assert len(sessions) == 2
-        assert any(row.token_digest == hashlib.sha256(token_a.encode()).digest() for row in sessions)
-        assert all(len(row.proof_digest) == 32 and len(row.token_digest) == 32 for row in sessions)
-        assert all(row.proof_valid_until > row.created_at for row in sessions)
+        assert any(row["token_digest"] == hashlib.sha256(token_a.encode()).digest() for row in sessions)
+        assert all(len(row["proof_digest"]) == 32 and len(row["token_digest"]) == 32 for row in sessions)
+        assert all(timestamp(row["proof_valid_until"]) > timestamp(row["created_at"]) for row in sessions)
+        for row in sessions:
+            assert repo.one("consumed_proofs", row["proof_digest"]) is not None
+            assert repo.one("auth_token_keys", row["token_digest"]) is not None
+
+    db.run_native(inspect)
 
 
 @pytest.mark.integration
@@ -233,14 +236,23 @@ async def test_parallel_requests_and_expiry(live_app) -> None:
     state = distinct[0][1]
     token = distinct[0][2]
     assert token
-    db: Database = live_app.state.database
-    with db.transaction() as session:
-        account = session.get(TelegramAccount, user_id)
+    db: YdbStore = live_app.state.registration_store
+
+    def expire(repo: YdbRepository):
+        account = repo.one("telegram_accounts", user_id)
         assert account is not None
-        assert session.scalar(select(func.count()).select_from(User).where(User.id == account.user_id)) == 1
-        assert session.scalar(select(func.count()).select_from(AuthSession).where(AuthSession.user_id == account.user_id)) == 5
-        # Simulate passage of time without weakening the absolute expiry constraint.
-        session.execute(text("UPDATE auth_sessions SET created_at=now()-interval '25 hours', expires_at=now()-interval '1 hour' WHERE id=:id"), {"id": state["registration_session_id"]})
+        assert len(repo.select("users", {"id": account["user_id"]})) == 1
+        assert len(repo.select("auth_sessions", {"user_id": account["user_id"]})) == 5
+        now = datetime.now(UTC)
+        # Direct synthetic fixture mutation, not the application repository's update path.
+        decl, params = repo.parameters("auth_sessions", {
+            "id": state["registration_session_id"],
+            "created_at": now - timedelta(hours=25),
+            "expires_at": now - timedelta(hours=1),
+        })
+        repo.rows(decl + " UPDATE auth_sessions SET created_at=$created_at, expires_at=$expires_at WHERE id=$id;", params)
+
+    db.run_native(expire)
     async with client_for(live_app) as c:
         c.cookies.set(COOKIE, token)
         check_error(await c.get("/registration/state", headers=context(state)), 401, "session_invalid")
@@ -282,23 +294,21 @@ async def test_privacy_and_revocation_race(live_app, caplog, monkeypatch) -> Non
 @pytest.mark.integration
 @pytest.mark.anyio
 async def test_rollback_does_not_consume_proof_or_create_identity(live_app, monkeypatch) -> None:
-    from studgroup_api.storage.registration import RegistrationRepository
 
     user_id = (1 << 51) + int(uuid4().hex[:10], 16)
     raw = launch(user_id)
-    original = RegistrationRepository.add_session
+    original = YdbRepository.add_session
 
     def fail_after_flush(repo, auth):
         original(repo, auth)
         raise RuntimeError("synthetic transaction failure")
 
-    monkeypatch.setattr(RegistrationRepository, "add_session", fail_after_flush)
+    monkeypatch.setattr(YdbRepository, "add_session", fail_after_flush)
     async with client_for(live_app) as c:
         check_error(await c.post("/auth/telegram", json=payload(raw)), 500, "internal_error")
-        db: Database = live_app.state.database
-        with db.transaction() as session:
-            assert session.get(TelegramAccount, user_id) is None
-        monkeypatch.setattr(RegistrationRepository, "add_session", original)
+        db: YdbStore = live_app.state.registration_store
+        assert db.run_native(lambda repo: repo.one("telegram_accounts", user_id)) is None
+        monkeypatch.setattr(YdbRepository, "add_session", original)
         result = await login(c, raw)
         assert result["next_step"] == "display_name"
 

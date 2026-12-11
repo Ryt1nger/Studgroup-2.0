@@ -15,6 +15,14 @@ services:
       retries: 20
     volumes:
       - test_db:/var/lib/postgresql/data
+  ydb:
+    image: ydbplatform/local-ydb:26.2.1.16
+    hostname: ydb
+    environment:
+      GRPC_PORT: "2136"
+      GRPC_TLS_PORT: "2135"
+      MON_PORT: "8765"
+      YDB_USE_IN_MEMORY_PDISKS: "1"
   api:
     build:
       context: ..
@@ -22,15 +30,19 @@ services:
     environment:
       SG_ENVIRONMENT: local
       SG_DATABASE_URL: postgresql+psycopg://studgroup@db:5432/studgroup_test
+      SG_YDB_ENDPOINT: grpc://ydb:2136
+      SG_YDB_DATABASE: /local
     depends_on:
       db:
         condition: service_healthy
+      ydb:
+        condition: service_started
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=5).close()"]
       interval: 5s
-      timeout: 6s
+      timeout: 10s
       retries: 12
   worker:
     build:

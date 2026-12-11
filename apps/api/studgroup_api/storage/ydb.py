@@ -94,7 +94,11 @@ class YdbStore:
             return result
 
     def run_transaction(self, callback: Callable[[RegistrationRepository], T]) -> T:
-        return self.run_native(callback)
+        def validated(repo: YdbRepository) -> T:
+            self.check_version(repo)
+            return callback(repo)
+
+        return self.run_native(validated)
 
     def run_native(self, callback: Callable[[YdbRepository], T], *, deadline: float | None = None) -> T:
         until = deadline if deadline is not None else monotonic() + BUDGET
