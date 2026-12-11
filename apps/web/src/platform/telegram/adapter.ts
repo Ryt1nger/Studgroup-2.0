@@ -8,6 +8,33 @@ import {
 } from "@tma.js/sdk";
 import type { Platform } from "../types";
 
+// SDK 3.3.0 unbinds theme subscriptions but can leave inline variables behind.
+function captureHostCss(): () => void {
+  if (typeof document === "undefined") return () => {};
+  const style = document.documentElement.style;
+  const isHostVariable = (name: string) =>
+    name.startsWith("--tg-theme-") || name.startsWith("--tg-viewport-");
+  const names = () =>
+    Array.from({ length: style.length }, (_, index) => style.item(index)).filter(
+      isHostVariable,
+    );
+  const initial = new Map(
+    names().map((name) => [
+      name,
+      {
+        value: style.getPropertyValue(name),
+        priority: style.getPropertyPriority(name),
+      },
+    ]),
+  );
+  return () => {
+    for (const name of names()) style.removeProperty(name);
+    for (const [name, { value, priority }] of initial) {
+      style.setProperty(name, value, priority);
+    }
+  };
+}
+
 // Launch parameters establish the host only; never authorize a user.
 export function startTelegram(
   disposeViewport: () => void,
@@ -17,6 +44,7 @@ export function startTelegram(
   } catch {
     return undefined;
   }
+  const restoreHostCss = captureHostCss();
   let cleanup: (() => void) | undefined;
   let unbindTheme: (() => void) | undefined;
   let unbindViewport: (() => void) | undefined;
@@ -28,10 +56,14 @@ export function startTelegram(
     if (sdkReleased) return;
     sdkReleased = true;
     proofRestored = false;
-    unbindViewport?.();
-    unbindTheme?.();
-    if (initialized && themeParams.isMounted()) themeParams.unmount();
-    cleanup?.();
+    try {
+      unbindViewport?.();
+      unbindTheme?.();
+      if (initialized && themeParams.isMounted()) themeParams.unmount();
+      cleanup?.();
+    } finally {
+      restoreHostCss();
+    }
   };
   const ready = (async (): Promise<"ready" | "degraded"> => {
     try {
