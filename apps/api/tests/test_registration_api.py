@@ -13,7 +13,7 @@ from pydantic import SecretStr, ValidationError
 from sqlalchemy import func, select, text
 from test_registration_domain import TEST_KEY, proof_fields, signed
 
-from studgroup_api.api.registration import COOKIE, CONTEXT_HEADER
+from studgroup_api.api.registration import CONTEXT_HEADER, COOKIE
 from studgroup_api.config import Settings
 from studgroup_api.main import create_app
 from studgroup_api.observability import LOGGER
