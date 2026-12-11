@@ -1,7 +1,7 @@
 # SG-BE-002 — Registration: Identity & Profile
 ## API contract proposal (awaiting architecture approval)
 
-Status: **ARCHITECTURE APPROVED with mandatory context isolation (SG-BE-002 review)**. Implementation follows in this PR. Base main: `b22765d38438438e0b1c611055a9cea3b6c5badf`.
+Status: **ARCHITECTURE APPROVED with mandatory context isolation (SG-BE-002 review)**. Implemented in this PR; active generated OpenAPI is authoritative. Base main: `b22765d38438438e0b1c611055a9cea3b6c5badf`.
 This records the accepted contract and the mandatory review clarifications. The machine-readable
 proposal is [registration-identity.openapi.json](../packages/contracts/proposals/registration-identity.openapi.json).
 It describes the new operations; the generated active OpenAPI remains the source of truth for implemented endpoints. Coordinate frontend generation against the implementation SHA.
@@ -34,10 +34,10 @@ No consent ledger for real users or real legal workflow in this task.
 
 ## 2. Proposed HTTP interface
 
-All new routes are JSON (except the cookie headers), HTTPS same-origin, and use
+All new routes are JSON (except the cookie headers), HTTPS same-origin (exact configured test origin), and use
 the existing error envelope and server-generated X-Request-ID. No credentials in
 URLs or JSON responses. All responses on these routes, including errors, have
-Cache-Control: no-store. No permissive CORS. Unsafe methods require an exact
+Cache-Control: no-store. No permissive CORS. Query strings are rejected (422), registration trailing-slash aliases return 404 rather than redirecting. Protocol, DTO and origin validation can reject a malformed request before the transactional session-context check. Unsafe methods require an exact
 allowlisted Origin (missing, null or mismatch -> 403); JSON body routes require
 application/json (415 otherwise). Limit authentication/profile request bodies
 to 32 KiB before full buffering, including chunked requests; reject 413 if exceeded.
@@ -234,11 +234,11 @@ creates only the four tables/constraints/indexes; downgrade drops only new
 tables in FK-safe order on disposable test DB. Downgrade destroys new data;
 no live execution or destructive production operation authorized. Import
 model metadata into Alembic; verify upgrade/check/downgrade/upgrade in CI.
-No schema changes in this draft PR checkpoint.
+Implemented in revision 0002_registration_identity; the previous Foundation migration is unchanged.
 
-## 6. Implementation / acceptance plan after approval
+## 6. Implementation / acceptance checks
 
-No new dependency is expected (stdlib hmac/hashlib/secrets/unicodedata,
+No new dependency is required (stdlib hmac/hashlib/secrets/unicodedata,
 existing FastAPI/Pydantic/SQLAlchemy/PostgreSQL). Keep Telegram verification
 in adapter, session/registration policy in application/domain, persistence
 in storage and HTTP DTO/error mapping in API. Reuse safe logging, request ID
@@ -286,4 +286,25 @@ Do not declare full CI green until relevant checks actually pass.
 6. Frontend contract regeneration coordination and live cookie compatibility
    validation as separate gates.
 
-Architecture review approved this contract with the session-context amendments above. Implementation, migration, active OpenAPI and feature tests are required before merge; frontend regeneration remains coordinated.
+Architecture review approved the contract with the session-context amendments above. The implementation, migration, generated OpenAPI and feature tests are committed; frontend regeneration remains coordinated.
+
+## 8. Running the isolated tests
+
+From repository root, using the existing locked dev environment and disposable
+PostgreSQL database, apply `alembic -c apps/api/alembic.ini upgrade head`, then
+run `pytest -q apps/api/tests`. The tests inject a synthetic signer in memory;
+no real Telegram token or external service is needed. Normal API startup leaves
+registration disabled. For a controlled test harness only, use explicit
+`SG_ENVIRONMENT=test`, `SG_REGISTRATION_TEST_ENABLED=true`,
+`SG_REGISTRATION_TEST_SIGNING_KEY` matching synthetic- followed by 32–128 URL-safe
+characters, and `SG_REGISTRATION_TEST_ORIGIN` (defaults to https://testserver;
+HTTPS .test hostnames with optional port also allowed). Do not use any actual
+Telegram identity or token. Plain HTTP does not authorize requests. Production,
+staging, or local cannot enable the registration gate. Test consent and origin
+must be explicit on each exchange. Test credentials and synthetic identities
+must never be used for live data. The test gate is not proof of legal consent.
+
+The active OpenAPI contains RegistrationStateResponse and RegistrationStep
+schema names; fields are as approved. No frontend files are modified in this PR.
+Proof rows are intentionally retained (including revoked/expired sessions); a
+later retention policy requires separate approval before processing real data.

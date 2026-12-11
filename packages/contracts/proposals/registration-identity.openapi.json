@@ -3,7 +3,7 @@
   "info": {
     "title": "StudGroup SG-BE-002 — approved design",
     "version": "0.1.0-design.2",
-    "description": "Architecture-approved design with mandatory session-context isolation; implementation generated OpenAPI is authoritative."
+    "description": "Architecture-approved design; active generated packages/contracts/openapi.json is authoritative for implementation."
   },
   "x-status": "architecture-approved-design",
   "paths": {
@@ -371,6 +371,35 @@
               "session_invalid"
             ]
           },
+          "403": {
+            "description": "Origin not allowed",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "origin_not_allowed"
+            ]
+          },
           "409": {
             "description": "Cookie and registration session context do not match",
             "headers": {
@@ -398,6 +427,35 @@
             },
             "x-error-codes": [
               "session_context_mismatch"
+            ]
+          },
+          "422": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "validation_error"
             ]
           },
           "500": {
@@ -867,6 +925,35 @@
             },
             "x-error-codes": [
               "session_context_mismatch"
+            ]
+          },
+          "422": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server generated request ID; same as error.request_id for errors.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "description": "No caching of registration responses.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-codes": [
+              "validation_error"
             ]
           },
           "500": {

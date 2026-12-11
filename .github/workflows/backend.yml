@@ -61,14 +61,7 @@ jobs:
       - name: API and PostgreSQL tests
         run: pytest -q apps/api/tests
       - name: OpenAPI contract
-        run: |
-          python -m studgroup_api.export_openapi --output "$RUNNER_TEMP/generated-openapi.json"
-          if ! python -m studgroup_api.export_openapi --check; then
-            echo 'GENERATED_OPENAPI_BEGIN'
-            cat "$RUNNER_TEMP/generated-openapi.json"
-            echo 'GENERATED_OPENAPI_END'
-            exit 1
-          fi
+        run: python -m studgroup_api.export_openapi --check
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: backend-openapi
