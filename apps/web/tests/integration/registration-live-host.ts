@@ -4,7 +4,7 @@ const proof = (window as Window & { syntheticLaunch?: string }).syntheticLaunch;
 if (
   import.meta.env.MODE !== "registration-test" ||
   !proof ||
-  location.origin !== "https://registration.test:5443"
+  location.origin !== "https://studgroup.test:8443"
 )
   throw new Error("Isolated test only");
 const theme = { bg_color: "#ffffff", text_color: "#000000" } as const;

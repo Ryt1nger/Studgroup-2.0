@@ -23,12 +23,14 @@ export type IdentityViewState =
 export function IdentityView({
   state,
   onSubmit,
+  onEdit,
   onRetry,
   onFeedback,
   onLogout,
 }: {
   state: IdentityViewState;
   onSubmit: (name: string) => void;
+  onEdit?: (name: string) => void;
   onRetry: () => void;
   onFeedback?: () => void;
   onLogout?: () => void;
@@ -60,6 +62,7 @@ export function IdentityView({
           submitting={state.submitting}
           error={state.error}
           onSubmit={onSubmit}
+          onEdit={onEdit}
           onFeedback={onFeedback}
         />
       );

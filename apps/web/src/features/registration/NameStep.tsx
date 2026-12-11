@@ -12,6 +12,7 @@ export interface NameStepProps {
   submitting: boolean;
   error?: string;
   onSubmit: (name: string) => void;
+  onEdit?: (name: string) => void;
   onFeedback?: () => void;
 }
 
@@ -20,6 +21,7 @@ export function NameStep({
   submitting,
   error,
   onSubmit,
+  onEdit,
   onFeedback,
 }: NameStepProps) {
   const formId = useId();
@@ -52,6 +54,7 @@ export function NameStep({
           onFeedback={onFeedback}
           onChange={(value) => {
             setName(value);
+            onEdit?.(value);
             setValidation(undefined);
           }}
         />

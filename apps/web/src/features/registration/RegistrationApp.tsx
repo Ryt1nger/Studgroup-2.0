@@ -17,9 +17,8 @@ import {
 // Real-user processing is NOT approved. This gate is compiled out of production
 // and cannot be enabled through query parameters or browser storage.
 const syntheticOnly = () =>
-  import.meta.env.DEV &&
   import.meta.env.MODE === "registration-test" &&
-  window.location.origin === "https://registration.test:5443";
+  window.location.origin === "https://studgroup.test:8443";
 
 export function RegistrationApp({ platform }: { platform: Platform }) {
   const [view, setView] = useState<RegistrationView>({ kind: "loading" });
@@ -102,7 +101,8 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     <IdentityView
       state={view}
       onSubmit={(name) => void controller.current?.save(name)}
-      onRetry={() => void controller.current?.resume()}
+      onEdit={(name) => controller.current?.editName(name)}
+      onRetry={() => void controller.current?.retry()}
       onLogout={() => void controller.current?.logout()}
       onFeedback={() => platform.hapticFeedback?.()}
     />

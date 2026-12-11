@@ -11,6 +11,8 @@ export function createRegistrationController(
 ) {
   let confirmed: RegistrationState | undefined;
   let active: AbortController | undefined;
+  let draft: string | undefined;
+  let logoutContext: string | undefined;
   let epoch = 0;
   let accepted = false;
   let stopped = false;
@@ -30,6 +32,8 @@ export function createRegistrationController(
   const reset = (message: string) => {
     cancel();
     confirmed = undefined;
+    draft = undefined;
+    logoutContext = undefined;
     accepted = false;
     emit({ kind: "auth-error", message, retryable: false });
   };
@@ -52,12 +56,14 @@ export function createRegistrationController(
       () => reset("Сессия истекла. Откройте приложение заново."),
       Date.parse(state.session_expires_at) - Date.now(),
     );
-    if (state.next_step === "academic_group") emit({ kind: "saved" });
-    else
+    if (state.next_step === "academic_group") {
+      draft = undefined;
+      emit({ kind: "saved" });
+    } else
       emit({
         kind: "name",
         contextKey: epoch,
-        initialName: state.display_name ?? "",
+        initialName: draft ?? state.display_name ?? "",
         submitting: false,
         error,
       });
@@ -98,7 +104,9 @@ export function createRegistrationController(
       reset("Сессия недействительна. Откройте приложение заново.");
       return;
     }
-    if (prior && view.kind === "name") render(prior, message(error));
+    if (logoutContext) {
+      emit({ kind: "auth-error", message: "Не удалось выйти. " + message(error), retryable: true });
+    } else if (prior && view.kind === "name") render(prior, message(error));
     else {
       // Hide all profile fields while state is unverified.
       emit({ kind: "auth-error", message: message(error), retryable: !!prior });
@@ -109,6 +117,7 @@ export function createRegistrationController(
       if (stopped || view.kind !== "consent") return;
       cancel();
       confirmed = undefined;
+      draft = undefined;
       accepted = true;
       const request = start();
       emit({ kind: "loading" });
@@ -138,7 +147,7 @@ export function createRegistrationController(
       }
     },
     async resume() {
-      if (stopped || !accepted || !confirmed) return;
+      if (stopped || logoutContext || !accepted || !confirmed) return;
       const prior = confirmed;
       const request = start();
       // Revalidate on foreground/reconnect, even if an old write is in flight.
@@ -156,9 +165,13 @@ export function createRegistrationController(
         failed(error, request, prior);
       }
     },
+    editName(name: string) {
+      if (!stopped && confirmed && view.kind === "name" && !view.submitting) draft = name;
+    },
     async save(name: string) {
       if (stopped || active || !confirmed || view.kind !== "name") return;
       const prior = confirmed;
+      draft ??= name;
       const request = start();
       emit({ ...view, submitting: true, error: undefined });
       try {
@@ -179,22 +192,35 @@ export function createRegistrationController(
       }
     },
     async logout() {
-      if (stopped || !confirmed || active) return;
-      const prior = confirmed;
+      if (stopped || active) return;
+      const context = logoutContext ?? confirmed?.registration_session_id;
+      if (!context) return;
+      // Once logout is requested, retain only the context for an explicit retry.
+      // Never restore the old profile on reconnect, even if DELETE failed.
+      logoutContext = context;
+      confirmed = undefined;
+      draft = undefined;
+      accepted = false;
       const request = start();
       emit({ kind: "loading" });
       try {
-        await api.logout(prior.registration_session_id, request.signal);
+        await api.logout(context, request.signal);
         if (!current(request)) return;
         reset("Вы вышли. Откройте приложение заново.");
       } catch (error) {
-        failed(error, request, prior);
+        failed(error, request);
       }
+    },
+    async retry() {
+      if (logoutContext) await this.logout();
+      else await this.resume();
     },
     dispose() {
       stopped = true;
       cancel();
       confirmed = undefined;
+      draft = undefined;
+      logoutContext = undefined;
       accepted = false;
     },
   };
