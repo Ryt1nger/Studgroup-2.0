@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
+from starlette.types import Scope
 
 from studgroup_api.api.errors import error_response, request_id
 from studgroup_api.api.registration import (
@@ -21,6 +22,15 @@ from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import RegistrationError
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.database import Database
+
+
+def application_path(scope: Scope) -> str:
+    """Match the path relative to the ASGI router, including nested mounts."""
+    path: str = scope["path"]
+    root: str = scope.get("root_path", "").rstrip("/")
+    if root and (path == root or path.startswith(root + "/")):
+        return path[len(root):] or "/"
+    return path
 
 
 class StudGroupAPI(FastAPI):
@@ -94,11 +104,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Trust no client-supplied correlation identifier; issue a fresh UUID.
         request.state.request_id = str(uuid4())
         started = perf_counter()
+        path = application_path(request.scope)
+        registration_path = path.rstrip("/") in REGISTRATION_PATHS
         response: Response
         try:
-            if request.url.path not in REGISTRATION_PATHS and (
-                request.url.path.rstrip("/") in REGISTRATION_PATHS
-            ):
+            if registration_path and path not in REGISTRATION_PATHS:
                 # Do not redirect registration URLs or reflect their query strings.
                 response = error_response(request, 404, "not_found", "Resource not found")
             else:
@@ -109,9 +119,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = error_response(request, 500, "internal_error", "Internal server error")
         rid = request_id(request)
         response.headers["X-Request-ID"] = rid
-        if request.url.path.rstrip("/") in REGISTRATION_PATHS:
+        if registration_path:
             response.headers["Cache-Control"] = "no-store"
         route = getattr(request.scope.get("route"), "path", None)
+        # Rejected aliases never reach the router; log only their allowlisted canonical name.
+        if registration_path:
+            route = path.rstrip("/")
         emit_event(
             "http.request",
             request_id=rid,
