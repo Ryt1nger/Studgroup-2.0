@@ -10,8 +10,7 @@ const sdk = vi.hoisted(() => ({
   themeBind: vi.fn(),
   themeMounted: vi.fn(),
   themeUnmount: vi.fn(),
-  viewportMount:
-    vi.fn<(options: { timeout: number; signal: AbortSignal }) => Promise<void>>(),
+  viewportMount: vi.fn<(options: { timeout: number }) => Promise<void>>(),
   viewportBind: vi.fn(),
   ready: vi.fn(),
 }));
@@ -80,15 +79,17 @@ describe("Telegram host adapter", () => {
     platform?.dispose();
   });
 
-  it("cancels a pending mount during disposal", async () => {
+  it("does not bind a viewport that resolves after disposal", async () => {
+    let complete: (() => void) | undefined;
     sdk.viewportMount.mockImplementation(
-      ({ signal }) =>
-        new Promise((_, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason));
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
         }),
     );
     const platform = startTelegram(vi.fn());
     platform?.dispose();
+    complete?.();
     await expect(platform?.ready).resolves.toBe("degraded");
     expect(sdk.viewportBind).not.toHaveBeenCalled();
   });

@@ -22,7 +22,6 @@ export function startTelegram(
   let unbindViewport: (() => void) | undefined;
   let disposed = false;
   let initialized = false;
-  const mountAbort = new AbortController();
   const ready = (async (): Promise<"ready" | "degraded"> => {
     try {
       cleanup = init();
@@ -31,7 +30,7 @@ export function startTelegram(
       themeParams.mount();
       unbindTheme = themeParams.bindCssVars();
       miniApp.ready();
-      await viewport.mount({ timeout: 2000, signal: mountAbort.signal });
+      await viewport.mount({ timeout: 2000 });
       if (disposed) {
         return "degraded";
       }
@@ -50,7 +49,6 @@ export function startTelegram(
       if (disposed) return;
       disposed = true;
       unbindViewport?.();
-      mountAbort.abort();
       unbindTheme?.();
       if (themeParams.isMounted()) themeParams.unmount();
       cleanup?.();
