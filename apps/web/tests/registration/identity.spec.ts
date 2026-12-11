@@ -33,17 +33,17 @@ async function launch(page: Page, raw: string) {
   const consent = page.getByRole("button", { name: "Согласен на тест" });
   try {
     await expect(consent).toBeVisible({ timeout: 10_000 });
-  } catch (error) {
+  } catch {
     // Report only static boot diagnostics, not raw launch proof or credentials.
-    console.log("Boot diagnostics", {
+    const diagnostics = {
       runtimeErrors,
       origin: new URL(page.url()).origin,
       rootChildren: await page.locator("#root").count(),
       hasApp: await page.locator(".reg-screen").count(),
       hasFoundation: await page.locator(".app-shell").count(),
       body: (await page.locator("body").innerText()).slice(0, 100),
-    });
-    throw error;
+    };
+    throw new Error(JSON.stringify(diagnostics));
   }
   await page.getByRole("button", { name: "Согласен на тест" }).click();
 }
