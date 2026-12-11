@@ -77,9 +77,19 @@ async def test_mounted_registration_errors_and_aliases(prefix, monkeypatch, capl
                 assert "location" not in response.headers
                 assert marker not in response.text
         check_error(await client.post(prefix + "/auth/telegram", json=payload(marker)), 401, "telegram_init_data_invalid")
-        check_error(await client.get(prefix + "/registration/state"), 503, "dependency_unavailable")
+        check_error(await client.get(prefix + "/registration/state"), 401, "session_invalid")
+        check_error(await client.post(prefix + "/auth/telegram", json=payload(launch(123456))), 503, "dependency_unavailable")
         check_error(await client.get(prefix + "/registration/state?private=" + marker), 422, "validation_error")
         check_error(await client.post(prefix + "/registration/state"), 405, "method_not_allowed")
+        # Even an unexpected server failure must preserve privacy headers.
+        from studgroup_api.application.registration import RegistrationService
+
+        def fail(*args, **kwargs):
+            raise RuntimeError(marker)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(RegistrationService, "state", fail)
+            check_error(await client.get(prefix + "/registration/state"), 500, "internal_error")
         health = await client.get(prefix + "/healthz")
         assert health.status_code == 200 and health.json() == {"status": "ok"}
         assert "cache-control" not in health.headers
@@ -107,7 +117,10 @@ async def test_mounted_disabled_gate_and_errors():
 
 def actual_gateway(source: Path, tmp_path: Path, monkeypatch, api):
     # Load the actual PR #7 gateway without copying its code into this branch.
-    spec = importlib.util.spec_from_file_location("sg_gateway_under_test", source)
+    # Copy to the test temp directory so import cannot create pycache in the repo.
+    source_copy = tmp_path / "staging_gateway.py"
+    source_copy.write_bytes(source.read_bytes())
+    spec = importlib.util.spec_from_file_location("sg_gateway_under_test", source_copy)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
