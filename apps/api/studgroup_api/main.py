@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from time import perf_counter
+from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
@@ -9,11 +10,26 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from studgroup_api.api.errors import error_response, request_id
+from studgroup_api.api.registration import (
+    REGISTRATION_PATHS,
+    registration_error_response,
+)
+from studgroup_api.api.registration import router as registration_router
 from studgroup_api.api.routes import router
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
+from studgroup_api.domain.registration import RegistrationError
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.database import Database
+
+
+class StudGroupAPI(FastAPI):
+    def openapi(self) -> dict[str, Any]:
+        schema = super().openapi()
+        schema.setdefault("components", {}).setdefault("securitySchemes", {})[
+            "RegistrationCookie"
+        ] = {"type": "apiKey", "in": "cookie", "name": "__Host-sg_registration"}
+        return schema
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -21,11 +37,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging()
         try:
-            database = Database(settings if settings is not None else Settings())
+            resolved_settings = settings if settings is not None else Settings()
+            database = Database(resolved_settings)
         except Exception as exc:
             emit_failure("api.startup_failed", exc)
             raise RuntimeError("API startup failed; see diagnostic event") from None
         app.state.database = database
+        app.state.settings = resolved_settings
         emit_event("api.started")
         try:
             yield
@@ -37,8 +55,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise RuntimeError("API shutdown failed; see diagnostic event") from None
             emit_event("api.stopped")
 
-    app = FastAPI(title="StudGroup API", version="0.1.0", lifespan=lifespan)
+    app = StudGroupAPI(title="StudGroup API", version="0.1.0", lifespan=lifespan)
     app.include_router(router)
+    app.include_router(registration_router)
+
+    @app.exception_handler(RegistrationError)
+    async def registration_failure(request: Request, exc: RegistrationError) -> JSONResponse:
+        return registration_error_response(request, exc)
 
     @app.exception_handler(DependencyUnavailable)
     async def unavailable(request: Request, exc: DependencyUnavailable) -> JSONResponse:
@@ -72,18 +95,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request.state.request_id = str(uuid4())
         started = perf_counter()
         try:
-            response = await call_next(request)
+            if request.url.path not in REGISTRATION_PATHS and (
+                request.url.path.rstrip("/") in REGISTRATION_PATHS
+            ):
+                # Do not redirect registration URLs or reflect their query strings.
+                response = error_response(request, 404, "not_found", "Resource not found")
+            else:
+                response = await call_next(request)
         except Exception as exc:
             emit_failure("http.server_error", exc, request_id=request_id(request), status=500)
             # Do not serialize exception text or stack frames into public logs/responses.
             response = error_response(request, 500, "internal_error", "Internal server error")
         rid = request_id(request)
         response.headers["X-Request-ID"] = rid
+        if request.url.path.rstrip("/") in REGISTRATION_PATHS:
+            response.headers["Cache-Control"] = "no-store"
         route = getattr(request.scope.get("route"), "path", None)
         emit_event(
             "http.request",
             request_id=rid,
-            route=route if route in {"/healthz", "/readyz", "/docs", "/openapi.json", "/redoc"}
+            route=route if route in REGISTRATION_PATHS | {"/healthz", "/readyz", "/docs", "/openapi.json", "/redoc"}
             else None,
             status=response.status_code,
             duration_ms=round((perf_counter() - started) * 1000, 2),
