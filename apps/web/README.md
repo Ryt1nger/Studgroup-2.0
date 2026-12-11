@@ -60,3 +60,29 @@ cancel pending requests and reject late results. Do not mount the name view
 from a previous cookie before the current launch is verified. The UI tests
 exercise local view reset only; actual session isolation and stale-response
 handling require the final backend contract and real integration tests.
+
+## SG-FE-002.1 — live API integration in isolated test mode
+
+The main Telegram route now mounts RegistrationApp. Ordinary production/local
+builds fail closed: no initData/profile exchange until real legal consent is
+approved. The separate Vite mode registration-test requires HTTPS
+registration.test:5443 and an explicit synthetic consent action. The test
+host fixture imports the real app and SDK; it never implements authentication.
+The Node test signer generates synthetic proofs, the browser receives only
+the signed proof. Browser cookies are issued by real FastAPI on isolated
+PostgreSQL; the frontend never reads them. Context UUID is instance memory
+only; GET/PUT/DELETE carry X-Registration-Session-ID. A new launch always
+POSTs proof and confirms GET before displaying state. 401/409, invalid
+responses and expiry discard local state; no logout for another context.
+Responses from aborted/disposed requests are ignored. Mutations are never
+automatically retried; reconnect/foreground revalidates with GET.
+The name completion view is only reached after server confirmation.
+No academic-group screen or real consent flow is implemented.
+
+CI generates a disposable TLS certificate and synthetic signer, starts
+a local FastAPI test process with the approved backend settings, exercises
+actual requests via the HTTPS Vite proxy (loopback only), and stops the
+disposable DB for the 503 check. Run playwright.registration.config.ts
+only with this isolated setup. This equivalent harness is not a deployment
+or a physical Telegram WebView test. Screenshots/videos contain synthetic
+data only and are stored as registration-api-evidence.

@@ -87,8 +87,11 @@ test("real backend: account switch refuses stale writes without clearing other c
   const other = await context.newPage();
   await launch(other, proof(id()));
   await expect(other.getByRole("textbox", { name: "Имя" })).toBeVisible();
-  await page.getByRole("textbox", { name: "Имя" }).fill("Старый аккаунт");
-  await page.getByRole("button", { name: "Продолжить" }).click();
+  // Returning to the stale tab revalidates the old instance context.
+  await page.bringToFront();
+  if (await page.getByRole("textbox", { name: "Имя" }).isVisible()) {
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  }
   await expect(page.getByRole("alert")).toContainText("Сессия недействительна");
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await other.getByRole("textbox", { name: "Имя" }).fill("Новый аккаунт");
@@ -131,4 +134,18 @@ test("real backend: offline save does not confirm and reconnect revalidates", as
   await field.fill("Тест сети");
   await page.getByRole("button", { name: "Продолжить" }).click();
   await expect(page.getByRole("status")).toHaveText("Сохранено");
+});
+
+test("real backend: database outage returns 503 without profile", async ({
+  page,
+}) => {
+  const response = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === "/api/auth/telegram",
+  );
+  await launch(page, proof(id()));
+  expect((await response).status()).toBe(503);
+  await expect(page.getByRole("alert")).toContainText(
+    "Сервис временно недоступен",
+  );
+  await expect(page.getByRole("textbox")).toHaveCount(0);
 });

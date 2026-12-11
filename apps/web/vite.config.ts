@@ -23,6 +23,11 @@ export default defineConfig(({ mode }) => {
   const proxy = {
     "/api/": {
       target: target.origin,
+      // The isolated TLS terminator supplies the trusted external scheme.
+      headers:
+        mode === "registration-test"
+          ? { "X-Forwarded-Proto": "https" }
+          : undefined,
       rewrite: (path: string) => path.replace(/^\/api/, ""),
     },
   };

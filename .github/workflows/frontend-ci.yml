@@ -89,12 +89,20 @@ jobs:
           uvicorn studgroup_api.main:create_app --factory --host 127.0.0.1 --port 8002 --no-access-log > "$RUNNER_TEMP/sg-registration.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/sg-registration.pid"
           for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:8002/readyz; then break; fi; sleep 1; done
-          SG_API_PROXY_TARGET=http://127.0.0.1:8002 npx playwright test --config playwright.registration.config.ts
+          SG_API_PROXY_TARGET=http://127.0.0.1:8002 npx playwright test --config playwright.registration.config.ts --grep-invert "database outage"
+          mkdir -p "$RUNNER_TEMP/registration-evidence"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" stop db
+          SG_API_PROXY_TARGET=http://127.0.0.1:8002 npx playwright test --config playwright.registration.config.ts --grep "database outage"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: registration-api-evidence
           path: |
+            ${{ runner.temp }}/registration-evidence/**/*.png
+            ${{ runner.temp }}/registration-evidence/**/*.webm
             apps/web/test-results/**/*.png
             apps/web/test-results/**/*.webm
           if-no-files-found: ignore
