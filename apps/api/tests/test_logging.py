@@ -23,6 +23,10 @@ def captured_events(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.anyio
 async def test_no_private_request_data_in_logs(client_factory, captured_events, caplog) -> None:
+    # Capture server-side INFO and above; HTTPX is the external test client,
+    # whose own request URL logs are not part of the application logging path.
+    caplog.set_level(logging.INFO)
+    caplog.set_level(logging.WARNING, logger="httpx")
     # Synthetic sentinels, never real credentials or user data.
     private = {
         "path": "synthetic-private-path",
@@ -76,6 +80,8 @@ async def test_no_private_request_data_in_logs(client_factory, captured_events, 
         assert [r.status_code for r in (failed, database, handled, invalid, missing, unavailable)] == [
             500, 500, 500, 422, 404, 503,
         ]
+    for name in ("sqlalchemy", "psycopg", "uvicorn.access"):
+        assert not logging.getLogger(name).isEnabledFor(logging.CRITICAL)
     events = [json.loads(line) for line in captured_events.getvalue().splitlines()]
     failures = [event for event in events if event["event"] == "http.server_error"]
     assert {event["error_kind"] for event in failures} >= {

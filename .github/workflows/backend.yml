@@ -40,17 +40,17 @@ jobs:
           python-version: '3.12'
       - name: Install locked dependencies
         run: |
-          python -m venv .venv-backend
-          echo "$PWD/.venv-backend/bin" >> "$GITHUB_PATH"
-          .venv-backend/bin/python -m pip install --no-deps -r apps/api/requirements-dev.lock
-          .venv-backend/bin/python -m pip install --no-build-isolation --no-deps -e 'apps/api[dev]' -e apps/worker
-          .venv-backend/bin/python -m pip check
+          python -m venv apps/api/.venv
+          echo "$PWD/apps/api/.venv/bin" >> "$GITHUB_PATH"
+          apps/api/.venv/bin/python -m pip install --no-deps -r apps/api/requirements-dev.lock
+          apps/api/.venv/bin/python -m pip install --no-build-isolation --no-deps -e 'apps/api[dev]' -e apps/worker
+          apps/api/.venv/bin/python -m pip check
       - name: Lock coverage
         run: python apps/api/check_lock.py --dev
       - name: Ruff
         run: ruff check --config apps/api/pyproject.toml apps/api apps/worker
       - name: Strict type check
-        run: mypy --config-file apps/api/pyproject.toml apps/api/studgroup_api apps/worker/studgroup_worker
+        run: mypy --config-file apps/api/pyproject.toml apps/api/check_lock.py apps/api/studgroup_api apps/worker/studgroup_worker
       - name: Migration round trip
         run: |
           alembic -c apps/api/alembic.ini upgrade head
@@ -76,8 +76,10 @@ jobs:
           docker compose -f infrastructure/compose.backend.yml exec -T api python /app/apps/api/check_lock.py
           docker compose -f infrastructure/compose.backend.yml exec -T api python -m pip check
           docker compose -f infrastructure/compose.backend.yml ps
-      - name: Check tracked working tree
-        run: git diff --exit-code && git diff --cached --exit-code
+      - name: Check clean working tree
+        run: |
+          git status --short --untracked-files=all
+          test -z "$(git status --porcelain --untracked-files=all)"
       - name: Remove disposable CI containers
         if: always()
         run: docker compose -f infrastructure/compose.backend.yml down -v

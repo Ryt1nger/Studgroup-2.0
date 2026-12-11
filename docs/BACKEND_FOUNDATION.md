@@ -33,8 +33,8 @@ Do not use `down -v` unless deliberately deleting this disposable test volume.
 ## Native setup and checks
 
 ```sh
-python3.12 -m venv .venv
-source .venv/bin/activate
+python3.12 -m venv apps/api/.venv
+source apps/api/.venv/bin/activate
 python -m pip install --no-deps -r apps/api/requirements-dev.lock
 python -m pip install --no-build-isolation --no-deps -e 'apps/api[dev]' -e apps/worker
 python -m pip check
@@ -45,7 +45,7 @@ export SG_DATABASE_URL=postgresql+psycopg://studgroup@127.0.0.1:55432/studgroup_
 alembic -c apps/api/alembic.ini upgrade head
 alembic -c apps/api/alembic.ini check
 ruff check --config apps/api/pyproject.toml apps/api apps/worker
-mypy --config-file apps/api/pyproject.toml apps/api/studgroup_api apps/worker/studgroup_worker
+mypy --config-file apps/api/pyproject.toml apps/api/check_lock.py apps/api/studgroup_api apps/worker/studgroup_worker
 pytest -q apps/api/tests
 python -m studgroup_api.export_openapi --check
 uvicorn studgroup_api.main:create_app --factory --no-access-log
@@ -105,4 +105,5 @@ Starlette TestClient imports. Docker smoke still exercises real HTTP.
 Export the contract as documented in packages/contracts/README.md. Changes
 to API shape require review before frontend integration. CI checks the export,
 lint, strict type checking, API tests, migrations, live PostgreSQL and Docker
-startup. CI and local use synthetic test data only.
+startup. CI also checks that no tracked or non-ignored untracked files were
+created or modified. CI and local use synthetic test data only.
