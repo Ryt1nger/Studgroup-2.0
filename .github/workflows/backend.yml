@@ -87,11 +87,13 @@ jobs:
           # Diagnose static public schema DDL against the anonymous disposable node.
           python - <<'PY'
           import ydb
+          from time import monotonic
           from studgroup_api.config import Settings
           from studgroup_api.storage.ydb import YdbStore
           from studgroup_api.storage.ydb_schema import TABLES
           store = YdbStore(Settings())
           try:
+              store.connect(monotonic()+30)
               with store.pool.checkout(timeout=5) as session:
                   for name, spec in TABLES.items():
                       try:
