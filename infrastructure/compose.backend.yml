@@ -1,0 +1,42 @@
+name: studgroup-backend
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: studgroup
+      POSTGRES_DB: studgroup_test
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studgroup -d studgroup_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - test_db:/var/lib/postgresql/data
+  api:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/backend.Dockerfile
+    environment:
+      SG_ENVIRONMENT: local
+      SG_DATABASE_URL: postgresql+psycopg://studgroup@db:5432/studgroup_test
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=5).close()"]
+      interval: 5s
+      timeout: 6s
+      retries: 12
+  worker:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/backend.Dockerfile
+    command: ["python", "-m", "studgroup_worker.main"]
+    stop_grace_period: 10s
+volumes:
+  test_db:
