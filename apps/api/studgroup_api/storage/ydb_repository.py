@@ -7,10 +7,15 @@ from uuid import UUID, uuid4
 
 import ydb
 
+from studgroup_api.domain.academic_group import normalize_group_code, valid_institution_id
 from studgroup_api.domain.registration import (
     MAX_TELEGRAM_ID,
     TEST_CONSENT_VERSION,
+    AcademicGroup,
+    AcademicGroupSelection,
     AuthSession,
+    RegistrationCode,
+    RegistrationError,
     RegistrationState,
     RegistrationStep,
     normalize_display_name,
@@ -113,7 +118,7 @@ class YdbRepository:
             raise broken()
         # Explicit absent-key read protects both optimistic conflict handling and
         # collision classification. INSERT never overwrites an existing key.
-        if self.one(table, values[spec.key]) is not None:
+        if self.select(table, {key: values[key] for key in spec.keys}):
             raise KeyConflict()
         decl, params = self.parameters(table, values)
         columns = ", ".join(values)
@@ -159,11 +164,20 @@ class YdbRepository:
             raise broken()
         name = user["display_name"]
         step = progress["next_step"]
+        selection = self._selection(user_id)
         if name is None:
-            if step != RegistrationStep.DISPLAY_NAME:
+            if step != RegistrationStep.DISPLAY_NAME or selection is not None:
                 raise broken()
         else:
-            if not isinstance(name, str) or step != RegistrationStep.ACADEMIC_GROUP:
+            if not isinstance(name, str):
+                raise broken()
+            if step == RegistrationStep.ACADEMIC_GROUP:
+                if selection is not None:
+                    raise broken()
+            elif step == RegistrationStep.UNIVERSITY_ACCOUNT:
+                if selection is None:
+                    raise broken()
+            else:
                 raise broken()
             try:
                 valid = normalize_display_name(name) == name
@@ -172,6 +186,57 @@ class YdbRepository:
             if not valid:
                 raise broken()
         return user, progress
+
+    def _selection(self, user_id: UUID) -> AcademicGroupSelection | None:
+        row = self.one("registration_academic_groups", str(user_id))
+        if row is None:
+            return None
+        institution = row["institution_id"]
+        code = row["normalized_group_code"]
+        version = row["selection_version"]
+        if (
+            uuid_value(row["user_id"]) != user_id
+            or not isinstance(institution, str) or not valid_institution_id(institution)
+            or not isinstance(code, str) or type(version) is not int or version != 1
+        ):
+            raise broken()
+        try:
+            if normalize_group_code(code) != code:
+                raise broken()
+        except RegistrationError:
+            raise broken() from None
+        return AcademicGroupSelection(
+            AcademicGroup(uuid_value(row["academic_group_id"]), institution, code),
+            version, timestamp(row["selected_at"]),
+        )
+
+    def get_group_selection(self, user_id: UUID) -> AcademicGroupSelection | None:
+        self.identity(user_id)
+        return self._selection(user_id)
+
+    def confirm_group_selection(
+        self, user_id: UUID, group: AcademicGroup, now: datetime
+    ) -> AcademicGroupSelection:
+        _, progress = self.identity(user_id)
+        selected = self._selection(user_id)
+        if selected is not None:
+            if selected.group != group:
+                raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+            return selected
+        if progress["next_step"] != RegistrationStep.ACADEMIC_GROUP:
+            raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+        if not valid_institution_id(group.institution_id) or normalize_group_code(group.group_code) != group.group_code:
+            raise broken()
+        self.insert("registration_academic_groups", {
+            "user_id": str(user_id), "academic_group_id": str(group.id),
+            "institution_id": group.institution_id, "normalized_group_code": group.group_code,
+            "selection_version": 1, "selected_at": now,
+        })
+        self.update("registration_sessions", {
+            "user_id": str(user_id), "next_step": RegistrationStep.UNIVERSITY_ACCOUNT.value,
+            "updated_at": now,
+        })
+        return AcademicGroupSelection(group, 1, now)
 
     def auth(self, session_id: UUID) -> AuthSession:
         row = self.one("auth_sessions", str(session_id))
@@ -262,18 +327,24 @@ class YdbRepository:
 
     def state(self, auth: AuthSession) -> RegistrationState:
         user, progress = self.identity(auth.user_id)
+        selection = self._selection(auth.user_id)
         return RegistrationState(
             auth.user_id, auth.id, user["display_name"],
             RegistrationStep(progress["next_step"]), auth.expires_at,
+            selection.group if selection is not None else None,
         )
 
     def save_name(self, user_id: UUID, name: str, now: datetime) -> None:
         user, progress = self.identity(user_id)
-        if user["display_name"] != name or progress["next_step"] != RegistrationStep.ACADEMIC_GROUP:
+        changed = user["display_name"] != name
+        if changed:
             self.update("users", {"id": str(user_id), "display_name": name, "updated_at": now})
+        if changed or progress["next_step"] == RegistrationStep.DISPLAY_NAME:
+            step = RegistrationStep(progress["next_step"])
+            if step == RegistrationStep.DISPLAY_NAME:
+                step = RegistrationStep.ACADEMIC_GROUP
             self.update("registration_sessions", {
-                "user_id": str(user_id), "next_step": RegistrationStep.ACADEMIC_GROUP.value,
-                "updated_at": now,
+                "user_id": str(user_id), "next_step": step.value, "updated_at": now,
             })
 
     def revoke_session(self, session_id: UUID, now: datetime) -> None:

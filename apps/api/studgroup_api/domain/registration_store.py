@@ -5,7 +5,12 @@ from datetime import datetime
 from typing import Protocol, TypeVar
 from uuid import UUID
 
-from studgroup_api.domain.registration import AuthSession, RegistrationState
+from studgroup_api.domain.registration import (
+    AcademicGroup,
+    AcademicGroupSelection,
+    AuthSession,
+    RegistrationState,
+)
 
 T = TypeVar("T")
 
@@ -17,8 +22,14 @@ class RegistrationRepository(Protocol):
     def add_session(self, auth: AuthSession) -> None: ...
     def state(self, auth: AuthSession) -> RegistrationState: ...
     def save_name(self, user_id: UUID, name: str, now: datetime) -> None: ...
+    def get_group_selection(self, user_id: UUID) -> AcademicGroupSelection | None: ...
+    def confirm_group_selection(
+        self, user_id: UUID, group: AcademicGroup, now: datetime
+    ) -> AcademicGroupSelection: ...
     def revoke_session(self, session_id: UUID, now: datetime) -> None: ...
 
 
 class RegistrationStore(Protocol):
-    def run_transaction(self, callback: Callable[[RegistrationRepository], T]) -> T: ...
+    def run_transaction(
+        self, callback: Callable[[RegistrationRepository], T], *, deadline: float | None = None
+    ) -> T: ...

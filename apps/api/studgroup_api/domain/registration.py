@@ -17,6 +17,10 @@ class RegistrationCode(StrEnum):
     UNSUPPORTED_MEDIA = "unsupported_media_type"
     VALIDATION = "validation_error"
     DISABLED = "registration_disabled"
+    INSTITUTION_NOT_SUPPORTED = "institution_not_supported"
+    GROUP_CODE_INVALID = "academic_group_code_invalid"
+    STEP_CONFLICT = "registration_step_conflict"
+    GROUP_UNAVAILABLE = "academic_group_unavailable"
 
 
 class RegistrationError(Exception):
@@ -35,6 +39,7 @@ MAX_TELEGRAM_ID = (1 << 52) - 1
 class RegistrationStep(StrEnum):
     DISPLAY_NAME = "display_name"
     ACADEMIC_GROUP = "academic_group"
+    UNIVERSITY_ACCOUNT = "university_account"
 
 
 @dataclass(frozen=True)
@@ -46,12 +51,29 @@ class VerifiedProof:
 
 
 @dataclass(frozen=True)
+class AcademicGroup:
+    id: UUID
+    institution_id: str
+    group_code: str
+
+
+@dataclass(frozen=True)
+class AcademicGroupSelection:
+    """Persisted selection, not membership or permission. Version 1 is immutable."""
+
+    group: AcademicGroup
+    version: int
+    selected_at: datetime
+
+
+@dataclass(frozen=True)
 class RegistrationState:
     user_id: UUID
     registration_session_id: UUID
     display_name: str | None
     next_step: RegistrationStep
     session_expires_at: datetime
+    academic_group: AcademicGroup | None = None
 
 
 def normalize_display_name(value: str) -> str:
@@ -75,6 +97,7 @@ def normalize_display_name(value: str) -> str:
     if not 1 <= len(result) <= 80 or not any(category(c)[0] in "LNS" for c in result):
         raise RegistrationError(RegistrationCode.VALIDATION)
     return result
+
 
 @dataclass(frozen=True)
 class AuthSession:
