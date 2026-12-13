@@ -10,15 +10,18 @@
   --reg-logo-width: 290px;
   --reg-symbol-width: 74px;
   --reg-word-width: 208px;
+  --reg-top-spacing: 20px;
+  /* Keep the V3 button baseline without copying its demo footer controls. */
+  --reg-bottom-spacing: 60px;
   --reg-pad-top: max(
-    20px,
+    var(--reg-top-spacing),
     var(--sg-safe-top, 0px),
     env(safe-area-inset-top),
     var(--tg-viewport-safe-area-inset-top, 0px),
     var(--tg-viewport-content-safe-area-inset-top, 0px)
   );
   --reg-pad-bottom: max(
-    24px,
+    var(--reg-bottom-spacing),
     var(--sg-safe-bottom, 0px),
     env(safe-area-inset-bottom),
     var(--tg-viewport-safe-area-inset-bottom, 0px),
@@ -385,12 +388,8 @@
 }
 @media (max-height: 510px) {
   .reg-screen {
-    --reg-pad-top: max(12px, var(--sg-safe-top, 0px), env(safe-area-inset-top));
-    --reg-pad-bottom: max(
-      12px,
-      var(--sg-safe-bottom, 0px),
-      env(safe-area-inset-bottom)
-    );
+    --reg-top-spacing: 12px;
+    --reg-bottom-spacing: 12px;
   }
   .reg-body {
     padding-block: 12px;

@@ -13,13 +13,21 @@ test("Registration UI: V3 intro is one continuous logo with transparent silhouet
     const phases: string[] = [];
     let firstLogo: Element | null = null;
     let stable = true;
+    let blocked = true;
     const observer = new MutationObserver(() => {
       const frame = document.querySelector(".reg-screen");
       const phase = frame?.getAttribute("data-intro-phase");
       const logo = frame?.querySelector(".reg-logo");
       if (logo && !firstLogo) firstLogo = logo;
       if (logo && logo !== firstLogo) stable = false;
-      if (phase && phases.at(-1) !== phase) phases.push(phase);
+      if (phase && phases.at(-1) !== phase) {
+        phases.push(phase);
+        if (
+          phase !== "ready" &&
+          !frame?.querySelector("main")?.hasAttribute("inert")
+        )
+          blocked = false;
+      }
     });
     observer.observe(document, {
       childList: true,
@@ -28,16 +36,17 @@ test("Registration UI: V3 intro is one continuous logo with transparent silhouet
       attributeFilter: ["data-intro-phase"],
     });
     Object.defineProperty(window, "sgIntroProbe", {
-      value: () => ({ phases, stable }),
+      value: () => ({ phases, stable, blocked }),
     });
   });
   await page.goto(fixture);
   const frame = page.locator(".reg-screen");
-  await expect(frame).toHaveAttribute("data-intro-phase", "icon");
-  await expect(frame.locator("main")).toHaveAttribute("inert", "");
+  // Capture natural playback in video. A screenshot can take longer than a
+  // short phase, so assertions use the independent mutation history.
   await expect(frame.locator(".reg-symbol")).toHaveJSProperty("complete", true);
-  await page.screenshot({ path: info.outputPath("v3-01-icon.png") });
-  await expect(frame).toHaveAttribute("data-intro-phase", "word");
+  if ((await frame.getAttribute("data-intro-phase")) === "icon") {
+    await page.screenshot({ path: info.outputPath("v3-01-icon.png") });
+  }
   const halo = await frame.locator(".reg-symbol-halo").evaluate((el) => ({
     source:
       (el as HTMLImageElement).src ===
@@ -48,9 +57,9 @@ test("Registration UI: V3 intro is one continuous logo with transparent silhouet
   expect(halo.source).toBe(true);
   expect(halo.filter).toContain("blur");
   expect(halo.background).toBe("rgba(0, 0, 0, 0)");
-  await page.screenshot({ path: info.outputPath("v3-02-reveal.png") });
-  await expect(frame).toHaveAttribute("data-intro-phase", "dock");
-  await page.screenshot({ path: info.outputPath("v3-03-dock.png") });
+  if ((await frame.getAttribute("data-intro-phase")) === "word") {
+    await page.screenshot({ path: info.outputPath("v3-02-reveal.png") });
+  }
   await expect(frame).toHaveAttribute("data-intro-phase", "ready");
   await expect(frame.locator("main")).not.toHaveAttribute("inert", "");
   await expect(page.getByRole("textbox", { name: "Имя" })).toBeVisible();
@@ -66,12 +75,17 @@ test("Registration UI: V3 intro is one continuous logo with transparent silhouet
   const result = await page.evaluate(() =>
     (
       window as unknown as {
-        sgIntroProbe: () => { phases: string[]; stable: boolean };
+        sgIntroProbe: () => {
+          phases: string[];
+          stable: boolean;
+          blocked: boolean;
+        };
       }
     ).sgIntroProbe(),
   );
   expect(result.phases).toEqual(["initial", "icon", "word", "dock", "ready"]);
   expect(result.stable).toBe(true);
+  expect(result.blocked).toBe(true);
   await expect(page.getByRole("img", { name: "StudGroup" })).toHaveCount(1);
 });
 

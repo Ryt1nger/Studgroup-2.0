@@ -61,18 +61,26 @@ export function RegistrationFrame({
       <header className="reg-header">
         <StudGroupLogo />
       </header>
-      <main className="reg-body" inert={playing}>
+      <main
+        className="reg-body"
+        inert={playing}
+        aria-hidden={playing || undefined}
+      >
         <RegistrationStepTransition
           stepKey={stepKey}
           direction={direction}
-          phase={phase}
+          phase={phase ?? (intro ? "idle" : "enter")}
           interrupted={motion.interrupted || playing}
         >
           {children}
         </RegistrationStepTransition>
       </main>
       {footer && (
-        <footer className="reg-footer" inert={playing}>
+        <footer
+          className="reg-footer"
+          inert={playing}
+          aria-hidden={playing || undefined}
+        >
           {footer}
         </footer>
       )}

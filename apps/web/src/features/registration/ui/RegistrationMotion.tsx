@@ -123,6 +123,7 @@ export function RegistrationStepTransition({
       data-direction={direction}
       data-motion={interrupted ? "idle" : phase}
       inert={!interrupted && phase === "exit" ? true : undefined}
+      aria-hidden={!interrupted && phase === "exit" ? true : undefined}
     >
       {children}
     </div>

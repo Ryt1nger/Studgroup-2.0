@@ -9,6 +9,10 @@ test("Registration UI: name, clear, validation, and confirmed view", async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(fixture);
+  await expect(page.locator(".reg-screen")).toHaveAttribute(
+    "data-intro-phase",
+    "ready",
+  );
   await expect(page.getByRole("heading", { name: "Шаг 1" })).toBeVisible();
   const input = page.getByRole("textbox", { name: "Имя" });
   await expect(page.getByRole("button", { name: "Продолжить" })).toBeDisabled();
