@@ -140,7 +140,8 @@ test("Registration UI completion chat choice", async ({ page }, info) => {
   await confirm.click();
   await expect(fixture).toHaveAttribute("data-action", "confirm-chat");
   await expect(cancel).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Подтверждаем…" })).toBeDisabled();
+  const confirming = page.getByRole("button", { name: "Подтверждаем…" });
+  await expect(confirming).toBeDisabled();
   await expect(page.getByText("Бот добавлен")).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
   await scenario(page, "confirm-error");
@@ -193,9 +194,7 @@ test("Registration UI completion expired attempt", async ({ page }, info) => {
   await expect(page.getByText("Выбранный чат")).toHaveCount(0);
 });
 
-test("Registration UI completion waits for participant", async ({
-  page,
-}, info) => {
+test("Registration UI completion waiting", async ({ page }, info) => {
   await page.goto(route + "waiting");
   const telegram = page.getByRole("button", { name: "Открыть Telegram" });
   const refresh = page.getByRole("button", { name: "Проверить статус" });

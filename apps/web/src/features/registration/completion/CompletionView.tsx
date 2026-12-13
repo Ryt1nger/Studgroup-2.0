@@ -289,6 +289,7 @@ export function CompletionView({
     case "confirm-chat": {
       const title = state.chatTitle.trim();
       const busy = state.pending !== undefined;
+      const displayTitle = title || "Название чата недоступно";
       body = (
         <>
           <StepHeading step={5}>
@@ -300,9 +301,7 @@ export function CompletionView({
             </span>
             <div className="completion-chat-info">
               <span>Выбранный чат</span>
-              <strong>
-                <bdi>{title || "Название чата недоступно"}</bdi>
-              </strong>
+              <strong dir="auto">{displayTitle}</strong>
             </div>
           </div>
           <p className="completion-note">
@@ -327,9 +326,7 @@ export function CompletionView({
             disabled={!title || busy}
             busy={state.pending === "confirm"}
           >
-            {state.pending === "confirm"
-              ? "Подтверждаем…"
-              : "Подтвердить чат"}
+            {state.pending === "confirm" ? "Подтверждаем…" : "Подтвердить чат"}
           </PrimaryAction>
           <button
             type="button"
