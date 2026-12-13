@@ -1,3 +1,4 @@
+import json
 import re
 from collections.abc import Callable, Coroutine
 from datetime import datetime
@@ -29,6 +30,10 @@ CONTEXT_HEADER = "X-Registration-Session-ID"
 BODY_LIMIT = 32768
 REGISTRATION_PATHS = frozenset({
     "/auth/telegram", "/registration/state", "/registration/profile", "/auth/session",
+    "/registration/institutions", "/registration/academic-group",
+    "/registration/university-account", "/registration/university-account/consent",
+    "/registration/telegram-connection", "/registration/telegram-connection/attempt",
+    "/registration/telegram-connection/confirm", "/registration/telegram-connection/verify",
 })
 
 ERRORS: dict[RegistrationCode, tuple[int, str]] = {
@@ -43,6 +48,14 @@ ERRORS: dict[RegistrationCode, tuple[int, str]] = {
     RegistrationCode.UNSUPPORTED_MEDIA: (415, "JSON content type required"),
     RegistrationCode.VALIDATION: (422, "Invalid request"),
     RegistrationCode.DISABLED: (503, "Registration is disabled"),
+    RegistrationCode.INSTITUTION_NOT_SUPPORTED: (422, "Institution is not supported"),
+    RegistrationCode.GROUP_CODE_INVALID: (422, "Invalid academic group code"),
+    RegistrationCode.STEP_CONFLICT: (409, "Registration step conflict"),
+    RegistrationCode.GROUP_UNAVAILABLE: (409, "Academic group unavailable"),
+    RegistrationCode.LK_CONSENT: (403, "Both current synthetic consents are required"),
+    RegistrationCode.LK_REVISION: (409, "University account revision conflict"),
+    RegistrationCode.LK_OPERATION: (409, "Operation ID conflict"),
+    RegistrationCode.LK_ENCRYPTION: (503, "Credential encryption unavailable"),
 }
 
 
@@ -68,12 +81,20 @@ class SaveProfileRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=256)
 
 
+class AcademicGroupResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    institution_id: str
+    group_code: str
+
+
 class RegistrationStateResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     user_id: UUID
     registration_session_id: UUID
     display_name: str | None = Field(min_length=1, max_length=80)
     next_step: RegistrationStep
+    academic_group: AcademicGroupResponse | None
     registration_complete: Literal[False]
     access_scope: Literal["registration"]
     session_expires_at: datetime
@@ -85,6 +106,10 @@ def dto(state: RegistrationState) -> RegistrationStateResponse:
         registration_session_id=state.registration_session_id,
         display_name=state.display_name,
         next_step=state.next_step,
+        academic_group=None if state.academic_group is None else AcademicGroupResponse(
+            id=state.academic_group.id, institution_id=state.academic_group.institution_id,
+            group_code=state.academic_group.group_code,
+        ),
         registration_complete=False,
         access_scope="registration",
         session_expires_at=state.session_expires_at,
@@ -100,6 +125,15 @@ def gate(request: Request) -> Settings:
     ):
         raise RegistrationError(RegistrationCode.DISABLED)
     return settings
+
+
+def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
 
 
 class RegistrationRoute(APIRoute):
@@ -129,6 +163,11 @@ class RegistrationRoute(APIRoute):
                         body.extend(chunk)
                 except ClientDisconnect:
                     raise RegistrationError(RegistrationCode.VALIDATION) from None
+                if self.path == "/registration/university-account" or self.path.startswith("/registration/telegram-connection"):
+                    try:
+                        json.loads(body, object_pairs_hook=unique_json_object)
+                    except (ValueError, UnicodeError, RecursionError):
+                        raise RegistrationError(RegistrationCode.VALIDATION) from None
                 # Replay only the bounded body into FastAPI's standard strict DTO parser.
                 delivered = False
 
@@ -140,6 +179,13 @@ class RegistrationRoute(APIRoute):
                     return await request.receive()
 
                 return await original(Request(request.scope, receive=receive))
+            if request.method == "DELETE" and self.path in {"/registration/university-account", "/registration/telegram-connection/attempt"}:
+                try:
+                    async for chunk in request.stream():
+                        if chunk:
+                            raise RegistrationError(RegistrationCode.VALIDATION)
+                except ClientDisconnect:
+                    raise RegistrationError(RegistrationCode.VALIDATION) from None
             return await original(request)
 
         return handler
