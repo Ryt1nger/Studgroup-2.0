@@ -1,0 +1,384 @@
+"""Test-only connection orchestration. Adapters must implement documented atomic ports."""
+import hashlib
+import re
+import secrets
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime, timedelta
+from typing import Protocol, TypeVar
+from unicodedata import category
+from uuid import UUID, uuid4
+
+from studgroup_api.domain.telegram_connection import (
+    Attempt,
+    AttemptPhase,
+    Binding,
+    ChangeEvent,
+    ConnectionCode,
+    ConnectionError,
+    ConnectionView,
+    EventReceipt,
+    Evidence,
+    Installation,
+    Issued,
+    Member,
+    Selection,
+    StartEvent,
+)
+
+T = TypeVar("T")
+TOKEN_TTL = timedelta(minutes=10)
+EVIDENCE_TTL = timedelta(minutes=5)
+TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
+ACTIVE = frozenset({AttemptPhase.ISSUED, AttemptPhase.CANDIDATE, AttemptPhase.PENDING})
+
+
+class PersonalTransaction(Protocol):
+    """Single serializable YDB transaction; selection/auth is read in this transaction."""
+
+    def selection(self, session_id: UUID) -> Selection: ...
+    def attempt(self, group_id: UUID) -> Attempt | None: ...
+    def by_digest(self, digest: bytes) -> Attempt | None: ...
+    def put_attempt(self, attempt: Attempt) -> None: ...
+    def evidence(self, user_id: UUID, group_id: UUID) -> Evidence | None: ...
+    def put_evidence(self, evidence: Evidence) -> None: ...
+    def event(self, namespace: str, update_id: int) -> EventReceipt | None: ...
+    def put_event(self, namespace: str, update_id: int, receipt: EventReceipt) -> None: ...
+
+
+class PersonalStore(Protocol):
+    def run(self, fn: Callable[[PersonalTransaction], T]) -> T: ...
+
+
+class GroupStore(Protocol):
+    """PG calls commit before returning, never receive personal identifiers.
+
+    bind must lock the academic group and chat epoch, enforce both unique keys,
+    recognize the exact operation first (even if stale), then check epoch and
+    deadline for a new binding. A confirmed terminal conflict means no write.
+    invalidate deduplicates opaque operation IDs atomically with epoch bump.
+    restore checks the same immutable binding, epoch and deadline atomically.
+    """
+
+    def binding(self, group_id: UUID) -> Binding | None: ...
+    def epoch(self, chat_id: int) -> int: ...
+    def bind(
+        self, group_id: UUID, chat_id: int, operation_id: UUID, epoch: int,
+        valid_until: datetime,
+    ) -> Binding: ...
+    def restore(
+        self, binding: Binding, valid_until: datetime,
+    ) -> Binding: ...
+    def invalidate(self, chat_id: int, operation_id: UUID, bot_changed: bool) -> None: ...
+
+
+class TelegramPort(Protocol):
+    """Synthetic implementations only in this slice."""
+
+    def bot(self, chat_id: int) -> Member: ...
+    def member(self, chat_id: int, user_id: int) -> Member: ...
+
+
+def require(condition: bool, code: ConnectionCode) -> None:
+    if not condition:
+        raise ConnectionError(code)
+
+
+def digest_token(token: str) -> bytes:
+    return hashlib.sha256(token.encode("ascii")).digest()
+
+
+def same_selection(a: Selection, b: Selection) -> bool:
+    return (
+        a.user_id == b.user_id and a.telegram_user_id == b.telegram_user_id
+        and a.group_id == b.group_id and a.revision == b.revision
+    )
+
+
+def clean_label(label: str | None) -> str | None:
+    if label is None:
+        return None
+    return "".join(c for c in label if not category(c).startswith("C"))[:128] or None
+
+
+class TelegramConnectionService:
+    def __init__(
+        self, personal: PersonalStore, groups: GroupStore, telegram: TelegramPort,
+        clock: Callable[[], datetime], *, synthetic_enabled: bool = False,
+        namespace: str = "synthetic", token_factory: Callable[[], str] | None = None,
+    ) -> None:
+        self.personal = personal
+        self.groups = groups
+        self.telegram = telegram
+        self.clock = clock
+        self.enabled = synthetic_enabled
+        self.namespace = namespace
+        self.token_factory = token_factory or (lambda: secrets.token_urlsafe(32))
+
+    def _gate(self) -> None:
+        require(self.enabled, ConnectionCode.DEPENDENCY)
+
+    def _selection(self, tx: PersonalTransaction, session_id: UUID) -> Selection:
+        self._gate()
+        s = tx.selection(session_id)
+        require(s.session_id == session_id, ConnectionCode.CONTEXT)
+        require(self.clock() < s.session_expires_at, ConnectionCode.SESSION)
+        require(s.enrollment_verified and s.prerequisite_verified, ConnectionCode.GROUP_REQUIRED)
+        return s
+
+    def _current(self, tx: PersonalTransaction, selection: Selection) -> Selection:
+        s = self._selection(tx, selection.session_id)
+        require(same_selection(s, selection), ConnectionCode.GROUP_REQUIRED)
+        return s
+
+    def _get(self, session_id: UUID) -> Selection:
+        return self.personal.run(lambda tx: self._selection(tx, session_id))
+
+    def state(self, session_id: UUID) -> ConnectionView:
+        s = self._get(session_id)
+        binding = self.groups.binding(s.group_id)
+        def read(tx: PersonalTransaction) -> ConnectionView:
+            self._current(tx, s)
+            a = tx.attempt(s.group_id)
+            e = tx.evidence(s.user_id, s.group_id)
+            if a and a.phase == AttemptPhase.PENDING and same_selection(a.selection, s):
+                return ConnectionView(s.group_id, "install", "pending", a.candidate_id)
+            if binding:
+                verified = (
+                    e is not None and e.selection_revision == s.revision
+                    and e.binding_revision == binding.revision and e.epoch == binding.epoch
+                    and self.clock() < e.expires_at and binding.installation == Installation.ACTIVE
+                )
+                status = "verified" if verified else {
+                    Installation.ACTIVE: "not_started",
+                    Installation.REMOVED: "bot_missing",
+                    Installation.INSUFFICIENT: "insufficient_permissions",
+                    Installation.LOST: "connection_lost",
+                }[binding.installation]
+                return ConnectionView(
+                    s.group_id, "verify", status,
+                    verified_at=e.checked_at if verified and e else None,
+                )
+            if a and same_selection(a.selection, s) and a.selection.session_id == session_id:
+                if a.phase in ACTIVE:
+                    if self.clock() >= a.expires_at:
+                        return ConnectionView(s.group_id, "install", "expired")
+                    status = "candidate_ready" if a.phase == AttemptPhase.CANDIDATE else "awaiting_bot"
+                    return ConnectionView(
+                        s.group_id, "install", status, a.candidate_id, a.label, a.expires_at,
+                    )
+            return ConnectionView(
+                s.group_id, "install" if s.installer_entitled else "verify", "not_started",
+            )
+        # Read-only result, never authorization. Re-read shared snapshot to
+        # reject a concurrently invalidated positive observation.
+        result = self.personal.run(read)
+        if result.status == "verified" and self.groups.binding(s.group_id) != binding:
+            raise ConnectionError(ConnectionCode.PENDING)
+        return result
+
+    def issue(self, session_id: UUID) -> Issued:
+        s = self._get(session_id)
+        require(s.installer_entitled, ConnectionCode.NOT_ENTITLED)
+        require(self.groups.binding(s.group_id) is None, ConnectionCode.ALREADY_LINKED)
+        token = self.token_factory()
+        require(bool(TOKEN_PATTERN.fullmatch(token)), ConnectionCode.DEPENDENCY)
+        digest = digest_token(token)
+        def write(tx: PersonalTransaction) -> Attempt:
+            current = self._current(tx, s)
+            require(current.installer_entitled, ConnectionCode.NOT_ENTITLED)
+            now = self.clock()
+            old = tx.attempt(s.group_id)
+            if old and old.phase == AttemptPhase.PENDING:
+                raise ConnectionError(ConnectionCode.PENDING)
+            if old and old.phase in ACTIVE and now < old.expires_at:
+                require(same_selection(old.selection, s), ConnectionCode.NOT_ENTITLED)
+                require(old.selection.session_id == session_id, ConnectionCode.NOT_ENTITLED)
+            require(tx.by_digest(digest) is None, ConnectionCode.DEPENDENCY)
+            if old and old.phase in ACTIVE:
+                tx.put_attempt(replace(old, phase=AttemptPhase.CANCELLED))
+            new = Attempt(uuid4(), current, digest, min(now + TOKEN_TTL, s.session_expires_at))
+            tx.put_attempt(new)
+            return new
+        a = self.personal.run(write)
+        # Synthetic fixture receives the generated token via injected generator.
+        # No live link or raw token exposed by public response.
+        return Issued(
+            ConnectionView(s.group_id, "install", "awaiting_bot", attempt_expires_at=a.expires_at),
+            a.expires_at,
+        )
+
+    def start(self, event: StartEvent) -> bool:
+        self._gate()
+        if (
+            event.namespace != self.namespace or event.update_id < 0
+            or event.chat_type not in {"group", "supergroup"} or event.chat_id >= 0
+            or event.chat_id < -(1 << 52) + 1 or event.actor_id <= 0
+            or event.anonymous or event.forwarded or event.actor_is_bot
+            or not TOKEN_PATTERN.fullmatch(event.token)
+        ):
+            return False
+        digest = digest_token(event.token)
+        def claim(tx: PersonalTransaction) -> bool:
+            a = tx.by_digest(digest)
+            if a is None or a.selection.telegram_user_id != event.actor_id:
+                return False
+            if tx.attempt(a.selection.group_id) != a or self.clock() >= a.expires_at:
+                return False
+            try:
+                current = self._current(tx, a.selection)
+            except ConnectionError as exc:
+                if exc.code in {
+                    ConnectionCode.SESSION, ConnectionCode.CONTEXT, ConnectionCode.GROUP_REQUIRED,
+                }:
+                    return False
+                raise
+            if not current.installer_entitled:
+                return False
+            if a.phase == AttemptPhase.CANDIDATE:
+                return a.chat_id == event.chat_id
+            if a.phase != AttemptPhase.ISSUED:
+                return False
+            tx.put_attempt(replace(
+                a, phase=AttemptPhase.CANDIDATE, candidate_id=uuid4(),
+                chat_id=event.chat_id, label=clean_label(event.label),
+            ))
+            return True
+        return self.personal.run(claim)
+
+    def cancel(self, session_id: UUID) -> ConnectionView:
+        s = self._get(session_id)
+        def write(tx: PersonalTransaction) -> None:
+            self._current(tx, s)
+            a = tx.attempt(s.group_id)
+            if a and same_selection(a.selection, s):
+                require(a.phase != AttemptPhase.PENDING, ConnectionCode.PENDING)
+                if a.phase in ACTIVE and a.selection.session_id == session_id:
+                    tx.put_attempt(replace(a, phase=AttemptPhase.CANCELLED))
+        self.personal.run(write)
+        return self.state(session_id)
+
+    def _check(self, chat_id: int, user_id: int, *, installer: bool) -> None:
+        bot = self.telegram.bot(chat_id)
+        require(bot.present, ConnectionCode.BOT_MISSING)
+        require(bot.bot_ready, ConnectionCode.RIGHTS)
+        member = self.telegram.member(chat_id, user_id)
+        require(member.present, ConnectionCode.NOT_MEMBER)
+        if installer:
+            require(member.administrator, ConnectionCode.NOT_ADMIN)
+
+    def confirm(self, session_id: UUID, candidate_id: UUID) -> ConnectionView:
+        s = self._get(session_id)
+        def read(tx: PersonalTransaction) -> Attempt:
+            current = self._current(tx, s)
+            a = tx.attempt(s.group_id)
+            if not a or not same_selection(a.selection, current) or a.candidate_id != candidate_id:
+                raise ConnectionError(ConnectionCode.CANDIDATE_INVALID)
+            if a.phase in {AttemptPhase.DONE, AttemptPhase.PENDING}:
+                return a
+            require(current.installer_entitled, ConnectionCode.NOT_ENTITLED)
+            require(a.selection.session_id == session_id, ConnectionCode.CANDIDATE_INVALID)
+            require(self.clock() < a.expires_at, ConnectionCode.EXPIRED)
+            require(a.phase == AttemptPhase.CANDIDATE, ConnectionCode.CANDIDATE_INVALID)
+            return a
+        a = self.personal.run(read)
+        if a.phase == AttemptPhase.DONE:
+            return self.verify(session_id)
+        if a.chat_id is None:
+            raise ConnectionError(ConnectionCode.CANDIDATE_INVALID)
+        if a.phase != AttemptPhase.PENDING:
+            epoch = self.groups.epoch(a.chat_id)
+            observed_at = self.clock()
+            self._check(a.chat_id, s.telegram_user_id, installer=True)
+            operation_id = uuid4()
+            def authorize(tx: PersonalTransaction) -> Attempt:
+                current = self._current(tx, s)
+                require(current.installer_entitled, ConnectionCode.NOT_ENTITLED)
+                old = tx.attempt(s.group_id)
+                if old and old.id == a.id and old.phase == AttemptPhase.PENDING:
+                    return old
+                require(old == a, ConnectionCode.CANDIDATE_INVALID)
+                require(self.clock() < a.expires_at, ConnectionCode.EXPIRED)
+                require(self.clock() < observed_at + EVIDENCE_TTL, ConnectionCode.EXPIRED)
+                pending = replace(
+                    a, phase=AttemptPhase.PENDING, operation_id=operation_id,
+                    epoch=epoch, observed_at=observed_at,
+                )
+                tx.put_attempt(pending)
+                return pending
+            a = self.personal.run(authorize)
+        if a.chat_id is None or a.operation_id is None or a.epoch is None or a.observed_at is None:
+            raise ConnectionError(ConnectionCode.DEPENDENCY)
+        try:
+            self.groups.bind(
+                s.group_id, a.chat_id, a.operation_id, a.epoch,
+                min(a.expires_at, a.observed_at + EVIDENCE_TTL),
+            )
+        except ConnectionError as exc:
+            # Unknown commit/dependency retains pending. Only positively
+            # classified terminal conflicts may release the durable operation.
+            if exc.code in {ConnectionCode.CHAT_CONFLICT, ConnectionCode.EXPIRED}:
+                def fail(tx: PersonalTransaction) -> None:
+                    if tx.attempt(s.group_id) == a:
+                        tx.put_attempt(replace(a, phase=AttemptPhase.FAILED))
+                self.personal.run(fail)
+            raise
+        def finish(tx: PersonalTransaction) -> None:
+            old = tx.attempt(s.group_id)
+            if old and old.id == a.id and old.phase == AttemptPhase.DONE:
+                return
+            require(old == a, ConnectionCode.DEPENDENCY)
+            tx.put_attempt(replace(a, phase=AttemptPhase.DONE))
+        self.personal.run(finish)
+        # Recheck fresh active session/enrollment and actual membership after
+        # both stores committed. A revoked session never receives evidence.
+        return self.verify(session_id)
+
+    def verify(self, session_id: UUID) -> ConnectionView:
+        s = self._get(session_id)
+        binding = self.groups.binding(s.group_id)
+        if binding is None:
+            raise ConnectionError(ConnectionCode.LOST)
+        observed_at = self.clock()
+        self._check(binding.chat_id, s.telegram_user_id, installer=False)
+        require(self.clock() < observed_at + EVIDENCE_TTL, ConnectionCode.EXPIRED)
+        # CAS rechecks epoch even if installation was already active.
+        current = self.groups.restore(binding, observed_at + EVIDENCE_TTL)
+        require(current.chat_id == binding.chat_id, ConnectionCode.CHAT_CONFLICT)
+        def record(tx: PersonalTransaction) -> None:
+            self._current(tx, s)
+            require(self.clock() < observed_at + EVIDENCE_TTL, ConnectionCode.EXPIRED)
+            tx.put_evidence(Evidence(
+                s.user_id, s.group_id, s.revision, current.revision, current.epoch,
+                observed_at, observed_at + EVIDENCE_TTL,
+            ))
+        self.personal.run(record)
+        result = self.state(session_id)
+        require(result.status == "verified", ConnectionCode.PENDING)
+        return result
+
+    def changed(self, event: ChangeEvent) -> None:
+        self._gate()
+        require(event.namespace == self.namespace and event.update_id >= 0, ConnectionCode.DEPENDENCY)
+        require(-(1 << 52) < event.chat_id < 0, ConnectionCode.DEPENDENCY)
+        def reserve(tx: PersonalTransaction) -> EventReceipt:
+            receipt = tx.event(event.namespace, event.update_id)
+            if receipt:
+                require(
+                    receipt.chat_id == event.chat_id and receipt.bot_changed == event.bot_changed,
+                    ConnectionCode.DEPENDENCY,
+                )
+                return receipt
+            receipt = EventReceipt(uuid4(), event.chat_id, event.bot_changed)
+            tx.put_event(event.namespace, event.update_id, receipt)
+            return receipt
+        receipt = self.personal.run(reserve)
+        if receipt.applied:
+            return
+        self.groups.invalidate(event.chat_id, receipt.operation_id, event.bot_changed)
+        def done(tx: PersonalTransaction) -> None:
+            current = tx.event(event.namespace, event.update_id)
+            require(current is not None and current.operation_id == receipt.operation_id,
+                    ConnectionCode.DEPENDENCY)
+            tx.put_event(event.namespace, event.update_id, replace(receipt, applied=True))
+        self.personal.run(done)

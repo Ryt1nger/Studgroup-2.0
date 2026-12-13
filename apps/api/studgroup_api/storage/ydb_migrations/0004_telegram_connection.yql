@@ -1,0 +1,47 @@
+CREATE TABLE IF NOT EXISTS telegram_connection_attempts (
+    attempt_id Utf8 NOT NULL,
+    user_id Utf8,
+    auth_session_id Utf8,
+    group_id Utf8,
+    selection_revision Uint64,
+    token_digest String,
+    expires_at Timestamp,
+    phase Utf8,
+    candidate_id Utf8,
+    candidate_chat_id Int64,
+    candidate_label Utf8,
+    operation_id Utf8,
+    observation_epoch Uint64,
+    observed_at Timestamp,
+    PRIMARY KEY (attempt_id)
+);
+CREATE TABLE IF NOT EXISTS telegram_connection_token_keys (
+    token_digest String NOT NULL,
+    attempt_id Utf8,
+    PRIMARY KEY (token_digest)
+);
+CREATE TABLE IF NOT EXISTS telegram_active_connection_attempts (
+    group_id Utf8 NOT NULL,
+    attempt_id Utf8,
+    PRIMARY KEY (group_id)
+);
+CREATE TABLE IF NOT EXISTS telegram_group_memberships (
+    user_id Utf8 NOT NULL,
+    group_id Utf8 NOT NULL,
+    selection_revision Uint64,
+    binding_revision Uint64,
+    observation_epoch Uint64,
+    checked_at Timestamp,
+    expires_at Timestamp,
+    permissions_policy_version Utf8,
+    PRIMARY KEY (user_id, group_id)
+);
+CREATE TABLE IF NOT EXISTS telegram_connection_events (
+    bot_namespace Utf8 NOT NULL,
+    update_id Uint64 NOT NULL,
+    operation_id Utf8,
+    chat_id Int64,
+    bot_changed Bool,
+    applied Bool,
+    PRIMARY KEY (bot_namespace, update_id)
+);
