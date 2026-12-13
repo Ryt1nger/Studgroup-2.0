@@ -55,7 +55,8 @@ export function decodeState(value: unknown): RegistrationState {
     !("next_step" in value) ||
     (value.next_step !== "display_name" &&
       value.next_step !== "academic_group" &&
-      value.next_step !== "university_account") ||
+      value.next_step !== "university_account" &&
+      value.next_step !== "bot_connection") ||
     (value.next_step !== "display_name" && value.display_name === null) ||
     !("academic_group" in value) ||
     (value.next_step === "display_name" && value.display_name !== null) ||
@@ -69,7 +70,11 @@ export function decodeState(value: unknown): RegistrationState {
   )
     throw new Error("Invalid registration state");
   const group = decodeGroup(value.academic_group);
-  if ((value.next_step === "university_account") !== (group !== null))
+  if (
+    (value.next_step === "university_account" ||
+      value.next_step === "bot_connection") !==
+    (group !== null)
+  )
     throw new Error("Invalid group progress");
   return {
     user_id: value.user_id,
