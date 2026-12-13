@@ -319,3 +319,57 @@ def test_gate(setup, environment, enabled):
     store, _, cipher, _ = setup
     with pytest.raises(AccountError, match="registration_disabled"):
         UniversityAccountService(store, cipher, environment=environment, enabled=enabled)
+
+
+def test_outdated_consent_requires_reacceptance(setup):
+    store, _, _, service = setup
+    service.save(PROOF, CREDS, CONSENTS, 0, uuid4())
+    current = store.repo.accounts[USER]
+    acceptance = current.state.access.acceptance
+    assert acceptance is not None
+    stale = replace(current.state.access, acceptance=replace(acceptance, version="old"))
+    store.repo.accounts[USER] = replace(
+        current, state=replace(current.state, access=stale, verified_revision=1),
+    )
+    result = service.state(PROOF)
+    assert result.credentials_status == "saved"
+    assert result.storage_consent_status == ConsentStatus.ACCEPTED
+    assert result.access_consent_status == ConsentStatus.REQUIRED
+    assert result.verification_status == "not_verified"
+    restored = service.save(PROOF, CREDS, CONSENTS, 1, uuid4())
+    assert restored.access_consent_status == ConsentStatus.ACCEPTED
+    assert restored.verification_status == "not_verified"
+
+
+def test_reject_cross_owner_consent_evidence(setup):
+    store, _, _, service = setup
+    service.save(PROOF, CREDS, CONSENTS, 0, uuid4())
+    current = store.repo.accounts[USER]
+    acceptance = current.state.storage.acceptance
+    assert acceptance is not None
+    foreign = replace(current.state.storage, acceptance=replace(acceptance, user_id=OTHER))
+    store.repo.accounts[USER] = replace(current, state=replace(current.state, storage=foreign))
+    with pytest.raises(AccountError, match="account_invariant"):
+        service.state(PROOF)
+    with pytest.raises(AccountError, match="account_invariant"):
+        service.save(PROOF, CREDS, CONSENTS, 1, uuid4())
+    with pytest.raises(AccountError, match="account_invariant"):
+        service.delete(PROOF, 1, uuid4())
+
+
+def test_revision_rechecked_after_encryption(setup, monkeypatch):
+    store, _, cipher, service = setup
+    service.save(PROOF, CREDS, CONSENTS, 0, uuid4())
+    real = cipher.seal
+
+    def competing_delete(*args):
+        result = real(*args)
+        service.delete(PROOF, 1, uuid4())
+        return result
+
+    monkeypatch.setattr(cipher, "seal", competing_delete)
+    with pytest.raises(AccountError, match="university_account_revision_conflict"):
+        service.save(PROOF, CREDS, CONSENTS, 1, uuid4())
+    assert service.state(PROOF).revision == 2
+    assert service.state(PROOF).credentials_status == "not_saved"
+    assert store.repo.accounts[USER].envelope is None
