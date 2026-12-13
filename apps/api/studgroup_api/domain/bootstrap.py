@@ -110,7 +110,7 @@ class DisabledAdapters:
 
 
 def validate_public(result: PublicResult) -> None:
-    if not isinstance(result, PublicResult) or not RECEIPT.fullmatch(result.data_revision):
+    if not isinstance(result, PublicResult) or not isinstance(result.data_revision, str) or not RECEIPT.fullmatch(result.data_revision):
         raise BootstrapFailure("invalid_result", retryable=False)
 
 
@@ -121,7 +121,7 @@ def validate_personal(task: PersonalTask, result: PersonalResult) -> None:
         or any(flag is not True for flag in (
             result.individual_schedule, result.attendance, result.performance,
         ))
-        or not all(RECEIPT.fullmatch(value) for value in (
+        or not all(isinstance(value, str) and RECEIPT.fullmatch(value) for value in (
             result.data_revision, result.verification_revision, result.enrollment_revision,
         ))
     ):
@@ -129,4 +129,4 @@ def validate_personal(task: PersonalTask, result: PersonalResult) -> None:
 
 
 def retry_delay(attempts: int) -> int:
-    return min(300, 2 ** min(attempts, 8))
+    return min(300, 1 << min(attempts, 8))

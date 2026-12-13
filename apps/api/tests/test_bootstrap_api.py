@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from uuid import UUID, uuid4
 
 import pytest
@@ -34,6 +35,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 PREP = "/registration/preparation"
 COMPLETE = "/registration/complete"
 TG = "/registration/telegram-connection"
+TEST_PRIORITY = count(1000)
 
 
 class SyntheticResults:
@@ -57,12 +59,13 @@ def priority(app, state):
     # Isolate test-owned tasks from previous regression fixtures in the shared
     # disposable DB. The production queue never accepts priorities from users.
     group = UUID(state["academic_group"]["id"])
+    rank = next(TEST_PRIORITY)
     with app.state.database.transaction() as session:
         session.execute(text(
-            "UPDATE studgroup_product.public_bootstrap_jobs SET priority=1000 WHERE group_id=:group"
-        ), {"group": group})
+            "UPDATE studgroup_product.public_bootstrap_jobs SET priority=:priority WHERE group_id=:group"
+        ), {"group": group, "priority": rank})
     def bump(repo):
-        decl, params = repo.parameters("personal_bootstrap_jobs", {"user_id": state["user_id"], "priority": 1000})
+        decl, params = repo.parameters("personal_bootstrap_jobs", {"user_id": state["user_id"], "priority": rank})
         repo.rows(f"{decl} UPDATE personal_bootstrap_jobs SET priority=$priority WHERE user_id=$user_id;", params)
     app.state.registration_store.run_native(bump)
 
