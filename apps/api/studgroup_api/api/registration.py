@@ -1,3 +1,4 @@
+import json
 import re
 from collections.abc import Callable, Coroutine
 from datetime import datetime
@@ -30,6 +31,7 @@ BODY_LIMIT = 32768
 REGISTRATION_PATHS = frozenset({
     "/auth/telegram", "/registration/state", "/registration/profile", "/auth/session",
     "/registration/institutions", "/registration/academic-group",
+    "/registration/university-account", "/registration/university-account/consent",
 })
 
 ERRORS: dict[RegistrationCode, tuple[int, str]] = {
@@ -48,6 +50,10 @@ ERRORS: dict[RegistrationCode, tuple[int, str]] = {
     RegistrationCode.GROUP_CODE_INVALID: (422, "Invalid academic group code"),
     RegistrationCode.STEP_CONFLICT: (409, "Registration step conflict"),
     RegistrationCode.GROUP_UNAVAILABLE: (409, "Academic group unavailable"),
+    RegistrationCode.LK_CONSENT: (403, "Both current synthetic consents are required"),
+    RegistrationCode.LK_REVISION: (409, "University account revision conflict"),
+    RegistrationCode.LK_OPERATION: (409, "Operation ID conflict"),
+    RegistrationCode.LK_ENCRYPTION: (503, "Credential encryption unavailable"),
 }
 
 
@@ -119,6 +125,15 @@ def gate(request: Request) -> Settings:
     return settings
 
 
+def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
 class RegistrationRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         original = super().get_route_handler()
@@ -146,6 +161,11 @@ class RegistrationRoute(APIRoute):
                         body.extend(chunk)
                 except ClientDisconnect:
                     raise RegistrationError(RegistrationCode.VALIDATION) from None
+                if self.path == "/registration/university-account":
+                    try:
+                        json.loads(body, object_pairs_hook=unique_json_object)
+                    except (ValueError, UnicodeError, RecursionError):
+                        raise RegistrationError(RegistrationCode.VALIDATION) from None
                 # Replay only the bounded body into FastAPI's standard strict DTO parser.
                 delivered = False
 
@@ -157,6 +177,13 @@ class RegistrationRoute(APIRoute):
                     return await request.receive()
 
                 return await original(Request(request.scope, receive=receive))
+            if request.method == "DELETE" and self.path == "/registration/university-account":
+                try:
+                    async for chunk in request.stream():
+                        if chunk:
+                            raise RegistrationError(RegistrationCode.VALIDATION)
+                except ClientDisconnect:
+                    raise RegistrationError(RegistrationCode.VALIDATION) from None
             return await original(request)
 
         return handler
