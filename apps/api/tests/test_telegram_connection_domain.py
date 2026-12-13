@@ -489,8 +489,9 @@ def test_negative_recheck_unknown_commit_is_durably_fenced() -> None:
     f = Scenario()
     f.link()
     f.telegram.members[CHAT, 101] = Member("left")
-    f.personal.fail_after = "<lambda>"
+    f.personal.fail_after = "invalidate"
     error(ConnectionCode.DEPENDENCY, lambda: f.svc.verify(f.first.session_id))
+    assert f.svc.state(f.first.session_id).status != "verified"
     error(ConnectionCode.NOT_MEMBER, lambda: f.svc.verify(f.first.session_id))
     assert f.svc.state(f.first.session_id).status != "verified"
 

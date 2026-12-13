@@ -35,8 +35,8 @@ from studgroup_api.storage.ydb_repository import (
     Row,
     YdbRepository,
     digest,
-    timestamp,
     telegram_id,
+    timestamp,
     uuid_value,
 )
 

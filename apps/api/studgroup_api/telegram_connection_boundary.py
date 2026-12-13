@@ -82,8 +82,9 @@ def current_prerequisites(
         str(access.event_id), access.version, access.document_sha256,
         str(proof["verification_revision"]), str(proof["enrollment_revision"]),
     )).encode()).hexdigest()
-    require(type(proof["installer_entitled"]) is bool, ConnectionCode.DEPENDENCY)
-    return SyntheticEnrollment(True, True, proof["installer_entitled"], revision)
+    entitlement = proof["installer_entitled"]
+    require(type(entitlement) is bool, ConnectionCode.DEPENDENCY)
+    return SyntheticEnrollment(True, True, entitlement is True, revision)
 
 
 class SyntheticConnectionBoundary:

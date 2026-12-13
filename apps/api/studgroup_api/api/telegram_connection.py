@@ -89,7 +89,7 @@ class ConnectionStateResponse(BaseModel):
     mode: Literal["install", "verify"]
     status: Literal[
         "not_started", "awaiting_bot", "candidate_ready", "pending", "verified", "expired",
-        "bot_missing", "insufficient_permissions", "not_member", "connection_lost",
+        "bot_missing", "insufficient_permissions", "not_member", "connection_lost", "observation_stale",
     ]
     action: Literal["install", "wait_for_installer", "await_bot", "confirm", "recover", "verify", "none"]
     candidate: CandidateResponse | None

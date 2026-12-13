@@ -195,6 +195,8 @@ class TelegramConnectionService:
                     Installation.INSUFFICIENT: "insufficient_permissions",
                     Installation.LOST: "connection_lost",
                 }[binding.installation]
+                if status == "not_started" and e is not None and self.clock() >= e.expires_at:
+                    status = "observation_stale"
                 return ConnectionView(
                     s.group_id, "verify", status,
                     verified_at=e.checked_at if verified and e else None,
@@ -449,6 +451,10 @@ class TelegramConnectionService:
                     if tx.attempt(a.group_id) == a:
                         tx.put_attempt(replace(a, phase=AttemptPhase.FAILED))
                 phase(self.personal.run, fail)
+                if (exc.code == ConnectionCode.EXPIRED and allowed
+                        and self.clock() < a.expires_at
+                        and self.clock() >= a.observed_at + EVIDENCE_TTL):
+                    raise ConnectionError(ConnectionCode.OBSERVATION_STALE) from None
             raise
         def finish(tx: PersonalTransaction) -> None:
             old = tx.attempt(a.group_id)
@@ -482,7 +488,9 @@ class TelegramConnectionService:
         except ConnectionError as exc:
             # A known user's negative observation fences only that user's evidence.
             if exc.code == ConnectionCode.NOT_MEMBER:
-                phase(self.personal.run, lambda tx: tx.invalidate_member(s.user_id, s.group_id))
+                def invalidate(tx: PersonalTransaction) -> None:
+                    tx.invalidate_member(s.user_id, s.group_id)
+                phase(self.personal.run, invalidate)
                 raise
             installation = {
                 ConnectionCode.BOT_MISSING: Installation.REMOVED,
