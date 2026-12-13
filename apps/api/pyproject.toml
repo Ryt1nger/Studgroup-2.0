@@ -15,6 +15,7 @@ dependencies = [
   "psycopg[binary]==3.2.9",
   "uvicorn==0.48.0",
   "ydb==3.39.0",
+  "cryptography==46.0.4",
 ]
 
 [project.optional-dependencies]
