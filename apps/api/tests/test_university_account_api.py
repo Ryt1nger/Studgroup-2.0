@@ -1,6 +1,8 @@
 """Real local PG/YDB route and transaction coverage; synthetic fixtures only."""
 
 import asyncio
+import logging
+from io import StringIO
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,6 +14,7 @@ from test_ydb_storage import synthetic_id
 
 from studgroup_api.adapters.university_account_crypto import Envelope, WrappedKey
 from studgroup_api.domain.university_account import AuthorizedContext, Credentials
+from studgroup_api.observability import LOGGER
 from studgroup_api.storage.ydb_repository import YdbRepository
 
 app = group_app
@@ -57,7 +60,9 @@ def rows(app, user):
     ))
 
 
-async def test_real_envelope_consent_update_delete_and_resume(app, caplog):
+async def test_real_envelope_consent_update_delete_and_resume(app, caplog, monkeypatch):
+    stream = StringIO()
+    monkeypatch.setattr(LOGGER, "handlers", [logging.StreamHandler(stream)])
     async with client_for(app) as client:
         s = await enrolled(client)
         h = context(s)
@@ -120,7 +125,8 @@ async def test_real_envelope_consent_update_delete_and_resume(app, caplog):
         assert len(accepted) == 4 and len(withdrawals) == 2
         assert all(e["related_acceptance_id"] in accepted for e in withdrawals)
         assert (await client.get("/registration/state", headers=h)).json()["next_step"] == "university_account"
-        assert LOGIN not in caplog.text and PASSWORD not in caplog.text
+        assert LOGIN not in stream.getvalue() + caplog.text
+        assert PASSWORD not in stream.getvalue() + caplog.text
 
 
 async def test_real_route_guards_and_duplicate_keys(app):
@@ -226,3 +232,34 @@ async def test_real_concurrent_revision_cas(app):
         status = (await a.get(PATH, headers=context(sa))).json()
         assert status["revision"] == 2
         assert (rows(app, sa["user_id"])[1] is not None) == (status["credentials_status"] == "saved")
+
+
+@pytest.mark.parametrize("committed", [False, True])
+async def test_real_unknown_commit_delete_recovery(app, monkeypatch, committed):
+    store = app.state.registration_store
+    async with client_for(app) as client:
+        state = await enrolled(client)
+        body = await body_for(client, state)
+        assert (await client.put(PATH, json=body, headers=context(state))).status_code == 200
+        headers = deletion(state, 1)
+        original = store.commit
+        calls = 0
+
+        def uncertain(tx, deadline):
+            nonlocal calls
+            calls += 1
+            if committed:
+                original(tx, deadline)
+            raise ydb.Undetermined("synthetic acknowledgement lost")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "commit", uncertain)
+            check_error(await client.delete(PATH, headers=headers), 503, "dependency_unavailable")
+        assert calls == 1
+        assert (rows(app, state["user_id"])[1] is None) == committed
+        recovered = await client.delete(PATH, headers=headers)
+        assert recovered.status_code == 200 and recovered.json()["revision"] == 2
+        assert recovered.json()["storage_consent_status"] == "withdrawn"
+        assert recovered.json()["access_consent_status"] == "withdrawn"
+        assert len(rows(app, state["user_id"])[2]) == 4
+        assert len(rows(app, state["user_id"])[3]) == 2
