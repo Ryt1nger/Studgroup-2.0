@@ -17,7 +17,7 @@ from studgroup_api.application.telegram_connection import (
 )
 from studgroup_api.domain.registration import AuthSession
 from studgroup_api.domain.registration_store import RegistrationRepository
-from studgroup_api.domain.telegram_connection import ConnectionCode, Selection
+from studgroup_api.domain.telegram_connection import ConnectionCode, ConnectionError, Selection
 from studgroup_api.storage.telegram_connection_ydb import (
     YdbTelegramPersonalStore,
     validated_native,
@@ -128,7 +128,6 @@ class SyntheticConnectionBoundary:
             auth = repo.auth(session_id)
             group = self.get_group_selection(repo, auth.user_id)
             if group is None:
-                require(False, ConnectionCode.GROUP_REQUIRED)
-                raise AssertionError("unreachable")
+                raise ConnectionError(ConnectionCode.GROUP_REQUIRED)
             return self._selection(repo, auth, group)
         return self._service(resolve)

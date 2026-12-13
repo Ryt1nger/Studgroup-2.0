@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS telegram_connection_attempts (
     auth_session_id Utf8,
     group_id Utf8,
     selection_revision Uint64,
+    bot_namespace Utf8,
     token_digest String,
     expires_at Timestamp,
     phase Utf8,

@@ -129,7 +129,7 @@ class TelegramConnectionService:
         self.token_factory = token_factory or (lambda: secrets.token_urlsafe(32))
 
     def _gate(self) -> None:
-        require(self.enabled, ConnectionCode.DEPENDENCY)
+        require(self.enabled and bool(self.namespace), ConnectionCode.DEPENDENCY)
 
     def _selection(self, tx: PersonalTransaction, session_id: UUID) -> Selection:
         self._gate()
@@ -180,7 +180,7 @@ class TelegramConnectionService:
                     s.group_id, "verify", status,
                     verified_at=e.checked_at if verified and e else None,
                 )
-            if a and owns(a, s) and a.session_id == session_id:
+            if a and a.namespace == self.namespace and owns(a, s) and a.session_id == session_id:
                 if a.phase in ACTIVE:
                     if self.clock() >= a.expires_at:
                         return ConnectionView(s.group_id, "install", "expired")
@@ -218,6 +218,7 @@ class TelegramConnectionService:
             if old and old.phase == AttemptPhase.DONE:
                 raise ConnectionError(ConnectionCode.ALREADY_LINKED)
             if old and old.phase in ACTIVE and now < old.expires_at:
+                require(old.namespace == self.namespace, ConnectionCode.NOT_ENTITLED)
                 require(owns(old, s), ConnectionCode.NOT_ENTITLED)
                 require(old.session_id == session_id, ConnectionCode.NOT_ENTITLED)
             require(tx.by_digest(digest) is None, ConnectionCode.DEPENDENCY)
@@ -225,7 +226,7 @@ class TelegramConnectionService:
                 tx.put_attempt(replace(old, phase=AttemptPhase.CANCELLED))
             new = Attempt(
                 uuid4(), current.user_id, session_id, current.group_id, current.revision,
-                digest, min(now + TOKEN_TTL, current.session_expires_at),
+                self.namespace, digest, min(now + TOKEN_TTL, current.session_expires_at),
             )
             tx.put_attempt(new)
             return new
@@ -240,17 +241,20 @@ class TelegramConnectionService:
     def start(self, event: StartEvent) -> bool:
         self._gate()
         if (
-            event.namespace != self.namespace or event.update_id < 0
-            or event.chat_type not in {"group", "supergroup"} or event.chat_id >= 0
-            or event.chat_id < -(1 << 52) + 1 or event.actor_id <= 0
+            event.namespace != self.namespace or type(event.update_id) is not int
+            or not 0 <= event.update_id < (1 << 64)
+            or event.chat_type not in {"group", "supergroup"} or type(event.chat_id) is not int
+            or not -(1 << 52) < event.chat_id < 0 or type(event.actor_id) is not int
+            or not 0 < event.actor_id < (1 << 52)
             or event.anonymous or event.forwarded or event.actor_is_bot
-            or not TOKEN_PATTERN.fullmatch(event.token)
+            or not isinstance(event.token, str) or not TOKEN_PATTERN.fullmatch(event.token)
         ):
             return False
         digest = digest_token(event.token)
         def claim(tx: PersonalTransaction) -> bool:
             a = tx.by_digest(digest)
-            if a is None or tx.attempt(a.group_id) != a or self.clock() >= a.expires_at:
+            if (a is None or a.namespace != self.namespace or tx.attempt(a.group_id) != a
+                    or self.clock() >= a.expires_at):
                 return False
             try:
                 current = self._selection(tx, a.session_id)
@@ -295,7 +299,7 @@ class TelegramConnectionService:
             a = tx.attempt(s.group_id)
             if a and owns(a, s):
                 require(a.phase != AttemptPhase.PENDING, ConnectionCode.PENDING)
-                if a.phase in ACTIVE and a.session_id == session_id:
+                if a.phase in ACTIVE and a.session_id == session_id and a.namespace == self.namespace:
                     tx.put_attempt(replace(a, phase=AttemptPhase.CANCELLED))
         self.personal.run(write)
         return self.state(session_id)
@@ -316,7 +320,8 @@ class TelegramConnectionService:
         def read(tx: PersonalTransaction) -> Attempt:
             current = self._current(tx, s)
             a = tx.attempt(s.group_id)
-            if not a or not owns(a, current) or a.candidate_id != candidate_id:
+            if (not a or a.namespace != self.namespace or not owns(a, current)
+                    or a.candidate_id != candidate_id):
                 raise ConnectionError(ConnectionCode.CANDIDATE_INVALID)
             if a.phase in {AttemptPhase.DONE, AttemptPhase.PENDING}:
                 return a
@@ -451,8 +456,10 @@ class TelegramConnectionService:
 
     def changed(self, event: ChangeEvent) -> None:
         self._gate()
-        require(event.namespace == self.namespace and event.update_id >= 0, ConnectionCode.DEPENDENCY)
-        require(-(1 << 52) < event.chat_id < 0, ConnectionCode.DEPENDENCY)
+        require(event.namespace == self.namespace and type(event.update_id) is int
+                and 0 <= event.update_id < (1 << 64), ConnectionCode.DEPENDENCY)
+        require(type(event.chat_id) is int and -(1 << 52) < event.chat_id < 0
+                and type(event.bot_changed) is bool, ConnectionCode.DEPENDENCY)
         def reserve(tx: PersonalTransaction) -> EventReceipt:
             receipt = tx.event(event.namespace, event.update_id)
             require(tx.start_receipt(event.namespace, event.update_id) is None,

@@ -67,6 +67,7 @@ class Attempt:
     session_id: UUID
     group_id: UUID
     selection_revision: int
+    namespace: str
     digest: bytes
     expires_at: datetime
     phase: AttemptPhase = AttemptPhase.ISSUED

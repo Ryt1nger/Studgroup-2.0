@@ -163,7 +163,8 @@ class YdbTelegramTransaction:
             a = Attempt(
                 id=uuid_value(row["attempt_id"]), user_id=uuid_value(row["user_id"]),
                 session_id=uuid_value(row["auth_session_id"]), group_id=uuid_value(row["group_id"]),
-                selection_revision=number(row["selection_revision"]), digest=digest(row["token_digest"]),
+                selection_revision=number(row["selection_revision"]),
+                namespace=string(row["bot_namespace"]), digest=digest(row["token_digest"]),
                 expires_at=timestamp(row["expires_at"]), phase=AttemptPhase(row["phase"]),
                 candidate_id=optional_uuid(row["candidate_id"]),
                 chat_id=None if row["candidate_chat_id"] is None else number(
@@ -176,7 +177,8 @@ class YdbTelegramTransaction:
             )
         except (ValueError, KeyError, TypeError):
             raise ConnectionError(ConnectionCode.DEPENDENCY) from None
-        require(a.id == attempt_id and a.selection_revision > 0, ConnectionCode.DEPENDENCY)
+        require(a.id == attempt_id and a.selection_revision > 0 and bool(a.namespace),
+                ConnectionCode.DEPENDENCY)
         require((a.candidate_id is None) == (a.chat_id is None), ConnectionCode.DEPENDENCY)
         if a.phase in {AttemptPhase.CANDIDATE, AttemptPhase.PENDING, AttemptPhase.DONE}:
             require(a.candidate_id is not None and a.chat_id is not None, ConnectionCode.DEPENDENCY)
@@ -205,7 +207,8 @@ class YdbTelegramTransaction:
         values = {
             "attempt_id": str(attempt.id), "user_id": str(attempt.user_id),
             "auth_session_id": str(attempt.session_id), "group_id": str(attempt.group_id),
-            "selection_revision": attempt.selection_revision, "token_digest": attempt.digest,
+            "selection_revision": attempt.selection_revision, "bot_namespace": attempt.namespace,
+            "token_digest": attempt.digest,
             "expires_at": attempt.expires_at, "phase": attempt.phase.value,
             "candidate_id": uuid_text(attempt.candidate_id), "candidate_chat_id": attempt.chat_id,
             "candidate_label": attempt.label, "operation_id": uuid_text(attempt.operation_id),
@@ -229,7 +232,7 @@ class YdbTelegramTransaction:
         require(current == previous and previous.user_id == attempt.user_id
                 and previous.session_id == attempt.session_id and previous.group_id == attempt.group_id
                 and previous.selection_revision == attempt.selection_revision
-                and previous.digest == attempt.digest and previous.expires_at == attempt.expires_at,
+                and previous.namespace == attempt.namespace and previous.digest == attempt.digest and previous.expires_at == attempt.expires_at,
                 ConnectionCode.DEPENDENCY)
         allowed = {
             AttemptPhase.ISSUED: {AttemptPhase.CANDIDATE, AttemptPhase.CANCELLED},
