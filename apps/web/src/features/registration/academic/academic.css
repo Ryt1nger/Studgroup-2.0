@@ -1,0 +1,111 @@
+/* Step-specific layout only; frame, typography and transitions belong to UI. */
+.academic-form .academic-back {
+  display: block;
+  border: 0;
+  background: none;
+  padding: 0 0 14px;
+  color: var(--reg-muted);
+  font-size: 14px;
+}
+.academic-form .academic-field,
+.academic-form .academic-select {
+  min-block-size: 57px;
+  margin-block-start: 12px;
+}
+.academic-form .academic-field input:not(:has(+ button)) {
+  padding-inline-end: 17px;
+}
+.academic-select {
+  position: relative;
+}
+.academic-select select {
+  appearance: none;
+  flex: 1;
+  min-inline-size: 0;
+  inline-size: 100%;
+  border: 0;
+  padding: 17px 44px 17px 17px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border-radius: inherit;
+}
+.academic-select svg {
+  position: absolute;
+  inset-inline-end: 15px;
+  inline-size: 20px;
+  block-size: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.academic-consents {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 24px;
+}
+.academic-consent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-inline-size: 0;
+}
+.academic-consent-row label {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  min-block-size: 44px;
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.academic-consent-row label span {
+  padding-block: 4px;
+}
+.academic-consent-row input {
+  appearance: none;
+  flex: 0 0 24px;
+  inline-size: 24px;
+  block-size: 24px;
+  margin: 4px 0 0;
+  border: 1px solid var(--reg-border);
+  border-radius: 7px;
+  display: grid;
+  place-content: center;
+  background: var(--reg-surface);
+  color: var(--reg-surface);
+}
+.academic-consent-row input:checked {
+  background: var(--reg-ink);
+  border-color: var(--reg-ink);
+}
+.academic-consent-row input:checked::after {
+  content: "";
+  inline-size: 10px;
+  block-size: 6px;
+  border-inline-start: 2px solid currentColor;
+  border-block-end: 2px solid currentColor;
+  transform: translateY(-1px) rotate(-45deg);
+}
+.academic-consent-row button {
+  flex: 0 0 44px;
+  min-block-size: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--reg-muted);
+  font-size: 18px;
+}
+.academic-form :disabled {
+  cursor: default;
+}
+.academic-form input:disabled,
+.academic-form select:disabled,
+.academic-form button:disabled {
+  opacity: 0.6;
+}
