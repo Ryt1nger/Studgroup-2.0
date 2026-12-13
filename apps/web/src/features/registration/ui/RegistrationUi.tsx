@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useId,
   useRef,
   type ReactNode,
@@ -61,9 +62,45 @@ function RegistrationStage({
   phase,
   interrupted,
 }: StageProps & Pick<RegistrationFrameProps, "children" | "footer">) {
+  const bodyRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    let frame = 0;
+    const revealFocused = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (
+          !(active instanceof HTMLElement) ||
+          !body.contains(active) ||
+          !active.matches("input, select, textarea, button")
+        )
+          return;
+        const field = active.getBoundingClientRect();
+        const visible = body.getBoundingClientRect();
+        if (field.bottom > visible.bottom - 8) {
+          body.scrollTop += field.bottom - visible.bottom + 8;
+        } else if (field.top < visible.top + 8) {
+          body.scrollTop += field.top - visible.top - 8;
+        }
+      });
+    };
+    const observer = new ResizeObserver(revealFocused);
+    observer.observe(body);
+    body.addEventListener("focusin", revealFocused);
+    window.visualViewport?.addEventListener("resize", revealFocused);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      body.removeEventListener("focusin", revealFocused);
+      window.visualViewport?.removeEventListener("resize", revealFocused);
+    };
+  }, []);
   return (
     <>
       <main
+        ref={bodyRef}
         className="reg-body"
         inert={playing}
         aria-hidden={playing || undefined}

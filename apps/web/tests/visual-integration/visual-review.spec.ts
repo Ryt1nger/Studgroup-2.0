@@ -235,6 +235,11 @@ test("small viewport, safe area and reduced motion", async ({ page }, info) => {
   await field.fill("demo-password");
   await field.focus();
   await assertVisibleLayout(page, next(page), field);
+  // A keyboard-like viewport shrink must keep the active input reachable.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await field.focus();
+  await page.setViewportSize({ width: 390, height: 420 });
+  await assertVisibleLayout(page, next(page), field);
   await capture(page, info.outputPath("compact-safe-account.png"));
   await logo.assertUnchanged();
   await expect(page.locator(".reg-screen")).toHaveAttribute(

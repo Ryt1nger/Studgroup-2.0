@@ -1,6 +1,8 @@
 # Agent 01 | SG-FE-006 — visual integration preparation
 
-Status: preparation only. No frontend branches have been combined.
+Status: visual integration authorized by Agent 00. The exact accepted commits
+are combined in the dedicated review branch. The preparation notes below
+record the pre-integration constraints and decisions.
 Common ancestor and initial integration base:
 `ba07a77a6a244859e990a3c6e9e617193df1dca8`.
 Keep PR #9 Draft. This directory is test-only; never import it from src.
@@ -165,3 +167,27 @@ write refs or authorize itself. A collision, unexpected path or missing
 commit blocks integration and requires Agent 00. After coordination, combine
 only in frontend/agent-01-registration-visual-integration using non-force
 updates, then validate the exact result. Do not merge any PR independently.
+
+## 6. Run the integrated preview
+
+Agent 00 approved the three exact frontend commits and composition adaptation.
+The shared RegistrationFrame now supports opt-in composed mode: it owns a
+stable header and context, while the actual screen contributes its existing
+body/footer via the same frame component. No nested shell or portal. The
+completion entry class is no longer duplicated. Optional academic draft
+callbacks retain only nonsecret fields in the visual host.
+
+From apps/web with the locked dependencies installed:
+
+```sh
+node tests/visual-integration/build-preview.mjs /tmp/StudGroup_Registration_V3.html
+SG_VISUAL_HTML=/tmp/StudGroup_Registration_V3.html npx playwright test --config tests/visual-integration/playwright.config.ts
+```
+
+Open the HTML directly in a modern browser. All JS, CSS and original PNG
+assets are inline. No server, API, storage or CDN required. Choose first,
+later or waiting participant in the clearly labeled demo panel before step
+3 submission. Use the demo result controls for checking and preparation,
+and choose an injected failure to exercise retry. Restart clears memory;
+reload replays the intro. Never enter real data. The final screen is only a
+visual fixture, not evidence of verified authorization.

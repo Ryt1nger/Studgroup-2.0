@@ -184,16 +184,20 @@
 
 .reg-body {
   flex: 1 1 auto;
-  display: grid;
-  align-items: safe center;
+  display: flex;
+  flex-direction: column;
   min-block-size: 0;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-padding-block: 8px;
   padding-block: 26px;
   transition:
     opacity 380ms var(--reg-easing),
     transform 420ms var(--reg-easing);
 }
 .reg-content {
+  flex: none;
+  margin-block: auto;
   min-inline-size: 0;
   inline-size: 100%;
 }
