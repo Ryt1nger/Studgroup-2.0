@@ -8,7 +8,16 @@ integration plan are approved. No Telegram SDK, calls, URLs, timers or storage.
 - `membership`: previously connected group, verify membership without install.
 - `checking` / `check-error`: waiting, network, missing bot, permissions,
   missing membership; retry explicitly.
-- `connected`: display only after an authoritative confirmation.
+- `confirm-chat` (step 5): show the supplied display title as plain text, never
+  an ID. Confirm/cancel emit distinct intents; pending and errors are supplied
+  by the owner. Missing title disables confirmation.
+- `attempt-expired` (step 5): explicitly request a new attempt; the old
+  candidate is discarded by the owning controller, not reused by this view.
+- `waiting-for-participant` (step 4): reuse LivingMatter while another
+  participant connects the bot; refresh status without starting installation.
+- `connected`: display only after an authoritative confirmation. Confirming
+  a candidate or refreshing a pending connection is not that confirmation.
+  An already linked group must still verify membership.
 - `preparing`: task statuses supplied by the owning view; no timer or percentage.
 - `ready`: display only after authoritative completion of every registration
   prerequisite. Even four completed preparation tasks do not change this state.

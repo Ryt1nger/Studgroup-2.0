@@ -34,6 +34,12 @@ test("Registration UI completion install", async ({ page }, info) => {
   await expect(page.locator("canvas")).toBeVisible();
   await expect(page.getByText("Бот добавлен")).toHaveCount(0);
   await capture(page, info, "02-checking.png");
+  await scenario(page, "confirm-chat");
+  await expect(page.getByText("Выбранный чат")).toBeVisible();
+  await capture(page, info, "10-confirm-chat.png");
+  await page.getByRole("button", { name: "Подтвердить чат" }).click();
+  await expect(fixture).toHaveAttribute("data-action", "confirm-chat");
+  await expect(page.getByText("Бот добавлен")).toHaveCount(0);
   await scenario(page, "connected");
   await expect(page.getByText("Бот добавлен")).toBeVisible();
   await capture(page, info, "03-connected.png");
@@ -121,4 +127,96 @@ test("Registration UI completion compact", async ({ page }, info) => {
   await capture(page, info, "08-compact.png");
   await check.click();
   await expect(page.locator("canvas")).toBeVisible();
+});
+
+test("Registration UI completion chat choice", async ({ page }, info) => {
+  await page.goto(route + "confirm-chat");
+  const fixture = page.getByTestId("completion-fixture");
+  const confirm = page.getByRole("button", { name: "Подтвердить чат" });
+  const cancel = page.getByRole("button", { name: "Отменить выбор" });
+  const title = page.getByText("Бизнес-информатика • Учебная группа");
+  await expect(title).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Шаг 5" })).toBeVisible();
+  await confirm.click();
+  await expect(fixture).toHaveAttribute("data-action", "confirm-chat");
+  await expect(cancel).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Подтверждаем…" })).toBeDisabled();
+  await expect(page.getByText("Бот добавлен")).toHaveCount(0);
+  await expect(page.getByText("Всё готово")).toHaveCount(0);
+  await scenario(page, "confirm-error");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(confirm).toBeEnabled();
+  await cancel.click();
+  await expect(fixture).toHaveAttribute("data-action", "cancel-chat");
+  await expect(confirm).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Отменяем…" })).toBeDisabled();
+  await scenario(page, "install");
+  await expect(title).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
+  await scenario(page, "empty-title");
+  await expect(confirm).toBeDisabled();
+  await expect(cancel).toBeEnabled();
+  await scenario(page, "long-title");
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.getByText("<тест>", { exact: false })).toBeVisible();
+  await expect(confirm).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await capture(page, info, "13-long-chat-title.png");
+});
+
+test("Registration UI completion expired attempt", async ({ page }, info) => {
+  await page.goto(route + "confirm-chat");
+  const confirm = page.getByRole("button", { name: "Подтвердить чат" });
+  await confirm.click();
+  await scenario(page, "expired");
+  await expect(page.getByText("Время подключения истекло")).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByText("Выбранный чат")).toHaveCount(0);
+  await expect(page.getByText("Всё готово")).toHaveCount(0);
+  await capture(page, info, "11-expired.png");
+  const restart = page.getByRole("button", { name: "Начать заново" });
+  await restart.click();
+  const fixture = page.getByTestId("completion-fixture");
+  await expect(fixture).toHaveAttribute("data-action", "restart");
+  await expect(page.getByRole("button", { name: "Начинаем…" })).toBeDisabled();
+  await scenario(page, "expired-error");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(restart).toBeEnabled();
+  await restart.click();
+  await scenario(page, "install");
+  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
+  await expect(page.getByText("Выбранный чат")).toHaveCount(0);
+});
+
+test("Registration UI completion waits for participant", async ({
+  page,
+}, info) => {
+  await page.goto(route + "waiting");
+  const telegram = page.getByRole("button", { name: "Открыть Telegram" });
+  const refresh = page.getByRole("button", { name: "Проверить статус" });
+  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
+  await expect(page.locator("canvas")).toBeVisible();
+  await expect(telegram).toHaveCount(0);
+  await capture(page, info, "12-waiting.png");
+  await refresh.click();
+  await expect(page.getByTestId("completion-fixture")).toHaveAttribute(
+    "data-action",
+    "refresh",
+  );
+  await expect(page.getByRole("button", { name: "Проверяем…" })).toBeDisabled();
+  await expect(page.getByText("Всё готово")).toHaveCount(0);
+  await scenario(page, "waiting-error");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(refresh).toBeEnabled();
+  await refresh.click();
+  await scenario(page, "membership");
+  await expect(telegram).toHaveCount(0);
+  await page.getByRole("button", { name: "Проверить членство" }).click();
+  await expect(page.getByText("Проверяем ваше членство в чате")).toBeVisible();
+  await expect(page.getByText("Членство подтверждено")).toHaveCount(0);
 });

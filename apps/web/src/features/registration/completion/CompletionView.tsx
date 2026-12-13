@@ -28,6 +28,14 @@ export type CompletionState =
       path: ConnectionPath;
       reason: "network" | "not-found" | "permissions" | "not-member";
     }
+  | {
+      kind: "confirm-chat";
+      chatTitle: string;
+      pending?: "confirm" | "cancel";
+      error?: boolean;
+    }
+  | { kind: "attempt-expired"; restarting?: boolean; error?: boolean }
+  | { kind: "waiting-for-participant"; refreshing?: boolean; error?: boolean }
   | { kind: "connected"; path: ConnectionPath }
   | { kind: "preparing"; tasks: PreparationTasks; failed?: boolean }
   | { kind: "ready" };
@@ -36,6 +44,10 @@ export interface CompletionViewProps {
   state: CompletionState;
   onOpenTelegram: () => void;
   onCheck: () => void;
+  onConfirmChat: () => void;
+  onCancelChat: () => void;
+  onRestartConnection: () => void;
+  onRefreshConnection: () => void;
   onContinue: () => void;
   onRetryPreparation: () => void;
   onEnterApp: () => void;
@@ -200,6 +212,10 @@ export function CompletionView({
   state,
   onOpenTelegram,
   onCheck,
+  onConfirmChat,
+  onCancelChat,
+  onRestartConnection,
+  onRefreshConnection,
   onContinue,
   onRetryPreparation,
   onEnterApp,
@@ -270,6 +286,102 @@ export function CompletionView({
         </div>
       );
       break;
+    case "confirm-chat": {
+      const title = state.chatTitle.trim();
+      const busy = state.pending !== undefined;
+      body = (
+        <>
+          <StepHeading step={5}>
+            Подтвердите выбранный чат вашей академической группы
+          </StepHeading>
+          <div className="completion-chat">
+            <span className="completion-instruction-icon">
+              <Glyph kind="telegram" />
+            </span>
+            <div className="completion-chat-info">
+              <span>Выбранный чат</span>
+              <strong>
+                <bdi>{title || "Название чата недоступно"}</bdi>
+              </strong>
+            </div>
+          </div>
+          <p className="completion-note">
+            Убедитесь, что это общий чат вашей группы.
+          </p>
+          {!title && (
+            <p className="reg-error" role="alert">
+              Не удалось получить название. Отмените выбор и попробуйте снова.
+            </p>
+          )}
+          {state.error && !busy && title && (
+            <p className="reg-error" role="alert">
+              Не удалось выполнить действие. Повторите попытку.
+            </p>
+          )}
+        </>
+      );
+      footer = (
+        <div className="completion-actions">
+          <PrimaryAction
+            onClick={onConfirmChat}
+            disabled={!title || busy}
+            busy={state.pending === "confirm"}
+          >
+            {state.pending === "confirm"
+              ? "Подтверждаем…"
+              : "Подтвердить чат"}
+          </PrimaryAction>
+          <button
+            type="button"
+            className="reg-text-action"
+            disabled={busy}
+            aria-busy={state.pending === "cancel" || undefined}
+            onClick={onCancelChat}
+          >
+            {state.pending === "cancel" ? "Отменяем…" : "Отменить выбор"}
+          </button>
+        </div>
+      );
+      break;
+    }
+    case "attempt-expired":
+      body = (
+        <div className="completion-centered">
+          <StepHeading step={5}>Время подключения истекло</StepHeading>
+          <p role="status">
+            Начните новую попытку, чтобы безопасно подключить чат группы.
+          </p>
+          {state.error && (
+            <p role="alert">Не удалось начать попытку. Повторите действие.</p>
+          )}
+        </div>
+      );
+      footer = (
+        <PrimaryAction onClick={onRestartConnection} busy={state.restarting}>
+          {state.restarting ? "Начинаем…" : "Начать заново"}
+        </PrimaryAction>
+      );
+      break;
+    case "waiting-for-participant":
+      body = (
+        <div className="completion-centered" role="status">
+          <StepHeading step={4}>Подключение уже начато</StepHeading>
+          <Matter />
+          <p>
+            Другой участник вашей группы подключает бота. Дождитесь окончания
+            подключения — добавлять бота повторно не нужно.
+          </p>
+          {state.error && (
+            <p role="alert">Не удалось обновить статус. Попробуйте снова.</p>
+          )}
+        </div>
+      );
+      footer = (
+        <PrimaryAction onClick={onRefreshConnection} busy={state.refreshing}>
+          {state.refreshing ? "Проверяем…" : "Проверить статус"}
+        </PrimaryAction>
+      );
+      break;
     case "connected":
       body = (
         <div className="completion-centered" role="status">
@@ -331,7 +443,8 @@ export function CompletionView({
     intro: false,
     stepKey: state.kind,
     direction: "forward" as const,
-    interrupted: state.kind === "check-error",
+    interrupted:
+      state.kind === "check-error" || state.kind === "attempt-expired",
   };
   return (
     <RegistrationFrame {...motion} footer={footer}>

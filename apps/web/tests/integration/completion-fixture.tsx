@@ -26,6 +26,24 @@ const scenarios: Record<string, CompletionState> = {
     path: "membership",
     reason: "not-member",
   },
+  "confirm-chat": {
+    kind: "confirm-chat",
+    chatTitle: "Бизнес-информатика • Учебная группа",
+  },
+  "confirm-error": {
+    kind: "confirm-chat",
+    chatTitle: "Бизнес-информатика • Учебная группа",
+    error: true,
+  },
+  "long-title": {
+    kind: "confirm-chat",
+    chatTitle: "Учебная группа " + "Название".repeat(12) + " <тест>",
+  },
+  "empty-title": { kind: "confirm-chat", chatTitle: " " },
+  expired: { kind: "attempt-expired" },
+  "expired-error": { kind: "attempt-expired", error: true },
+  waiting: { kind: "waiting-for-participant" },
+  "waiting-error": { kind: "waiting-for-participant", error: true },
   connected: { kind: "connected", path: "install" },
   "member-confirmed": { kind: "connected", path: "membership" },
   preparing: {
@@ -80,6 +98,26 @@ function Fixture() {
                 ? "membership"
                 : "install",
           });
+        }}
+        onConfirmChat={() => {
+          setAction("confirm-chat");
+          if (state.kind === "confirm-chat") {
+            setState({ ...state, pending: "confirm", error: false });
+          }
+        }}
+        onCancelChat={() => {
+          setAction("cancel-chat");
+          if (state.kind === "confirm-chat") {
+            setState({ ...state, pending: "cancel", error: false });
+          }
+        }}
+        onRestartConnection={() => {
+          setAction("restart");
+          setState({ kind: "attempt-expired", restarting: true });
+        }}
+        onRefreshConnection={() => {
+          setAction("refresh");
+          setState({ kind: "waiting-for-participant", refreshing: true });
         }}
         onContinue={() => setAction("continue")}
         onRetryPreparation={() => setAction("retry")}
