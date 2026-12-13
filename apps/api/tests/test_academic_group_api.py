@@ -167,8 +167,8 @@ async def test_concurrent_create_and_select(app, same_user, same_key):
         assert first_state["access_scope"] == second_state["access_scope"] == "registration"
         store = app.state.registration_store
         for state in (sa, sb):
-            assert len(store.run_native(lambda repo: repo.select(
-                "registration_academic_groups", {"user_id": state["user_id"]},
+            assert len(store.run_native(lambda repo, uid=state["user_id"]: repo.select(
+                "registration_academic_groups", {"user_id": uid},
             ))) == 1
         with app.state.database.transaction() as session:
             rows = session.scalars(select(AcademicGroupRow).where(

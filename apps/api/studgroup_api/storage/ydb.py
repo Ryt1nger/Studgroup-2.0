@@ -226,9 +226,9 @@ class YdbStore:
             self.verify_schema(monotonic() + 15.0, through=version.version)
             # Unrecorded DDL may exist after interruption but must contain no
             # application data. Never re-stamp a lost history over existing rows.
-            def verify_empty(repo: YdbRepository) -> None:
-                for name in version.tables:
-                    if name != "schema_migrations" and repo.rows(f"SELECT * FROM {name} LIMIT 1;"):
+            def verify_empty(repo: YdbRepository, pending: SchemaVersion = version) -> None:
+                for name in pending.tables:
+                    if name != "schema_migrations" and repo.rows(f"SELECT 1 AS row_exists FROM {name} LIMIT 1;"):
                         raise RuntimeError("Unrecorded YDB migration contains data")
 
             self.run_native(verify_empty)
