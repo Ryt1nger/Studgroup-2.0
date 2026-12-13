@@ -1,12 +1,14 @@
 """Explicit composition seam for Agent 04. No public routes or deployment side effects."""
 from collections.abc import Callable
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from studgroup_api.adapters.telegram_bot_api import TelegramBotAPI
 from studgroup_api.adapters.telegram_updates import TelegramUpdateHandler
 from studgroup_api.application.telegram_connection import GroupStore, TelegramConnectionService
-from studgroup_api.domain.telegram_connection import ConnectionCode, ConnectionError, Selection
+from studgroup_api.application.telegram_connection_budget import bounded, phase
+from studgroup_api.domain.telegram_connection import ConnectionCode, ConnectionError, Installation, Selection
 from studgroup_api.domain.telegram_live_prerequisites import (
     LiveEnrollmentSnapshot,
     authorization_revision,
@@ -21,8 +23,22 @@ from studgroup_api.telegram_connection_boundary import (
     SyntheticEnrollment,
 )
 
-
 LiveEnrollmentProvider = Callable[[YdbRepository, UUID, UUID, int], LiveEnrollmentSnapshot]
+
+
+@bounded
+def saved_group_connection(
+    groups: GroupStore, group_id: UUID,
+) -> Literal["not_linked", "linked", "reconnect_required"]:
+    """Server-only step-2 helper. Input is an already authorized catalog group.
+
+    No chat identifier, member identity or live permission claim is returned.
+    The final gate must still verify membership and current rights.
+    """
+    binding = phase(groups.binding, group_id)
+    if binding is None:
+        return "not_linked"
+    return "linked" if binding.installation == Installation.ACTIVE else "reconnect_required"
 
 
 class LiveConnectionBoundary(SyntheticConnectionBoundary):
