@@ -203,7 +203,7 @@ async def test_proof_expired_on_retry(app, monkeypatch):
 
 async def test_schema_idempotence_and_version_drift(app):
     store: YdbStore = app.state.registration_store
-    assert len(TABLES) == 7
+    assert len(TABLES) == 8
     store.migrate()
     store.check()
     original = store.run_native(lambda repo: repo.one("schema_migrations", VERSION))
