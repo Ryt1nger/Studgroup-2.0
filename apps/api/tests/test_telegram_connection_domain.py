@@ -145,6 +145,7 @@ class Groups:
         self.bindings: dict[UUID, Binding] = {}
         self.epochs: dict[int, int] = {}
         self.operations: dict[UUID, tuple[int, Installation | None]] = {}
+        self.rejections: dict[UUID, ConnectionCode] = {}
         self.fail_bind_before = False
         self.fail_bind_after = False
         self.fail_change_before = False
@@ -162,7 +163,7 @@ class Groups:
 
     def bind(
         self, group_id: UUID, chat_id: int, operation_id: UUID, epoch: int,
-        valid_until: datetime,
+        valid_until: datetime, *, allow_new: bool = True,
     ) -> Binding:
         with self.lock:
             if self.before_bind:
@@ -176,10 +177,19 @@ class Groups:
                 require(b.chat_id == chat_id and b.operation_id == operation_id,
                         ConnectionCode.CHAT_CONFLICT)
                 return b
-            require(self.clock() < valid_until, ConnectionCode.EXPIRED)
-            require(self.epoch(chat_id) == epoch, ConnectionCode.CHAT_CONFLICT)
-            require(all(other.chat_id != chat_id and other.operation_id != operation_id
-                        for other in self.bindings.values()), ConnectionCode.CHAT_CONFLICT)
+            if operation_id in self.rejections:
+                raise ConnectionError(self.rejections[operation_id])
+            reason = None
+            if not allow_new or self.clock() >= valid_until:
+                reason = ConnectionCode.EXPIRED
+            elif self.epoch(chat_id) != epoch or any(
+                other.chat_id == chat_id or other.operation_id == operation_id
+                for other in self.bindings.values()
+            ):
+                reason = ConnectionCode.CHAT_CONFLICT
+            if reason:
+                self.rejections[operation_id] = reason
+                raise ConnectionError(reason)
             b = Binding(group_id, chat_id, operation_id, 1, epoch, Installation.ACTIVE)
             self.bindings[group_id] = b
             self.bind_count += 1
@@ -597,3 +607,156 @@ def test_wrong_context_and_cancelled_token_never_link() -> None:
     f.svc.cancel(f.first.session_id)
     assert not f.svc.start(f.event(f.tokens[-1], update=2))
     assert not f.groups.bindings
+
+
+
+def test_reissue_after_unknown_token_commit_revokes_old_digest() -> None:
+    f = Scenario()
+    f.personal.fail_after = "write"
+    error(ConnectionCode.DEPENDENCY, lambda: f.svc.issue(f.first.session_id))
+    old = f.tokens[-1]
+    assert f.personal.attempt(f.group) is not None
+    f.svc.issue(f.first.session_id)
+    assert not f.svc.start(f.event(old))
+    assert f.svc.start(f.event(f.tokens[-1], update=2))
+
+
+def test_pending_visible_to_other_student_even_after_pg_commit() -> None:
+    f = Scenario()
+    cid = f.candidate()
+    f.groups.fail_bind_after = True
+    error(ConnectionCode.DEPENDENCY, lambda: f.svc.confirm(f.first.session_id, cid))
+    assert f.svc.state(f.later.session_id).status == "pending"
+    error(ConnectionCode.PENDING, lambda: f.svc.issue(f.first.session_id))
+    assert f.svc.verify(f.later.session_id).status == "verified"
+    assert f.groups.bind_count == 1
+
+
+def test_waiting_student_cannot_read_other_candidate() -> None:
+    f = Scenario()
+    f.candidate()
+    view = f.svc.state(f.later.session_id)
+    assert view.status == "pending" and view.mode == "verify"
+    assert view.candidate_id is None and view.label is None
+
+
+def test_revoked_consent_and_regrant_never_resurrect_evidence() -> None:
+    f = Scenario()
+    f.link()
+    f.personal.selections[f.first.session_id] = replace(
+        f.first, prerequisite_verified=False,
+    )
+    error(ConnectionCode.GROUP_REQUIRED, lambda: f.svc.state(f.first.session_id))
+    f.personal.selections[f.first.session_id] = replace(
+        f.first, authorization_revision="2" * 64,
+    )
+    assert f.svc.state(f.first.session_id).status != "verified"
+    assert f.svc.verify(f.first.session_id).status == "verified"
+    e = f.personal.evidence(f.first.user_id, f.group)
+    assert e is not None and e.authorization_revision == "2" * 64
+
+
+def test_regrant_does_not_restore_old_candidate() -> None:
+    f = Scenario()
+    cid = f.candidate()
+    f.personal.selections[f.first.session_id] = replace(
+        f.first, authorization_revision="2" * 64,
+    )
+    error(ConnectionCode.CANDIDATE_INVALID, lambda: f.svc.confirm(f.first.session_id, cid))
+    assert not f.svc.start(f.event(f.tokens[-1], update=2))
+    assert not f.groups.bindings
+
+
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize("revoked", ["consent", "session", "revision"])
+def test_recovery_after_original_authorization_ends(after: bool, revoked: str) -> None:
+    f = Scenario()
+    cid = f.candidate()
+    f.groups.fail_bind_before = not after
+    f.groups.fail_bind_after = after
+    error(ConnectionCode.DEPENDENCY, lambda: f.svc.confirm(f.first.session_id, cid))
+    a = f.personal.attempt(f.group)
+    assert a is not None and a.operation_id is not None and a.epoch is not None
+    if revoked == "consent":
+        f.personal.selections[f.first.session_id] = replace(f.first, prerequisite_verified=False)
+    elif revoked == "session":
+        f.personal.selections[f.first.session_id] = replace(f.first, session_expires_at=f.clock())
+    else:
+        f.personal.selections[f.first.session_id] = replace(f.first, authorization_revision="2" * 64)
+    if after:
+        assert f.svc.verify(f.later.session_id).status == "verified"
+        assert f.groups.bind_count == 1
+    else:
+        error(ConnectionCode.EXPIRED, lambda: f.svc.verify(f.later.session_id))
+        assert not f.groups.bindings
+        # A stale caller carrying the formerly valid authorization cannot
+        # execute the same operation after the durable terminal decision.
+        error(ConnectionCode.EXPIRED, lambda: f.groups.bind(
+            a.group_id, CHAT, a.operation_id, a.epoch, a.expires_at,
+        ))
+    assert f.personal.evidence(f.first.user_id, f.group) is None
+
+
+def test_consent_revocation_during_observation_prevents_record() -> None:
+    f = Scenario()
+    f.link()
+    f.telegram.after_member = lambda: f.personal.selections.update({
+        f.later.session_id: replace(f.later, prerequisite_verified=False),
+    })
+    error(ConnectionCode.GROUP_REQUIRED, lambda: f.svc.verify(f.later.session_id))
+    assert f.personal.evidence(f.later.user_id, f.group) is None
+
+
+def test_session_expiry_during_observation_prevents_record() -> None:
+    f = Scenario()
+    f.link()
+    f.telegram.after_member = lambda: f.personal.selections.update({
+        f.later.session_id: replace(f.later, session_expires_at=f.clock()),
+    })
+    error(ConnectionCode.SESSION, lambda: f.svc.verify(f.later.session_id))
+    assert f.personal.evidence(f.later.user_id, f.group) is None
+
+
+def test_request_budget_does_not_reset_after_unknown_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from studgroup_api.application import telegram_connection_budget as budget
+
+    f = Scenario()
+    cid = f.candidate()
+    clock = [0.0]
+    monkeypatch.setattr(budget, "monotonic", lambda: clock[0])
+    original = f.groups.bind
+
+    def slow_bind(
+        group_id: UUID, chat_id: int, operation_id: UUID, epoch: int,
+        valid_until: datetime, *, allow_new: bool = True,
+    ) -> Binding:
+        result = original(group_id, chat_id, operation_id, epoch, valid_until, allow_new=allow_new)
+        clock[0] += 8.0
+        return result
+
+    monkeypatch.setattr(f.groups, "bind", slow_bind)
+    error(ConnectionCode.DEPENDENCY, lambda: f.svc.confirm(f.first.session_id, cid))
+    a = f.personal.attempt(f.group)
+    assert a is not None and a.phase == AttemptPhase.PENDING
+    assert f.groups.bind_count == 1 and not f.personal.members
+    monkeypatch.setattr(f.groups, "bind", original)
+    assert f.svc.verify(f.later.session_id).status == "verified"
+    assert f.groups.bind_count == 1
+
+
+def test_budget_blocks_later_phases_and_caps_native_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from studgroup_api.application import telegram_connection_budget as budget
+
+    clock = [100.0]
+    monkeypatch.setattr(budget, "monotonic", lambda: clock[0])
+    calls = []
+    with budget.request_budget():
+        assert budget.phase_deadline() == 103.0
+        clock[0] = 106.5
+        with budget.request_budget():
+            assert budget.phase_deadline() == 108.0
+        clock[0] = 108.0
+        error(ConnectionCode.DEPENDENCY, lambda: budget.phase(lambda: calls.append("called")))
+    assert not calls
+    with budget.request_budget():
+        assert budget.phase_deadline() == 111.0

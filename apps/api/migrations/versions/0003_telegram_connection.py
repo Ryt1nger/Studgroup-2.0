@@ -41,8 +41,21 @@ def upgrade() -> None:
             )
         )
     """)
+    op.execute("""
+        CREATE TABLE studgroup_product.telegram_binding_rejections (
+            operation_id UUID PRIMARY KEY,
+            group_id UUID NOT NULL REFERENCES studgroup_product.academic_groups(id)
+                ON DELETE RESTRICT,
+            chat_id BIGINT NOT NULL
+                REFERENCES studgroup_product.telegram_chat_observations(chat_id) ON DELETE RESTRICT,
+            reason VARCHAR(48) NOT NULL CHECK (
+                reason IN ('telegram_connection_expired', 'telegram_chat_conflict')
+            )
+        )
+    """)
     for table in (
         "telegram_chat_observations", "telegram_group_connections", "telegram_applied_events",
+        "telegram_binding_rejections",
     ):
         op.execute(f"REVOKE ALL ON studgroup_product.{table} FROM PUBLIC")
 
@@ -50,12 +63,14 @@ def upgrade() -> None:
 def downgrade() -> None:
     connection = op.get_bind()
     for table in (
-        "telegram_group_connections", "telegram_applied_events", "telegram_chat_observations",
+        "telegram_group_connections", "telegram_applied_events", "telegram_binding_rejections",
+        "telegram_chat_observations",
     ):
         if connection.execute(text(
             f"SELECT EXISTS (SELECT 1 FROM studgroup_product.{table})"
         )).scalar_one():
             raise RuntimeError("Nonempty Telegram connection schema requires approved disposition")
     op.execute("DROP TABLE studgroup_product.telegram_applied_events")
+    op.execute("DROP TABLE studgroup_product.telegram_binding_rejections")
     op.execute("DROP TABLE studgroup_product.telegram_group_connections")
     op.execute("DROP TABLE studgroup_product.telegram_chat_observations")

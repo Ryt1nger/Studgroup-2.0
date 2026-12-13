@@ -54,3 +54,17 @@ telegram_applied_events = Table(
     CheckConstraint(INSTALLATION_CHECK),
     schema=SCHEMA,
 )
+
+telegram_binding_rejections = Table(
+    "telegram_binding_rejections",
+    Base.metadata,
+    Column("operation_id", Uuid, primary_key=True),
+    Column("group_id", Uuid, ForeignKey(f"{SCHEMA}.academic_groups.id", ondelete="RESTRICT"),
+           nullable=False),
+    Column("chat_id", BigInteger,
+           ForeignKey(f"{SCHEMA}.telegram_chat_observations.chat_id", ondelete="RESTRICT"),
+           nullable=False),
+    Column("reason", String(48), nullable=False),
+    CheckConstraint("reason IN ('telegram_connection_expired', 'telegram_chat_conflict')"),
+    schema=SCHEMA,
+)

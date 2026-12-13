@@ -110,40 +110,73 @@ class PostgresTelegramGroups:
 
     def bind(
         self, group_id: UUID, chat_id: int, operation_id: UUID, epoch: int,
-        valid_until: datetime,
+        valid_until: datetime, *, allow_new: bool = True,
     ) -> Binding:
         with self._transaction() as session:
-            # Every mutator takes chat lock before group lock. Same-chat and
-            # same-group conflicts serialize; unique constraints are final guards.
-            current_epoch = self._lock_chat(session, chat_id)
-            group_status = self._lock_group(session, group_id)
-            existing = self._read(session, group_id)
-            if existing is not None:
-                require(
-                    existing.chat_id == chat_id and existing.operation_id == operation_id,
-                    ConnectionCode.CHAT_CONFLICT,
-                )
-                return existing  # exact committed operation, even past deadline
-            require(group_status == "pending_chat_connection", ConnectionCode.CHAT_CONFLICT)
-            require(self.clock() < valid_until, ConnectionCode.EXPIRED)
-            require(current_epoch == epoch, ConnectionCode.CHAT_CONFLICT)
-            conflict = self._execute(session, text("""
-                SELECT 1 FROM studgroup_product.telegram_group_connections
-                WHERE chat_id = :chat_id OR operation_id = :operation_id
-            """), {"chat_id": chat_id, "operation_id": operation_id}).first()
-            require(conflict is None, ConnectionCode.CHAT_CONFLICT)
+            result = self._bind_locked(
+                session, group_id, chat_id, operation_id, epoch, valid_until, allow_new,
+            )
+        # Terminal refusal is returned only after its tombstone commits.
+        if isinstance(result, ConnectionCode):
+            raise ConnectionError(result)
+        return result
+
+    def _bind_locked(
+        self, session: Session, group_id: UUID, chat_id: int, operation_id: UUID,
+        epoch: int, valid_until: datetime, allow_new: bool,
+    ) -> Binding | ConnectionCode:
+        # Every mutator takes chat lock before group lock. Same-chat and
+        # same-group conflicts serialize; unique constraints are final guards.
+        current_epoch = self._lock_chat(session, chat_id)
+        group_status = self._lock_group(session, group_id)
+        existing = self._read(session, group_id)
+        if existing is not None:
+            require(
+                existing.chat_id == chat_id and existing.operation_id == operation_id,
+                ConnectionCode.CHAT_CONFLICT,
+            )
+            return existing  # exact committed operation, even past deadline
+        rejected = self._execute(session, text("""
+            SELECT group_id, chat_id, reason FROM studgroup_product.telegram_binding_rejections
+            WHERE operation_id = :operation_id
+        """), {"operation_id": operation_id}).mappings().one_or_none()
+        if rejected is not None:
+            require(str(rejected["group_id"]) == str(group_id) and rejected["chat_id"] == chat_id,
+                    ConnectionCode.CHAT_CONFLICT)
+            return ConnectionCode(rejected["reason"])
+        reason: ConnectionCode | None = None
+        if not allow_new or self.clock() >= valid_until:
+            reason = ConnectionCode.EXPIRED
+        elif group_status != "pending_chat_connection" or current_epoch != epoch:
+            reason = ConnectionCode.CHAT_CONFLICT
+        conflict = self._execute(session, text("""
+            SELECT 1 FROM studgroup_product.telegram_group_connections
+            WHERE chat_id = :chat_id OR operation_id = :operation_id
+        """), {"chat_id": chat_id, "operation_id": operation_id}).first()
+        if conflict is not None:
+            reason = ConnectionCode.CHAT_CONFLICT
+        if reason is not None:
             self._execute(session, text("""
-                INSERT INTO studgroup_product.telegram_group_connections
-                    (group_id, chat_id, operation_id, binding_revision, installation, verified_at)
-                VALUES (:group_id, :chat_id, :operation_id, 1, 'active', :now)
+                INSERT INTO studgroup_product.telegram_binding_rejections
+                    (operation_id, group_id, chat_id, reason)
+                VALUES (:operation_id, :group_id, :chat_id, :reason)
             """), {
-                "group_id": group_id, "chat_id": chat_id, "operation_id": operation_id,
-                "now": self.clock(),
+                "operation_id": operation_id, "group_id": group_id, "chat_id": chat_id,
+                "reason": reason.value,
             })
-            self._execute(session, text("""
-                UPDATE studgroup_product.academic_groups SET status = 'active' WHERE id = :group_id
-            """), {"group_id": group_id})
-            return Binding(group_id, chat_id, operation_id, 1, current_epoch, Installation.ACTIVE)
+            return reason
+        self._execute(session, text("""
+            INSERT INTO studgroup_product.telegram_group_connections
+                (group_id, chat_id, operation_id, binding_revision, installation, verified_at)
+            VALUES (:group_id, :chat_id, :operation_id, 1, 'active', :now)
+        """), {
+            "group_id": group_id, "chat_id": chat_id, "operation_id": operation_id,
+            "now": self.clock(),
+        })
+        self._execute(session, text("""
+            UPDATE studgroup_product.academic_groups SET status = 'active' WHERE id = :group_id
+        """), {"group_id": group_id})
+        return Binding(group_id, chat_id, operation_id, 1, current_epoch, Installation.ACTIVE)
 
     def restore(self, binding: Binding, valid_until: datetime) -> Binding:
         with self._transaction() as session:

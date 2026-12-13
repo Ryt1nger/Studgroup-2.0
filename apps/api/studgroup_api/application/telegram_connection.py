@@ -74,7 +74,7 @@ class GroupStore(Protocol):
     def epoch(self, chat_id: int) -> int: ...
     def bind(
         self, group_id: UUID, chat_id: int, operation_id: UUID, epoch: int,
-        valid_until: datetime,
+        valid_until: datetime, *, allow_new: bool = True,
     ) -> Binding: ...
     def restore(
         self, binding: Binding, valid_until: datetime,
@@ -210,10 +210,18 @@ class TelegramConnectionService:
         # reject a concurrently invalidated positive observation.
         result = phase(self.personal.run, read)
         if result.status == "verified":
-            if phase(self.groups.binding, s.group_id) != binding or phase(self.personal.run, 
-                lambda tx: bool(tx.pending_changes(binding.chat_id if binding else 0))
-            ):
+            if phase(self.groups.binding, s.group_id) != binding:
                 raise ConnectionError(ConnectionCode.PENDING)
+            def final_check(tx: PersonalTransaction) -> None:
+                self._current(tx, s)
+                e = tx.evidence(s.user_id, s.group_id)
+                require(binding is not None and e is not None
+                        and e.authorization_revision == s.authorization_revision
+                        and e.selection_revision == s.revision
+                        and e.binding_revision == binding.revision and e.epoch == binding.epoch
+                        and self.clock() < e.expires_at
+                        and not tx.pending_changes(binding.chat_id), ConnectionCode.PENDING)
+            phase(self.personal.run, final_check)
         return result
 
     @bounded
@@ -411,12 +419,10 @@ class TelegramConnectionService:
             return owns(a, current) and current.installer_entitled
         allowed = phase(self.personal.run, original_allowed)
         valid_until = min(a.expires_at, a.observed_at + EVIDENCE_TTL)
-        if not allowed:
-            valid_until = min(valid_until, self.clock())
         try:
             phase(
                 self.groups.bind, a.group_id, a.chat_id, a.operation_id, a.epoch,
-                valid_until,
+                valid_until, allow_new=allowed,
             )
         except ConnectionError as exc:
             # Unknown commit/dependency retains pending. Only positively
