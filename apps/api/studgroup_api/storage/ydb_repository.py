@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import ydb
 
 from studgroup_api.domain.academic_group import normalize_group_code, valid_institution_id
+from studgroup_api.domain.bootstrap import PersonalTask
 from studgroup_api.domain.registration import (
     MAX_TELEGRAM_ID,
     TEST_CONSENT_VERSION,
@@ -521,6 +522,16 @@ class YdbRepository:
                 "wrapped_nonce": envelope.wrapped_key.nonce, "wrapped_dek": envelope.wrapped_key.ciphertext,
                 "created_at": now, "updated_at": now,
             })
+        # Queue generation is part of the same commit as credentials and consents.
+        # Local import keeps the native repository and queue adapter acyclic.
+        from studgroup_api.storage.bootstrap_ydb import replace_job
+
+        replace_job(
+            self,
+            PersonalTask(user_id, selection.group.id, context.institution_id,
+                         selection.version, state.revision) if state.saved else None,
+            user_id, now,
+        )
         status = view(state)
         step = RegistrationStep.BOT_CONNECTION if (
             state.saved and status.storage_consent_status == status.access_consent_status == ConsentStatus.ACCEPTED
