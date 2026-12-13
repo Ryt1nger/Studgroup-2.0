@@ -7,12 +7,11 @@ import {
 import "./academic.css";
 
 // Presentation-only inputs, not transport DTOs. Parent owns session and writes.
+type FrameProps = ComponentProps<typeof RegistrationFrame>;
+
 interface CommonProps {
   submitting: boolean;
-  frameProps?: Omit<
-    ComponentProps<typeof RegistrationFrame>,
-    "children" | "footer"
-  >;
+  frameProps?: Omit<FrameProps, "children" | "footer">;
   onBack: () => void;
   onFeedback?: () => void;
 }
@@ -69,11 +68,7 @@ export function AcademicGroupStep({
         </button>
         <StepHeading step={2}>Выберите ваш вуз и укажите группу</StepHeading>
         <div className="reg-field academic-select">
-          <select
-            aria-label="Вуз"
-            disabled={submitting}
-            defaultValue="РАНХиГС"
-          >
+          <select aria-label="Вуз" disabled={submitting}>
             <option>РАНХиГС</option>
           </select>
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -147,6 +142,10 @@ export function UniversityAccountStep({
   const [visible, setVisible] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [access, setAccess] = useState(false);
+  const accountHint =
+    "Введите данные от личного кабинета СДО РАНХиГС, чтобы получать расписание, материалы и уведомления";
+  const saveError =
+    "Не удалось сохранить данные. Введите пароль ещё раз и повторите попытку.";
   let actionLabel = "Продолжить";
   if (submitting) actionLabel = "Сохранение…";
   else if (error) actionLabel = "Повторить";
@@ -195,10 +194,7 @@ export function UniversityAccountStep({
         >
           ← Назад
         </button>
-        <StepHeading step={3}>
-          Введите данные от личного кабинета СДО РАНХиГС, чтобы получать
-          расписание, материалы и уведомления
-        </StepHeading>
+        <StepHeading step={3}>{accountHint}</StepHeading>
         <div className="reg-field academic-field">
           <input
             aria-label="Логин от СДО"
@@ -283,8 +279,7 @@ export function UniversityAccountStep({
         </div>
         {error && !submitting && (
           <p className="reg-error" role="alert">
-            Не удалось сохранить данные. Введите пароль ещё раз и повторите
-            попытку.
+            {saveError}
           </p>
         )}
       </form>
