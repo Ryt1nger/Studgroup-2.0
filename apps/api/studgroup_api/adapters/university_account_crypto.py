@@ -1,9 +1,12 @@
 """Envelope encryption; no cloud provider, no automatic key discovery."""
 
+import base64
+import binascii
 import json
+import re
 from dataclasses import dataclass
 from os import urandom
-from typing import Protocol
+from typing import Any, Protocol
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -112,20 +115,86 @@ class EnvelopeCipher:
             raise AccountError("credential_rotation_failed") from None
 
 
-class SyntheticKeyProvider:
-    """Process-scoped test KEK. No cloud, no persistence, no production use."""
+TEST_KEY_ID = "synthetic-configured"
+MAX_TEST_KEYS = 8
 
-    def __init__(self) -> None:
-        self._key = AESGCM.generate_key(bit_length=256)
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate keyring field")
+        result[key] = value
+    return result
+
+
+def _parse_test_keyring(raw: str) -> tuple[str, dict[str, bytes]]:
+    """Strict, bounded secret configuration; never return input in errors."""
+    try:
+        if len(raw) > 4096:
+            raise ValueError
+        data = json.loads(raw, object_pairs_hook=_unique_object)
+        if not isinstance(data, dict) or set(data) != {"active_version", "keys"}:
+            raise ValueError
+        active, keys = data["active_version"], data["keys"]
+        if (not isinstance(active, str) or not isinstance(keys, dict)
+                or not 1 <= len(keys) <= MAX_TEST_KEYS or active not in keys):
+            raise ValueError
+        decoded: dict[str, bytes] = {}
+        for version, encoded in keys.items():
+            if (not isinstance(version, str) or re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", version) is None
+                    or not isinstance(encoded, str) or len(encoded) != 44):
+                raise ValueError
+            key = base64.b64decode(encoded, altchars=b"-_", validate=True)
+            if len(key) != 32 or base64.urlsafe_b64encode(key).decode("ascii") != encoded:
+                raise ValueError
+            if key in decoded.values():
+                raise ValueError
+            decoded[version] = key
+        return active, decoded
+    except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
+        raise ValueError("Invalid synthetic LK keyring configuration") from None
+
+
+def validate_test_keyring(raw: str) -> None:
+    _parse_test_keyring(raw)
+
+
+class SyntheticKeyProvider:
+    """Explicit test-only KEKs; restart-stable when the same secret is injected.
+
+    No automatic key generation, no disk writes, no cloud, no legacy fallback.
+    An absent configuration permits metadata/delete operations but not wrapping.
+    """
+
+    def __init__(self, raw: str | None, *, environment: str) -> None:
+        if environment != "test":
+            raise ValueError("Synthetic LK keyring requires test environment")
+        if raw is None:
+            self._active: str | None = None
+            self._keys: dict[str, bytes] = {}
+        else:
+            self._active, self._keys = _parse_test_keyring(raw)
+
+    @staticmethod
+    def _aad(aad: bytes, version: str) -> bytes:
+        # Versions and provider identity are authenticated as well as record AAD.
+        return b"studgroup-test-lk-kek-v1\x00" + version.encode("ascii") + b"\x00" + aad
 
     def wrap(self, dek: bytes, aad: bytes) -> WrappedKey:
+        version = self._active
+        if version is None or len(dek) != 32:
+            raise AccountError("credential_encryption_unavailable")
         nonce = urandom(12)
-        return WrappedKey("synthetic-local", "1", nonce,
-                          AESGCM(self._key).encrypt(nonce, dek, b"synthetic-local-v1:" + aad))
+        return WrappedKey(TEST_KEY_ID, version, nonce,
+                          AESGCM(self._keys[version]).encrypt(nonce, dek, self._aad(aad, version)))
 
     def unwrap(self, wrapped: WrappedKey, aad: bytes) -> bytes:
-        if wrapped.key_id != "synthetic-local" or wrapped.key_version != "1":
+        if wrapped.key_id != TEST_KEY_ID or wrapped.key_version not in self._keys:
             raise AccountError("credential_integrity_error")
-        return AESGCM(self._key).decrypt(
-            wrapped.nonce, wrapped.ciphertext, b"synthetic-local-v1:" + aad,
-        )
+        try:
+            return AESGCM(self._keys[wrapped.key_version]).decrypt(
+                wrapped.nonce, wrapped.ciphertext, self._aad(aad, wrapped.key_version),
+            )
+        except (InvalidTag, ValueError):
+            raise AccountError("credential_integrity_error") from None
