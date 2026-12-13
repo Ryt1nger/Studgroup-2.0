@@ -7,6 +7,7 @@ from studgroup_api.adapters.telegram_identity import ensure_fresh, verify_init_d
 from studgroup_api.domain.registration import (
     SESSION_LIFETIME_SECONDS,
     TEST_CONSENT_VERSION,
+    AcademicGroupSelection,
     AuthSession,
     RegistrationCode,
     RegistrationError,
@@ -43,7 +44,6 @@ class RegistrationService:
     def __init__(self, database: RegistrationStore, signing_key: str) -> None:
         self.database = database
         self.signing_key = signing_key
-
 
     def authenticate(
         self, raw: str, consent_version: str, accepted: bool,
@@ -93,6 +93,16 @@ class RegistrationService:
         if not is_active(auth, utc_now()):
             raise RegistrationError(RegistrationCode.INVALID_SESSION)
         return auth
+
+    def require_active_group(
+        self, repo: RegistrationRepository, token: str | None, context: str | None
+    ) -> tuple[AuthSession, AcademicGroupSelection]:
+        """Use inside the same validated transaction as any dependent mutation."""
+        auth = self.require_session(repo, token, context)
+        selection = repo.get_group_selection(auth.user_id)
+        if selection is None:
+            raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+        return auth, selection
 
     def state(self, token: str | None, context: str | None) -> RegistrationState:
         if token is None:

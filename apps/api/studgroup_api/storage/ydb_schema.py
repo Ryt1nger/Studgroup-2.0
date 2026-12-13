@@ -10,8 +10,13 @@ import ydb
 
 from studgroup_api.observability import emit_event
 
-VERSION = 1
-SCHEMA_FILE = Path(__file__).parent / "ydb_migrations" / "0001_registration_identity.yql"
+SCHEMA_DIR = Path(__file__).parent / "ydb_migrations"
+# Append-only manifest. Checksums are of the exact file bytes, not a
+# cumulative digest. Changing a published migration fails at import.
+MANIFEST = (
+    (1, "0001_registration_identity.yql", "920dd42f59cd4b55aa25e71bcf200a5feac8c3842f870bf09cfd38a8540b7cb1"),
+    (2, "0002_registration_academic_groups.yql", "090dd56df544721e5d089c34c6a6d1c82f432cc10e817c6496a6f81db052923d"),
+)
 
 
 @dataclass(frozen=True)
@@ -21,8 +26,8 @@ class TableSpec:
     ddl: str
 
 
-def load_schema() -> tuple[str, dict[str, TableSpec]]:
-    raw = SCHEMA_FILE.read_bytes()
+def load_schema(path: Path) -> tuple[str, dict[str, TableSpec]]:
+    raw = path.read_bytes()
     tables: dict[str, TableSpec] = {}
     for statement in raw.decode("utf-8").split(";"):
         statement = statement.strip()
@@ -55,7 +60,42 @@ def load_schema() -> tuple[str, dict[str, TableSpec]]:
     return hashlib.sha256(raw).hexdigest(), tables
 
 
-CHECKSUM, TABLES = load_schema()
+@dataclass(frozen=True)
+class SchemaVersion:
+    version: int
+    checksum: str
+    tables: dict[str, TableSpec]
+
+
+def load_versions() -> tuple[SchemaVersion, ...]:
+    versions = []
+    names: set[str] = set()
+    for expected, (number, filename, checksum) in enumerate(MANIFEST, start=1):
+        actual, tables = load_schema(SCHEMA_DIR / filename)
+        if number != expected or actual != checksum or not tables or names.intersection(tables):
+            raise RuntimeError("Invalid immutable YDB migration manifest")
+        versions.append(SchemaVersion(number, checksum, tables))
+        names.update(tables)
+    return tuple(versions)
+
+
+VERSIONS = load_versions()
+VERSION = VERSIONS[-1].version
+CHECKSUM = VERSIONS[-1].checksum
+TABLES = {name: spec for version in VERSIONS for name, spec in version.tables.items()}
+
+
+def ledger_prefix(rows: list[dict[str, Any]]) -> int:
+    """Accept an exact contiguous prefix; unknown, gap, altered, null -> fail."""
+    if len(rows) > VERSION:
+        raise RuntimeError("Unknown YDB migration version")
+    for row, expected in zip(rows, VERSIONS, strict=False):
+        if (
+            type(row["version"]) is not int or row["version"] != expected.version
+            or row["checksum"] != expected.checksum or row["applied_at"] is None
+        ):
+            raise RuntimeError("YDB migration history mismatch")
+    return len(rows)
 
 
 def describe_exact(session: Any, database: str, table: str, settings: Any) -> None:

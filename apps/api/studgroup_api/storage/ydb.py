@@ -14,7 +14,14 @@ from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration_store import RegistrationRepository
 from studgroup_api.observability import emit_event
 from studgroup_api.storage.ydb_repository import KeyConflict, YdbRepository
-from studgroup_api.storage.ydb_schema import CHECKSUM, TABLES, VERSION, describe_exact
+from studgroup_api.storage.ydb_schema import (
+    TABLES,
+    VERSION,
+    VERSIONS,
+    SchemaVersion,
+    describe_exact,
+    ledger_prefix,
+)
 
 T = TypeVar("T")
 BUDGET = 3.0
@@ -94,12 +101,15 @@ class YdbStore:
                 raise
             return result
 
-    def run_transaction(self, callback: Callable[[RegistrationRepository], T]) -> T:
+    def run_transaction(
+        self, callback: Callable[[RegistrationRepository], T], *, deadline: float | None = None
+    ) -> T:
         def validated(repo: YdbRepository) -> T:
             self.check_version(repo)
             return callback(repo)
 
-        return self.run_native(validated)
+        until = monotonic() + BUDGET
+        return self.run_native(validated, deadline=min(until, deadline) if deadline is not None else until)
 
     def run_native(self, callback: Callable[[YdbRepository], T], *, deadline: float | None = None) -> T:
         until = deadline if deadline is not None else monotonic() + BUDGET
@@ -124,7 +134,7 @@ class YdbStore:
                 raise DependencyUnavailable() from None
         raise DependencyUnavailable()
 
-    def verify_schema(self, deadline: float) -> None:
+    def verify_schema(self, deadline: float, *, through: int = VERSION) -> None:
         self.connect(deadline)
         if self.database is None:
             raise DependencyUnavailable()
@@ -132,21 +142,27 @@ class YdbStore:
         # its own retry loop). One session for all metadata under one deadline.
         session = self.driver.table_client.session().create(settings=request_settings(deadline))
         try:
-            for table in TABLES:
-                describe_exact(session, self.database, table, request_settings(deadline))
+            for version in VERSIONS[:through]:
+                for table in version.tables:
+                    describe_exact(session, self.database, table, request_settings(deadline))
         finally:
             try:
                 session.delete(settings=request_settings(deadline))
             except Exception:
                 pass
 
+    def read_version(self, repo: YdbRepository) -> int:
+        rows = repo.rows(
+            f"SELECT version, checksum, applied_at FROM schema_migrations ORDER BY version LIMIT {VERSION + 1};"
+        )
+        return ledger_prefix(rows)
+
     def check_version(self, repo: YdbRepository) -> None:
-        rows = repo.rows("SELECT version, checksum, applied_at FROM schema_migrations LIMIT 2;")
-        if (
-            len(rows) != 1 or rows[0]["version"] != VERSION
-            or rows[0]["checksum"] != CHECKSUM or rows[0]["applied_at"] is None
-        ):
-            raise DependencyUnavailable()
+        try:
+            if self.read_version(repo) != VERSION:
+                raise DependencyUnavailable()
+        except RuntimeError:
+            raise DependencyUnavailable() from None
 
     def check(self) -> None:
         deadline = monotonic() + BUDGET
@@ -156,32 +172,53 @@ class YdbStore:
         except (ydb.Error, RuntimeError, TimeoutError):
             raise DependencyUnavailable() from None
 
+    def create_table(self, name: str) -> None:
+        emit_event(f"ydb.migration.table.{name}")
+        deadline = monotonic() + 15.0
+        with self.pool.checkout(timeout=remaining(deadline)) as session:
+            with session.execute(TABLES[name].ddl, settings=request_settings(deadline)) as results:
+                for _ in results:
+                    pass
+
+    def record_version(self, version: SchemaVersion) -> None:
+        def record(repo: YdbRepository) -> None:
+            current = self.read_version(repo)
+            if current == version.version:
+                return
+            if current != version.version - 1:
+                raise RuntimeError("YDB migration sequence changed")
+            repo.insert("schema_migrations", {
+                "version": version.version, "checksum": version.checksum,
+                "applied_at": datetime.now(UTC),
+            })
+
+        self.run_native(record)
+
     def migrate(self) -> None:
-        """Explicit operator-only migration. Run once at a time."""
-        # DDL runs separately, never inside registration requests or API startup.
+        """Explicit, single-operator additive migration; never run on startup."""
         self.connect(monotonic() + 30.0)
         if self.database is None:
             raise DependencyUnavailable()
-        for name, spec in TABLES.items():
-            emit_event(f"ydb.migration.table.{name}")
-            deadline = monotonic() + 15.0
-            with self.pool.checkout(timeout=remaining(deadline)) as session:
-                with session.execute(spec.ddl, settings=request_settings(deadline)) as results:
-                    for _ in results:
-                        pass
-        emit_event("ydb.migration.verify_schema")
-        self.verify_schema(monotonic() + 15.0)
-
-        def record(repo: YdbRepository) -> None:
-            rows = repo.rows("SELECT version, checksum, applied_at FROM schema_migrations LIMIT 2;")
-            if rows:
-                self.check_version(repo)
-                return
-            repo.insert("schema_migrations", {
-                "version": VERSION, "checksum": CHECKSUM, "applied_at": datetime.now(UTC),
-            })
-
-        emit_event("ydb.migration.record_version")
-        self.run_native(record)
-        emit_event("ydb.migration.check")
+        # The ledger itself may be absent on a fresh install or partially
+        # initialized. Verify its exact metadata BEFORE reading/writing it.
+        self.create_table("schema_migrations")
+        session_deadline = monotonic() + 15.0
+        session = self.driver.table_client.session().create(settings=request_settings(session_deadline))
+        try:
+            describe_exact(session, self.database, "schema_migrations", request_settings(session_deadline))
+        finally:
+            try:
+                session.delete(settings=request_settings(session_deadline))
+            except Exception:
+                pass
+        current = self.run_native(self.read_version)
+        # A recorded version must already be complete. Never silently recreate
+        # a missing table from a recorded migration (possible data loss).
+        if current:
+            self.verify_schema(monotonic() + 15.0, through=current)
+        for version in VERSIONS[current:]:
+            for name in version.tables:
+                self.create_table(name)
+            self.verify_schema(monotonic() + 15.0, through=version.version)
+            self.record_version(version)
         self.check()

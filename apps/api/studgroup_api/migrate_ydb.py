@@ -7,6 +7,7 @@ import ydb
 from studgroup_api.config import Settings
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.ydb import YdbStore
+from studgroup_api.storage.ydb_schema import VERSION
 
 
 def migrate_isolated(store: YdbStore) -> None:
@@ -52,7 +53,7 @@ def main() -> None:
     finally:
         if store is not None:
             store.close()
-    print("YDB schema v0001 verified")
+    print(f"YDB schema v{VERSION:04d} verified")
 
 
 if __name__ == "__main__":

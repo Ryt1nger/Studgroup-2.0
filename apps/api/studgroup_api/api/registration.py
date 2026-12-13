@@ -43,6 +43,10 @@ ERRORS: dict[RegistrationCode, tuple[int, str]] = {
     RegistrationCode.UNSUPPORTED_MEDIA: (415, "JSON content type required"),
     RegistrationCode.VALIDATION: (422, "Invalid request"),
     RegistrationCode.DISABLED: (503, "Registration is disabled"),
+    RegistrationCode.INSTITUTION_NOT_SUPPORTED: (422, "Institution is not supported"),
+    RegistrationCode.GROUP_CODE_INVALID: (422, "Invalid academic group code"),
+    RegistrationCode.STEP_CONFLICT: (409, "Registration step conflict"),
+    RegistrationCode.GROUP_UNAVAILABLE: (409, "Academic group unavailable"),
 }
 
 
@@ -68,12 +72,20 @@ class SaveProfileRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=256)
 
 
+class AcademicGroupResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    institution_id: str
+    group_code: str
+
+
 class RegistrationStateResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     user_id: UUID
     registration_session_id: UUID
     display_name: str | None = Field(min_length=1, max_length=80)
     next_step: RegistrationStep
+    academic_group: AcademicGroupResponse | None
     registration_complete: Literal[False]
     access_scope: Literal["registration"]
     session_expires_at: datetime
@@ -85,6 +97,10 @@ def dto(state: RegistrationState) -> RegistrationStateResponse:
         registration_session_id=state.registration_session_id,
         display_name=state.display_name,
         next_step=state.next_step,
+        academic_group=None if state.academic_group is None else AcademicGroupResponse(
+            id=state.academic_group.id, institution_id=state.academic_group.institution_id,
+            group_code=state.academic_group.group_code,
+        ),
         registration_complete=False,
         access_scope="registration",
         session_expires_at=state.session_expires_at,
