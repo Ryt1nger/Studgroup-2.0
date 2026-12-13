@@ -1,4 +1,4 @@
-"""Test-only connection orchestration. Adapters must implement documented atomic ports."""
+"""Connection orchestration. Adapters must implement documented atomic ports."""
 import hashlib
 import re
 import secrets
@@ -89,7 +89,7 @@ class GroupStore(Protocol):
 
 
 class TelegramPort(Protocol):
-    """Synthetic implementations only in this slice."""
+    """Trusted membership observation port; no raw messages."""
 
     def bot(self, chat_id: int) -> Member: ...
     def member(self, chat_id: int, user_id: int) -> Member: ...
@@ -131,12 +131,19 @@ class TelegramConnectionService:
         self, personal: PersonalStore, groups: GroupStore, telegram: TelegramPort,
         clock: Callable[[], datetime], *, synthetic_enabled: bool = False,
         namespace: str = "synthetic", token_factory: Callable[[], str] | None = None,
+        live_enabled: bool = False, launch_url: Callable[[str], str] | None = None,
     ) -> None:
         self.personal = personal
         self.groups = groups
         self.telegram = telegram
         self.clock = clock
-        self.enabled = synthetic_enabled
+        if live_enabled and (synthetic_enabled or launch_url is None or not namespace.startswith("telegram:")):
+            raise ConnectionError(ConnectionCode.DEPENDENCY)
+        if not live_enabled and launch_url is not None:
+            raise ConnectionError(ConnectionCode.DEPENDENCY)
+        self.enabled = synthetic_enabled or live_enabled
+        self.live_enabled = live_enabled
+        self.launch_url = launch_url
         self.namespace = namespace
         self.token_factory = token_factory or (lambda: secrets.token_urlsafe(32))
 
@@ -164,6 +171,19 @@ class TelegramConnectionService:
     def _get(self, session_id: UUID) -> Selection:
         return phase(self.personal.run, lambda tx: self._selection(tx, session_id))
 
+    def _scope(self, attempt: Attempt | None, binding: Binding | None = None) -> None:
+        # Shared PG bindings have no bot identifier; the durable YDB attempt
+        # supplies the origin. Do not adopt a synthetic or other bot binding.
+        if not self.live_enabled:
+            return
+        if attempt is not None:
+            require(attempt.namespace == self.namespace, ConnectionCode.DEPENDENCY)
+        if binding is not None:
+            require(attempt is not None and attempt.operation_id == binding.operation_id
+                    and attempt.chat_id == binding.chat_id
+                    and attempt.phase in {AttemptPhase.DONE, AttemptPhase.PENDING},
+                    ConnectionCode.DEPENDENCY)
+
     @bounded
     def state(self, session_id: UUID) -> ConnectionView:
         s = self._get(session_id)
@@ -171,6 +191,7 @@ class TelegramConnectionService:
         def read(tx: PersonalTransaction) -> ConnectionView:
             self._current(tx, s)
             a = tx.attempt(s.group_id)
+            self._scope(a, binding)
             e = tx.evidence(s.user_id, s.group_id)
             if a and a.phase == AttemptPhase.PENDING:
                 own = owns(a, s) and a.session_id == session_id
@@ -242,6 +263,7 @@ class TelegramConnectionService:
         def check_guard(tx: PersonalTransaction) -> None:
             self._current(tx, s)
             old = tx.attempt(s.group_id)
+            self._scope(old)
             require(old is None or old.phase != AttemptPhase.PENDING, ConnectionCode.PENDING)
         phase(self.personal.run, check_guard)
         require(phase(self.groups.binding, s.group_id) is None, ConnectionCode.ALREADY_LINKED)
@@ -249,11 +271,13 @@ class TelegramConnectionService:
         token = self.token_factory()
         require(bool(TOKEN_PATTERN.fullmatch(token)), ConnectionCode.DEPENDENCY)
         digest = digest_token(token)
+        launch_url = self.launch_url(token) if self.launch_url is not None else None
         def write(tx: PersonalTransaction) -> Attempt:
             current = self._current(tx, s)
             require(current.installer_entitled, ConnectionCode.NOT_ENTITLED)
             now = self.clock()
             old = tx.attempt(s.group_id)
+            self._scope(old)
             if old and old.phase == AttemptPhase.PENDING:
                 raise ConnectionError(ConnectionCode.PENDING)
             if old and old.phase == AttemptPhase.DONE:
@@ -273,12 +297,12 @@ class TelegramConnectionService:
             tx.put_attempt(new)
             return new
         a = phase(self.personal.run, write)
-        # Synthetic fixture receives the generated token via injected generator.
-        # No live link or raw token exposed by public response.
+        # Link returned only after the digest transaction commits. No raw
+        # token is persisted or recoverable; retry rotates an unclaimed attempt.
         return Issued(
             ConnectionView(s.group_id, "install", "awaiting_bot", attempt_expires_at=a.expires_at,
                            action="await_bot"),
-            a.expires_at,
+            a.expires_at, launch_url,
         )
 
     @bounded
@@ -385,6 +409,7 @@ class TelegramConnectionService:
             return self.verify(session_id)
         if a.chat_id is None:
             raise ConnectionError(ConnectionCode.CANDIDATE_INVALID)
+        fresh_operation: UUID | None = None
         if a.phase != AttemptPhase.PENDING:
             self._drain_changes(a.chat_id)
             epoch = phase(self.groups.epoch, a.chat_id)
@@ -409,17 +434,20 @@ class TelegramConnectionService:
                 tx.put_attempt(pending)
                 return pending
             a = phase(self.personal.run, authorize)
-        self._recover(a)
+            if a.operation_id == operation_id:
+                fresh_operation = operation_id
+        self._recover(a, fresh_operation=fresh_operation)
         # Recheck fresh active session/enrollment and actual membership after
         # both stores committed. A revoked session never receives evidence.
         return self.verify(session_id)
 
-    def _recover(self, a: Attempt) -> None:
+    def _recover(self, a: Attempt, *, fresh_operation: UUID | None = None) -> None:
         """Resolve exactly one previously authorized durable operation.
 
         No user evidence is written here. After known revocation/expiry, the PG
         port resolves an already committed operation before its no-new-write deadline.
         """
+        self._scope(a)
         if a.chat_id is None or a.operation_id is None or a.epoch is None or a.observed_at is None:
             raise ConnectionError(ConnectionCode.DEPENDENCY)
         self._drain_changes(a.chat_id)
@@ -438,6 +466,27 @@ class TelegramConnectionService:
             return owns(a, current) and current.installer_entitled
         allowed = phase(self.personal.run, original_allowed)
         valid_until = min(a.expires_at, a.observed_at + EVIDENCE_TTL)
+        refusal: ConnectionError | None = None
+        if (self.live_enabled and allowed and self.clock() < valid_until
+                and fresh_operation != a.operation_id):
+            # A resumed uncommitted operation must re-observe actual rights.
+            # A new confirmation already observed them inside this same budget.
+            existing = phase(self.groups.binding, a.group_id)
+            if existing is None:
+                def reread(tx: PersonalTransaction) -> Selection | None:
+                    return tx.original_selection(a.session_id) if original_allowed(tx) else None
+                current = phase(self.personal.run, reread)
+                if current is None:
+                    allowed = False
+                else:
+                    try:
+                        self._check(a.chat_id, current.telegram_user_id, installer=True)
+                    except ConnectionError as exc:
+                        if exc.code not in {ConnectionCode.BOT_MISSING, ConnectionCode.RIGHTS,
+                                            ConnectionCode.NOT_MEMBER, ConnectionCode.NOT_ADMIN}:
+                            raise
+                        refusal = exc
+                allowed = allowed and refusal is None and phase(self.personal.run, original_allowed)
         try:
             phase(
                 self.groups.bind, a.group_id, a.chat_id, a.operation_id, a.epoch,
@@ -451,6 +500,8 @@ class TelegramConnectionService:
                     if tx.attempt(a.group_id) == a:
                         tx.put_attempt(replace(a, phase=AttemptPhase.FAILED))
                 phase(self.personal.run, fail)
+                if refusal is not None and exc.code == ConnectionCode.EXPIRED:
+                    raise refusal from None
                 if (exc.code == ConnectionCode.EXPIRED and allowed
                         and self.clock() < a.expires_at
                         and self.clock() >= a.observed_at + EVIDENCE_TTL):
@@ -470,6 +521,7 @@ class TelegramConnectionService:
         def pending(tx: PersonalTransaction) -> Attempt | None:
             self._current(tx, s)
             a = tx.attempt(s.group_id)
+            self._scope(a)
             return a if a and a.phase == AttemptPhase.PENDING else None
         a = phase(self.personal.run, pending)
         if a:
@@ -477,10 +529,12 @@ class TelegramConnectionService:
         binding = phase(self.groups.binding, s.group_id)
         if binding is None:
             raise ConnectionError(ConnectionCode.WAITING)
+        phase(self.personal.run, lambda tx: self._scope(tx.attempt(s.group_id), binding))
         self._drain_changes(binding.chat_id)
         binding = phase(self.groups.binding, s.group_id)
         if binding is None:
             raise ConnectionError(ConnectionCode.LOST)
+        phase(self.personal.run, lambda tx: self._scope(tx.attempt(s.group_id), binding))
         member_epoch = phase(self.personal.run, lambda tx: tx.member_epoch(s.user_id, s.group_id))
         observed_at = self.clock()
         try:
@@ -543,6 +597,10 @@ class TelegramConnectionService:
         # Trusted normalized departure only. Resolve identity in YDB and chat in PG;
         # the member generation + dedup receipt are written atomically in YDB.
         require(not event.bot_changed or event.departed_telegram_id is None, ConnectionCode.DEPENDENCY)
+        if self.live_enabled:
+            linked = phase(self.groups.binding_by_chat, event.chat_id)
+            if linked is not None:
+                phase(self.personal.run, lambda tx: self._scope(tx.attempt(linked.group_id), linked))
         if not event.bot_changed and event.departed_telegram_id is not None:
             require(type(event.departed_telegram_id) is int
                     and 0 < event.departed_telegram_id < (1 << 52), ConnectionCode.DEPENDENCY)

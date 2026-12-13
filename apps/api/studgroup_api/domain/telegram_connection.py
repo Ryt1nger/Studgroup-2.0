@@ -198,4 +198,4 @@ class ConnectionView:
 class Issued:
     connection: ConnectionView
     expires_at: datetime
-    launch_url: str | None = None
+    launch_url: str | None = field(default=None, repr=False)
