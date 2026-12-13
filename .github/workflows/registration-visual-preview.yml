@@ -1,0 +1,57 @@
+name: Registration visual preview
+on:
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - ".github/workflows/registration-visual-preview.yml"
+permissions:
+  contents: read
+jobs:
+  visual-preview:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      SG_VISUAL_HTML: ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.16.0"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - name: Check formatting
+        run: |
+          npm run format:check || {
+            npm run format
+            node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          const changed = execFileSync('git',['diff','--name-only','--relative','-z']).toString().split('\0').filter(Boolean);
+          for (const path of changed) {
+            const chunks=fs.readFileSync(path).toString('base64').match(/.{1,4096}/g) ?? [];
+            for (let i=0;i<chunks.length;i++) process.stdout.write('SG_FORMAT '+JSON.stringify([path,i,chunks.length,chunks[i]])+'\n');
+          }
+          JS
+            exit 1
+          }
+      - run: npm run lint
+      - run: npm run type-check
+      - run: npm run build
+      - run: node scripts/check-production.mjs dist
+      - name: Ensure visual demo absent from production
+        run: |
+          if grep -R -a -l 'VISUAL DEMO\|Демо: результат проверки\|visual-review' dist; then exit 1; fi
+      - run: node tests/visual-integration/build-preview.mjs "$SG_VISUAL_HTML"
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npx playwright test --config tests/visual-integration/playwright.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registration-visual-preview
+          path: |
+            ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+            apps/web/test-results/visual-review/**
+          if-no-files-found: warn
