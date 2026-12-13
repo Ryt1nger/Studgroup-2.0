@@ -390,9 +390,7 @@ function AccountForm({
         </p>
         {(account.credentials_status === "saved" || account.revision > 0) && (
           <div className="academic-status" role="status">
-            <p>
-              {accountStatusText(account)}
-            </p>
+            <p>{accountStatusText(account)}</p>
             <p>
               Обработка данных: {consentLabel(account.storage_consent_status)}
             </p>

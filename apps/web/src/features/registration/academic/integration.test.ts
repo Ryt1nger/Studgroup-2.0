@@ -7,7 +7,10 @@ import {
   createAcademicIntegration,
   groupIssue,
 } from "./integration";
-import type { ConsentDocuments, UniversityAccount } from "./universityAccountApi";
+import type {
+  ConsentDocuments,
+  UniversityAccount,
+} from "./universityAccountApi";
 
 const operationId = "00000000-0000-4000-8000-000000000004";
 const catalog = { institutions: [{ id: "ranepa", name: "РАНХиГС" }] };
@@ -170,10 +173,12 @@ describe("academic integration operations", () => {
       .mockResolvedValueOnce(response(scope("bot_connection").state));
     const failed = api.saveAccount(request, operation, input());
     await expect(failed).rejects.toMatchObject({ kind: "network" });
-    await expect(api.recoverAccount(request, operation)).resolves.toMatchObject({
-      account: saved,
-      revisionChanged: true,
-    });
+    await expect(api.recoverAccount(request, operation)).resolves.toMatchObject(
+      {
+        account: saved,
+        revisionChanged: true,
+      },
+    );
     expect(fetcher.mock.calls.slice(1).every(([, init]) => !init?.body)).toBe(
       true,
     );

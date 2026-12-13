@@ -108,14 +108,22 @@ test("Registration UI: saved group and explicit removal", async ({ page }) => {
   await credentials(page);
   await consent(page);
   await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(page.getByRole("status")).toContainText("Вход в ЛК не подтверждён");
+  await expect(page.getByRole("status")).toContainText(
+    "Вход в ЛК не подтверждён",
+  );
   await page.getByRole("button", { name: "Удалить реквизиты" }).click();
   await page.getByRole("button", { name: "Подтвердить удаление" }).click();
-  await expect(page.getByRole("status")).toContainText("Реквизиты не сохранены.");
-  await expect(page.getByRole("status")).toContainText("Обработка данных: Отозвано");
+  await expect(page.getByRole("status")).toContainText(
+    "Реквизиты не сохранены.",
+  );
+  await expect(page.getByRole("status")).toContainText(
+    "Обработка данных: Отозвано",
+  );
   await expect(page.getByRole("status")).toContainText("Доступ к ЛК: Отозвано");
   await expect(page.getByLabel("Пароль ЛК/СДО")).toHaveValue("");
   expect(
-    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
   ).toBe(true);
 });

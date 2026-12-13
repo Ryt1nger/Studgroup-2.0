@@ -96,7 +96,10 @@ function json(value: unknown, status = 200) {
 }
 
 function fail(status: number, code: string) {
-  return json({ error: { code, message: "Synthetic", request_id: "test" } }, status);
+  return json(
+    { error: { code, message: "Synthetic", request_id: "test" } },
+    status,
+  );
 }
 
 // No network, no persistence of credentials. This transport only simulates
@@ -217,7 +220,9 @@ function Fixture() {
     } catch (error) {
       if (!controller.signal.aborted) {
         setIssue(
-          kind === "group" ? groupIssue(error, write) : accountIssue(error, write),
+          kind === "group"
+            ? groupIssue(error, write)
+            : accountIssue(error, write),
         );
       }
     } finally {
@@ -231,19 +236,27 @@ function Fixture() {
       return;
     }
     if (screen === 2) {
-      void run(async (request) => {
-        const result = await api.loadGroup(request);
-        setRegistration(result.registration);
-      }, "group", false);
+      void run(
+        async (request) => {
+          const result = await api.loadGroup(request);
+          setRegistration(result.registration);
+        },
+        "group",
+        false,
+      );
     } else {
-      void run(async (request) => {
-        const result = operation.current
-          ? await api.recoverAccount(request, operation.current)
-          : await api.loadAccount(request);
-        setRegistration(result.registration);
-        setAccount(result.account);
-        operation.current = undefined;
-      }, "account", false);
+      void run(
+        async (request) => {
+          const result = operation.current
+            ? await api.recoverAccount(request, operation.current)
+            : await api.loadAccount(request);
+          setRegistration(result.registration);
+          setAccount(result.account);
+          operation.current = undefined;
+        },
+        "account",
+        false,
+      );
     }
   }
 
@@ -254,16 +267,20 @@ function Fixture() {
         submitting={busy}
         error={issue?.message}
         onSubmit={(name) => {
-          void run(async (request) => {
-            const result = await identity.save(
-              request.state.registration_session_id,
-              { display_name: name },
-              request.signal,
-            );
-            const loaded = await api.loadGroup({ ...request, state: result });
-            setRegistration(loaded.registration);
-            setScreen(2);
-          }, "group", true);
+          void run(
+            async (request) => {
+              const result = await identity.save(
+                request.state.registration_session_id,
+                { display_name: name },
+                request.signal,
+              );
+              const loaded = await api.loadGroup({ ...request, state: result });
+              setRegistration(loaded.registration);
+              setScreen(2);
+            },
+            "group",
+            true,
+          );
         }}
       />
     );
@@ -281,13 +298,20 @@ function Fixture() {
         onBack={() => setScreen(1)}
         onContinueSaved={() => setScreen(3)}
         onSubmit={(input) => {
-          void run(async (request) => {
-            const result = await api.saveGroup(request, input);
-            const loaded = await api.loadAccount({ ...request, state: result });
-            setRegistration(loaded.registration);
-            setAccount(loaded.account);
-            setScreen(3);
-          }, "group", true);
+          void run(
+            async (request) => {
+              const result = await api.saveGroup(request, input);
+              const loaded = await api.loadAccount({
+                ...request,
+                state: result,
+              });
+              setRegistration(loaded.registration);
+              setAccount(loaded.account);
+              setScreen(3);
+            },
+            "group",
+            true,
+          );
         }}
       />
     );
@@ -296,13 +320,17 @@ function Fixture() {
     return <p role="status">Следующий шаг: подключение бота (тест)</p>;
   }
   function save(input: AccountFormInput) {
-    void run(async (request) => {
-      operation.current = api.beginAccount(request, "save", account);
-      const result = await api.saveAccount(request, operation.current, input);
-      setRegistration(result.registration);
-      setAccount(result.account);
-      operation.current = undefined;
-    }, "account", true);
+    void run(
+      async (request) => {
+        operation.current = api.beginAccount(request, "save", account);
+        const result = await api.saveAccount(request, operation.current, input);
+        setRegistration(result.registration);
+        setAccount(result.account);
+        operation.current = undefined;
+      },
+      "account",
+      true,
+    );
   }
   return (
     <UniversityAccountStep
@@ -316,13 +344,17 @@ function Fixture() {
       onContinueSaved={() => setScreen(4)}
       onSubmit={save}
       onRemove={() => {
-        void run(async (request) => {
-          operation.current = api.beginAccount(request, "delete", account);
-          const result = await api.removeAccount(request, operation.current);
-          setRegistration(result.registration);
-          setAccount(result.account);
-          operation.current = undefined;
-        }, "account", true);
+        void run(
+          async (request) => {
+            operation.current = api.beginAccount(request, "delete", account);
+            const result = await api.removeAccount(request, operation.current);
+            setRegistration(result.registration);
+            setAccount(result.account);
+            operation.current = undefined;
+          },
+          "account",
+          true,
+        );
       }}
     />
   );
