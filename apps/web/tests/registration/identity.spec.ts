@@ -359,8 +359,8 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
       }),
     };
   });
-  console.log("SG_STORAGE_AUDIT", JSON.stringify(storageAudit));
   expect(storageAudit.local).toBe(0);
+  expect(storageAudit.launchCache).toEqual([]);
   expect(storageAudit.keys).toEqual([]);
   const reopened = await context.newPage();
   await launch(reopened, proof(user));
