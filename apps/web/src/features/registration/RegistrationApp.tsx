@@ -16,7 +16,6 @@ import {
 import { IdentityView } from "./IdentityView";
 import {
   RegistrationFrame,
-  RegistrationStatus,
   PrimaryAction,
   TextAction,
 } from "./ui/RegistrationUi";
