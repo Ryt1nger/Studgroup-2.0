@@ -21,6 +21,10 @@ class RegistrationCode(StrEnum):
     GROUP_CODE_INVALID = "academic_group_code_invalid"
     STEP_CONFLICT = "registration_step_conflict"
     GROUP_UNAVAILABLE = "academic_group_unavailable"
+    LK_CONSENT = "university_consent_required"
+    LK_REVISION = "university_account_revision_conflict"
+    LK_OPERATION = "operation_id_conflict"
+    LK_ENCRYPTION = "credential_encryption_unavailable"
 
 
 class RegistrationError(Exception):
