@@ -7,17 +7,22 @@ from studgroup_api.adapters.telegram_bot_api import TelegramBotAPI
 from studgroup_api.adapters.telegram_updates import TelegramUpdateHandler
 from studgroup_api.application.telegram_connection import GroupStore, TelegramConnectionService
 from studgroup_api.domain.telegram_connection import ConnectionCode, ConnectionError, Selection
+from studgroup_api.domain.telegram_live_prerequisites import (
+    LiveEnrollmentSnapshot,
+    authorization_revision,
+)
 from studgroup_api.storage.telegram_connection_ydb import YdbTelegramPersonalStore
 from studgroup_api.storage.ydb import YdbStore
 from studgroup_api.storage.ydb_repository import YdbRepository
 from studgroup_api.telegram_connection_boundary import (
-    EnrollmentProvider,
     GetGroupSelection,
     RequireActiveGroup,
     SyntheticConnectionBoundary,
-    current_prerequisites,
-    deny_enrollment,
+    SyntheticEnrollment,
 )
+
+
+LiveEnrollmentProvider = Callable[[YdbRepository, UUID, UUID, int], LiveEnrollmentSnapshot]
 
 
 class LiveConnectionBoundary(SyntheticConnectionBoundary):
@@ -30,15 +35,24 @@ class LiveConnectionBoundary(SyntheticConnectionBoundary):
     def __init__(
         self, store: YdbStore, groups: GroupStore, telegram: TelegramBotAPI,
         require_active_group: RequireActiveGroup, get_group_selection: GetGroupSelection,
-        clock: Callable[[], datetime], *, enrollment: EnrollmentProvider,
+        clock: Callable[[], datetime], *, enrollment: LiveEnrollmentProvider,
         isolated_test_bot_approved: bool = False,
     ) -> None:
-        if not isolated_test_bot_approved or enrollment in (current_prerequisites, deny_enrollment):
+        if not isolated_test_bot_approved:
             raise ConnectionError(ConnectionCode.DEPENDENCY)
         telegram.require_ready()
+
+        def validate(repo: YdbRepository, user: UUID, group: UUID, version: int) -> SyntheticEnrollment:
+            # Convert validated real evidence to the already-existing internal
+            # domain shape. The old synthetic provider returns the wrong type
+            # and cannot authorize this boundary.
+            snapshot = enrollment(repo, user, group, version)
+            revision = authorization_revision(snapshot, user, group, version, clock())
+            return SyntheticEnrollment(True, True, snapshot.installer_entitled, revision)
+
         super().__init__(
             store, groups, telegram, require_active_group, get_group_selection, clock,
-            enrollment=enrollment, enabled=True, namespace=telegram.config.namespace,
+            enrollment=validate, enabled=True, namespace=telegram.config.namespace,
         )
         self.live_api = telegram
 
