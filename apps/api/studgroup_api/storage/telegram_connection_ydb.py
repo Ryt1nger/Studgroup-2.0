@@ -61,6 +61,7 @@ TYPES = {
     "checked_at": "Timestamp", "permissions_policy_version": "Utf8",
     "bot_namespace": "Utf8", "update_id": "Uint64", "chat_id": "Int64",
     "bot_changed": "Bool", "applied": "Bool", "installation": "Utf8",
+    "departed_telegram_id": "Uint64",
 }
 KEYS = {
     ATTEMPTS: ("attempt_id",), TOKENS: ("token_digest",), ACTIVE: ("group_id",),
@@ -70,7 +71,7 @@ KEYS = {
 }
 OPTIONAL = {
     "candidate_id", "candidate_chat_id", "candidate_label", "operation_id",
-    "observation_epoch", "observed_at", "installation",
+    "observation_epoch", "observed_at", "installation", "departed_telegram_id",
 }
 
 
@@ -330,6 +331,7 @@ class YdbTelegramTransaction:
         return EventReceipt(
             uuid_value(row["operation_id"]), number(row["chat_id"], signed=True),
             boolean(row["bot_changed"]), boolean(row["applied"]),
+            None if row["departed_telegram_id"] is None else telegram_id(row["departed_telegram_id"]),
         )
 
     def put_event(self, namespace: str, update_id: int, receipt: EventReceipt) -> None:
@@ -337,6 +339,7 @@ class YdbTelegramTransaction:
         values = {
             **self._event_key(namespace, update_id), "operation_id": str(receipt.operation_id),
             "chat_id": receipt.chat_id, "bot_changed": receipt.bot_changed, "applied": receipt.applied,
+            "departed_telegram_id": receipt.departed_telegram_id,
         }
         if previous is None:
             self._insert(EVENTS, values)
@@ -344,6 +347,7 @@ class YdbTelegramTransaction:
             require(previous.operation_id == receipt.operation_id
                     and previous.chat_id == receipt.chat_id
                     and previous.bot_changed == receipt.bot_changed
+                    and previous.departed_telegram_id == receipt.departed_telegram_id
                     and (not previous.applied or receipt.applied), ConnectionCode.DEPENDENCY)
             if previous != receipt:
                 self._update(EVENTS, values)

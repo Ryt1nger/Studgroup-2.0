@@ -200,3 +200,67 @@ async def test_native_unknown_token_commit(app, monkeypatch):
         # No raw token delivered; explicit new request safely rotates the digest.
         result = await client.post(PATH + "/attempt", json={}, headers=context(state))
         assert result.status_code == 200, result.text
+
+
+
+@pytest.mark.parametrize("committed", [False, True])
+async def test_real_revocation_before_pending_recovery(app, monkeypatch, committed):
+    uid, other = synthetic_id(), synthetic_id()
+    chat = -synthetic_id()
+    key = code()
+    async with client_for(app) as a, client_for(app) as b:
+        first = await student(app, a, uid, key)
+        later = await student(app, b, other, key, installer=False)
+        telegram = app.state.synthetic_telegram
+        telegram.set_bot(chat, Member("administrator", can_manage_chat=True))
+        telegram.set_member(chat, uid, Member("creator"))
+        telegram.set_member(chat, other, Member("member"))
+        cid = await candidate(app, a, first, uid, chat, monkeypatch)
+        groups = app.state.telegram_connection_boundary.groups
+        original = groups.bind
+        def uncertain(*args, **kwargs):
+            if committed:
+                original(*args, **kwargs)
+            raise ConnectionError(ConnectionCode.DEPENDENCY)
+        with monkeypatch.context() as patch:
+            patch.setattr(groups, "bind", uncertain)
+            check_error(await a.post(PATH + "/confirm", json={"candidate_id": cid}, headers=context(first)),
+                        503, "dependency_unavailable")
+        assert (await a.delete(LK_PATH, headers=deletion(first, 1))).status_code == 200
+        recovered = await b.post(PATH + "/verify", json={}, headers=context(later))
+        if committed:
+            assert recovered.status_code == 200, recovered.text
+            assert recovered.json()["status"] == "verified"
+        else:
+            check_error(recovered, 409, "telegram_connection_expired")
+        assert (groups.binding(UUID(first["academic_group"]["id"])) is not None) == committed
+        check_error(await a.get(PATH, headers=context(first)), 403, "telegram_consents_required")
+
+
+async def test_real_revocation_in_cross_store_window(app, monkeypatch):
+    uid = synthetic_id()
+    chat = -synthetic_id()
+    async with client_for(app) as client:
+        state = await student(app, client, uid, code())
+        telegram = app.state.synthetic_telegram
+        telegram.set_bot(chat, Member("administrator", can_manage_chat=True))
+        telegram.set_member(chat, uid, Member("creator"))
+        cid = await candidate(app, client, state, uid, chat, monkeypatch)
+        groups = app.state.telegram_connection_boundary.groups
+        original = groups.bind
+        store = app.state.registration_store
+        def raced(*args, **kwargs):
+            # Real YDB commit between last original-auth read and PG binding.
+            store.run_transaction(lambda repo: repo.revoke_session(
+                UUID(state["registration_session_id"]), datetime.now(UTC),
+            ))
+            return original(*args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(groups, "bind", raced)
+            check_error(await client.post(PATH + "/confirm", json={"candidate_id": cid}, headers=context(state)),
+                        401, "session_invalid")
+        assert groups.binding(UUID(state["academic_group"]["id"])) is not None
+        rows = store.run_native(lambda repo: repo.select("telegram_group_memberships", {
+            "user_id": state["user_id"], "group_id": state["academic_group"]["id"],
+        }))
+        assert rows == []

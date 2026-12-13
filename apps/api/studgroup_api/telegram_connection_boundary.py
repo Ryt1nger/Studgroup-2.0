@@ -15,7 +15,12 @@ from studgroup_api.application.telegram_connection import (
     TelegramPort,
     require,
 )
-from studgroup_api.domain.registration import AcademicGroupSelection, AuthSession
+from studgroup_api.domain.registration import (
+    AcademicGroupSelection,
+    AuthSession,
+    RegistrationCode,
+    RegistrationError,
+)
 from studgroup_api.domain.registration_store import RegistrationRepository
 from studgroup_api.domain.telegram_connection import (
     ConnectionCode,
@@ -140,7 +145,12 @@ class SyntheticConnectionBoundary:
     ) -> tuple[TelegramConnectionService, UUID]:
         require(self.enabled, ConnectionCode.DEPENDENCY)
         def resolve(repo: YdbRepository) -> Selection:
-            auth, group = self.require_active_group(repo, token, context)
+            try:
+                auth, group = self.require_active_group(repo, token, context)
+            except RegistrationError as exc:
+                if exc.code == RegistrationCode.STEP_CONFLICT:
+                    raise ConnectionError(ConnectionCode.GROUP_REQUIRED) from None
+                raise
             return self._selection(repo, auth, group)
         # Never use the public context UUID as a bearer credential. Revalidate
         # the original cookie+context inside every dependent YDB transaction.

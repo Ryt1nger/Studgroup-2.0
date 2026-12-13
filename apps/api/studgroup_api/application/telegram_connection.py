@@ -542,6 +542,7 @@ class TelegramConnectionService:
                 and type(event.bot_changed) is bool, ConnectionCode.DEPENDENCY)
         # Trusted normalized departure only. Resolve identity in YDB and chat in PG;
         # the member generation + dedup receipt are written atomically in YDB.
+        require(not event.bot_changed or event.departed_telegram_id is None, ConnectionCode.DEPENDENCY)
         if not event.bot_changed and event.departed_telegram_id is not None:
             require(type(event.departed_telegram_id) is int
                     and 0 < event.departed_telegram_id < (1 << 52), ConnectionCode.DEPENDENCY)
@@ -552,7 +553,8 @@ class TelegramConnectionService:
                             ConnectionCode.DEPENDENCY)
                     receipt = tx.event(event.namespace, event.update_id)
                     if receipt is not None:
-                        require(receipt.chat_id == event.chat_id and not receipt.bot_changed,
+                        require(receipt.chat_id == event.chat_id and not receipt.bot_changed
+                                and receipt.departed_telegram_id == event.departed_telegram_id,
                                 ConnectionCode.DEPENDENCY)
                         return receipt.applied
                     user = tx.resolve_member(event.departed_telegram_id or 0, binding.group_id)
@@ -560,7 +562,7 @@ class TelegramConnectionService:
                         return False
                     tx.invalidate_member(user, binding.group_id)
                     tx.put_event(event.namespace, event.update_id,
-                                 EventReceipt(uuid4(), event.chat_id, False, True))
+                                 EventReceipt(uuid4(), event.chat_id, False, True, event.departed_telegram_id))
                     return True
                 if phase(self.personal.run, targeted):
                     return
@@ -570,11 +572,13 @@ class TelegramConnectionService:
                     ConnectionCode.DEPENDENCY)
             if receipt:
                 require(
-                    receipt.chat_id == event.chat_id and receipt.bot_changed == event.bot_changed,
+                    receipt.chat_id == event.chat_id and receipt.bot_changed == event.bot_changed
+                    and receipt.departed_telegram_id == event.departed_telegram_id,
                     ConnectionCode.DEPENDENCY,
                 )
             else:
-                receipt = EventReceipt(uuid4(), event.chat_id, event.bot_changed)
+                receipt = EventReceipt(uuid4(), event.chat_id, event.bot_changed,
+                                       departed_telegram_id=event.departed_telegram_id)
                 tx.put_event(event.namespace, event.update_id, receipt)
             if not receipt.applied:
                 tx.put_pending_change(PendingChange(

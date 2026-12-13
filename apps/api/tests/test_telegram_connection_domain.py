@@ -169,7 +169,8 @@ class Groups:
             return self.bindings.get(group_id)
 
     def binding_by_chat(self, chat_id: int) -> Binding | None:
-        return next((b for b in self.bindings.values() if b.chat_id == chat_id), None)
+        with self.lock:
+            return next((b for b in self.bindings.values() if b.chat_id == chat_id), None)
 
     def epoch(self, chat_id: int) -> int:
         with self.lock:
@@ -811,6 +812,9 @@ def test_identified_member_departure_is_addressed_and_deduplicated() -> None:
     assert f.svc.state(f.later.session_id).status != "verified"
     assert f.personal.member_epoch(f.later.user_id, f.group) == 1
     assert f.groups.epoch(CHAT) == 0
+    error(ConnectionCode.DEPENDENCY, lambda: f.svc.changed(
+        replace(event, departed_telegram_id=f.first.telegram_user_id),
+    ))
 
 
 def test_blank_candidate_label_rejected_without_consuming_token() -> None:

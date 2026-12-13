@@ -1,5 +1,5 @@
 """Isolated Telegram connection domain; no transport or database dependencies."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
@@ -141,7 +141,7 @@ class StartEvent:
 
     namespace: str
     update_id: int
-    token: str
+    token: str = field(repr=False)
     actor_id: int
     chat_id: int
     chat_type: str
@@ -172,6 +172,7 @@ class EventReceipt:
     chat_id: int
     bot_changed: bool
     applied: bool = False
+    departed_telegram_id: int | None = None
 
 
 @dataclass(frozen=True)
