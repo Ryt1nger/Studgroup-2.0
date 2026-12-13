@@ -71,7 +71,8 @@ export function decodePreparation(value: unknown): PreparationProjection {
   )
     throw new Error("Invalid preparation response");
   const blockers: string[] = data.blockers;
-  const admitted = data.registration_complete && data.access_scope === "product";
+  const complete = data.registration_complete;
+  const admitted = complete && data.access_scope === "product";
   if (
     (data.can_complete &&
       (blockers.length !== 0 || shared !== "done" || personal !== "done")) ||
