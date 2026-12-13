@@ -23,14 +23,46 @@ function MotionProbe() {
   const [phase, setPhase] = useState<"enter" | "exit" | "idle">("enter");
   const [value, setValue] = useState("");
   return (
-    <RegistrationFrame phase="idle" footer={<div>
-      <button onClick={() => setPhase("exit")}>Выход</button>
-      <button onClick={() => { setDirection("forward"); setKey((n) => n + 1); setValue(""); setPhase("enter"); }}>Вперёд</button>
-      <button onClick={() => { setDirection("back"); setKey((n) => n - 1); setValue(""); setPhase("enter"); }}>Назад</button>
-    </div>}>
-      <RegistrationStepTransition stepKey={key} direction={direction} phase={phase}>
+    <RegistrationFrame
+      phase="idle"
+      footer={
+        <div>
+          <button onClick={() => setPhase("exit")}>Выход</button>
+          <button
+            onClick={() => {
+              setDirection("forward");
+              setKey((n) => n + 1);
+              setValue("");
+              setPhase("enter");
+            }}
+          >
+            Вперёд
+          </button>
+          <button
+            onClick={() => {
+              setDirection("back");
+              setKey((n) => n - 1);
+              setValue("");
+              setPhase("enter");
+            }}
+          >
+            Назад
+          </button>
+        </div>
+      }
+    >
+      <RegistrationStepTransition
+        stepKey={key}
+        direction={direction}
+        phase={phase}
+      >
         <h1>Проверка перехода {key}</h1>
-        <RegistrationTextField value={value} onChange={setValue} label="Тестовое поле" placeholder="Тест" />
+        <RegistrationTextField
+          value={value}
+          onChange={setValue}
+          label="Тестовое поле"
+          placeholder="Тест"
+        />
       </RegistrationStepTransition>
     </RegistrationFrame>
   );
@@ -118,4 +150,10 @@ function Fixture() {
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing test root");
-createRoot(root).render(new URLSearchParams(location.search).has("motion-test") ? <MotionProbe /> : <Fixture />);
+createRoot(root).render(
+  new URLSearchParams(location.search).has("motion-test") ? (
+    <MotionProbe />
+  ) : (
+    <Fixture />
+  ),
+);

@@ -71,11 +71,13 @@ export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
     }
     // A single continuous DOM composition; timers control only visual phases.
     const schedule = (ms: number, next: IntroPhase) => {
-      timers.push(window.setTimeout(() => {
-        if (cancelled) return;
-        if (next === "ready") finish(false);
-        else setPhase(next);
-      }, ms));
+      timers.push(
+        window.setTimeout(() => {
+          if (cancelled) return;
+          if (next === "ready") finish(false);
+          else setPhase(next);
+        }, ms),
+      );
     };
     schedule(registrationMotion.iconAt, "icon");
     schedule(registrationMotion.wordAt, "word");
@@ -90,7 +92,7 @@ export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
     // The effect is re-run only for explicit interruption or request change.
   }, [requested, interrupted]);
   return {
-    phase: !requested || interrupted ? "ready" as const : phase,
+    phase: !requested || interrupted ? ("ready" as const) : phase,
     interrupted: interrupted || snapped,
   };
 }

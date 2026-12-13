@@ -48,5 +48,12 @@ export interface RegistrationTextFieldProps {
   clearable?: boolean;
   type?: "text" | "password";
   autoComplete?: string;
-  enterKeyHint?: "enter" | "done" | "go" | "next" | "previous" | "search" | "send";
+  enterKeyHint?:
+    | "enter"
+    | "done"
+    | "go"
+    | "next"
+    | "previous"
+    | "search"
+    | "send";
 }
