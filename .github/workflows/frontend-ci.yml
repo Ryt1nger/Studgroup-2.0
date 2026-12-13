@@ -48,6 +48,7 @@ jobs:
       - run: npm run build
       - run: node scripts/check-production.mjs dist
       - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:integration -- --grep "Telegram SDK"
       - run: npm run test:e2e
       - run: npm run test:integration -- --grep "Registration UI"
       - uses: actions/upload-artifact@v4
@@ -59,6 +60,22 @@ jobs:
             apps/web/test-results/**/*.webm
             apps/web/test-results/**/living-matter-performance.json
           if-no-files-found: ignore
+      - name: Build autonomous registration visual preview
+        run: |
+          if grep -R -a -l 'VISUAL DEMO\|Демо: результат проверки\|visual-review' dist; then exit 1; fi
+          node tests/visual-integration/build-preview.mjs "$RUNNER_TEMP/sg-visual/StudGroup_Registration_V3.html"
+      - name: Verify autonomous preview in Chromium and WebKit
+        env:
+          SG_VISUAL_HTML: ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+        run: npx playwright test --config tests/visual-integration/playwright.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registration-visual-preview
+          path: |
+            ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+            apps/web/test-results/visual-review/**
+          if-no-files-found: warn
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -117,6 +134,8 @@ jobs:
           export SG_REGISTRATION_TEST_SIGNING_KEY=synthetic-$(openssl rand -hex 32)
           echo "::add-mask::$SG_REGISTRATION_TEST_SIGNING_KEY"
           export SG_REGISTRATION_TEST_ORIGIN=https://studgroup.test:8443
+          export SG_REGISTRATION_TEST_LK_KEYRING="$(python -c 'import base64,json,secrets; print(json.dumps({"active_version":"ci-v1","keys":{"ci-v1":base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()}},separators=(",",":")))' )"
+          echo "::add-mask::$SG_REGISTRATION_TEST_LK_KEYRING"
           tls="$RUNNER_TEMP/sg-gateway-tls"
           mkdir -p "$tls"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=studgroup.test -addext subjectAltName=DNS:studgroup.test -keyout "$tls/key.pem" -out "$tls/cert.pem" 2>/dev/null
@@ -127,9 +146,9 @@ jobs:
               -p 127.0.0.1:8443:8443 -e SG_ENVIRONMENT=test \
               -e SG_DATABASE_URL=postgresql+psycopg://studgroup@db:5432/studgroup_test \
               -e SG_YDB_ENDPOINT=grpc://ydb:2136 -e SG_YDB_DATABASE=/local \
-              -e SG_REGISTRATION_TEST_ENABLED -e SG_REGISTRATION_TEST_SIGNING_KEY -e SG_REGISTRATION_TEST_ORIGIN \
+              -e SG_REGISTRATION_TEST_ENABLED -e SG_REGISTRATION_TEST_SIGNING_KEY -e SG_REGISTRATION_TEST_ORIGIN -e SG_REGISTRATION_TEST_LK_KEYRING \
               --mount "type=bind,src=$tls,dst=/test-tls,readonly" "$@" \
-              sg-fe-acceptance:ci uvicorn staging_gateway:create_gateway --factory --host 0.0.0.0 --port 8443 --ssl-keyfile /test-tls/key.pem --ssl-certfile /test-tls/cert.pem --no-access-log
+              sg-fe-acceptance:ci uvicorn "${SG_GATEWAY_FACTORY:-staging_gateway:create_gateway}" --factory --host 0.0.0.0 --port 8443 --ssl-keyfile /test-tls/key.pem --ssl-certfile /test-tls/cert.pem --no-access-log
             for i in $(seq 1 30); do
               if curl --noproxy '*' --cacert "$tls/cert.pem" --resolve studgroup.test:8443:127.0.0.1 -fsS https://studgroup.test:8443/api/readyz; then return; fi
               sleep 1
@@ -153,7 +172,22 @@ jobs:
           cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
           docker rm -f sg-fe-gateway-ci
           start_gateway --mount "type=bind,src=$RUNNER_TEMP/sg-gateway-assets,dst=/app/web,readonly"
-          npx playwright test --config playwright.registration.config.ts --grep-invert "database outage|production build"
+          npx playwright test --config playwright.registration.config.ts --grep-invert "database outage|production build|native final"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker rm -f sg-fe-gateway-ci
+          export SG_NATIVE_FIRST="$(python -c 'import secrets; print(2**50+secrets.randbelow(2**40))')"
+          export SG_NATIVE_LATER="$(python -c 'import secrets; print(2**50+secrets.randbelow(2**40))')"
+          export SG_NATIVE_GROUP="E2E-$(openssl rand -hex 6 | tr a-f A-F)"
+          export SG_NATIVE_E2E=synthetic-only
+          export SG_GATEWAY_FACTORY=native_gateway:create_native_gateway
+          start_gateway --mount "type=bind,src=$RUNNER_TEMP/sg-gateway-assets,dst=/app/web,readonly" \
+            --mount "type=bind,src=$BACKEND_ROOT/apps/web/tests/registration/native_gateway.py,dst=/app/native_gateway.py,readonly" \
+            -e SG_NATIVE_FIRST -e SG_NATIVE_LATER -e SG_NATIVE_GROUP -e SG_NATIVE_E2E -e PYTHONPATH=/app
+          npx playwright test --config playwright.registration.config.ts --grep "native final"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker rm -f sg-fe-gateway-ci
+          unset SG_GATEWAY_FACTORY SG_NATIVE_E2E
+          start_gateway --mount "type=bind,src=$RUNNER_TEMP/sg-gateway-assets,dst=/app/web,readonly"
           cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
           docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" stop ydb
           npx playwright test --config playwright.registration.config.ts --grep "database outage"
