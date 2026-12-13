@@ -520,7 +520,9 @@ export function createRegistrationController(
         !confirmed ||
         view.kind !== "group" ||
         confirmed.next_step !== "academic_group" ||
-        !view.catalog?.institutions.some((item) => item.id === input.institution_id)
+        !view.catalog?.institutions.some(
+          (item) => item.id === input.institution_id,
+        )
       )
         return;
       const prior = confirmed;
