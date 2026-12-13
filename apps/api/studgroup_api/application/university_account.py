@@ -26,6 +26,7 @@ from studgroup_api.domain.university_account import (
     check_revision,
     next_revision,
     validate_consents,
+    validate_owner,
     validate_revision,
     view,
 )
@@ -95,7 +96,10 @@ class UniversityAccountService:
 
     def state(self, proof: SessionProof) -> AccountView:
         def read(repo: UniversityAccountRepository) -> AccountView:
-            return view(repo.state(repo.authorize(proof)))
+            context = repo.authorize(proof)
+            state = repo.state(context)
+            validate_owner(state, context)
+            return view(state)
         return self._store.run_transaction(read)
 
     @staticmethod
@@ -117,6 +121,7 @@ class UniversityAccountService:
         ) -> tuple[AuthorizedContext, AccountState, bool]:
             context = repo.authorize(proof)
             state = repo.state(context)
+            validate_owner(state, context)
             replay = check_operation(repo.operation(context, operation_id), "save", expected)
             if not replay:
                 check_revision(state, expected)
@@ -165,6 +170,7 @@ class UniversityAccountService:
         def commit(repo: UniversityAccountRepository) -> AccountView:
             context = repo.authorize(proof)
             state = repo.state(context)
+            validate_owner(state, context)
             if check_operation(repo.operation(context, operation_id), "delete", expected):
                 return view(state)
             check_revision(state, expected)
