@@ -144,6 +144,12 @@ class AccountState:
         if not self.saved and (self.storage.acceptance is not None
                                or self.access.acceptance is not None):
             raise AccountError("account_invariant")
+        for purpose, slot in ((Purpose.STORAGE, self.storage), (Purpose.ACCESS, self.access)):
+            if slot.acceptance is not None and (
+                slot.acceptance.purpose != purpose or slot.acceptance.event_type != "accepted"
+                or slot.acceptance.synthetic is not True
+            ):
+                raise AccountError("account_invariant")
         if self.verified_revision is not None and (
             not self.saved or self.verified_revision != self.revision
         ):
