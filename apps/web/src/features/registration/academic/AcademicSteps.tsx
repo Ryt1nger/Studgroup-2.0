@@ -12,12 +12,14 @@ type FrameProps = ComponentProps<typeof RegistrationFrame>;
 interface CommonProps {
   submitting: boolean;
   frameProps?: Omit<FrameProps, "children" | "footer">;
-  onBack: () => void;
+  onBack?: () => void;
+  onLogout?: () => void;
   onFeedback?: () => void;
 }
 
 export interface AcademicGroupStepProps extends CommonProps {
   initialGroup: string;
+  institutionName?: string;
   onEdit?: (group: string) => void;
   error?: "invalid-group" | "unavailable";
   onSubmit: (group: string) => void;
@@ -25,12 +27,14 @@ export interface AcademicGroupStepProps extends CommonProps {
 
 export function AcademicGroupStep({
   initialGroup,
+  institutionName = "РАНХиГС",
   onEdit,
   submitting,
   frameProps,
   error,
   onSubmit,
   onBack,
+  onLogout,
   onFeedback,
 }: AcademicGroupStepProps) {
   const id = useId();
@@ -60,18 +64,15 @@ export function AcademicGroupStep({
       }
     >
       <form className="academic-form" id={id} onSubmit={submit} noValidate>
-        <button
-          className="academic-back"
-          type="button"
-          disabled={submitting}
-          onClick={onBack}
-        >
-          ← Назад
-        </button>
+        {(onBack || onLogout) && (
+          <button className="academic-back" type="button" disabled={submitting} onClick={onBack ?? onLogout}>
+            {onBack ? "← Назад" : "Выйти"}
+          </button>
+        )}
         <StepHeading step={2}>Выберите ваш вуз и укажите группу</StepHeading>
         <div className="reg-field academic-select">
           <select aria-label="Вуз" disabled={submitting}>
-            <option>РАНХиГС</option>
+            <option>{institutionName}</option>
           </select>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="m7 10 5 5 5-5" />
@@ -141,6 +142,7 @@ export function UniversityAccountStep({
   onDetails,
   onSubmit,
   onBack,
+  onLogout,
   onFeedback,
 }: UniversityAccountStepProps) {
   const id = useId();

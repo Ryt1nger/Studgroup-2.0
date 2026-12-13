@@ -3,6 +3,9 @@ import type { Platform } from "../../platform/types";
 import { createApiClient } from "../../shared/api/client";
 import { getApiBase } from "../../shared/config/env";
 import { createRegistrationApi } from "./api";
+import { createAcademicGroupApi } from "./academic/api";
+import { createUniversityAccountApi } from "./academic/universityAccountApi";
+import { AcademicGroupStep, UniversityAccountStep } from "./academic/AcademicSteps";
 import {
   createRegistrationController,
   type RegistrationView,
@@ -12,6 +15,8 @@ import {
   RegistrationFrame,
   RegistrationStatus,
   PrimaryAction,
+  StepHeading,
+  TextAction,
 } from "./ui/RegistrationUi";
 
 // Real-user processing is NOT approved. This gate is compiled out of production
@@ -35,10 +40,11 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       });
       return;
     }
-    const instance = createRegistrationController(
-      createRegistrationApi(createApiClient(getApiBase())),
-      setView,
-    );
+    const client = createApiClient(getApiBase());
+    const instance = createRegistrationController(createRegistrationApi(client),setView,{
+      academic:createAcademicGroupApi(client),
+      account:createUniversityAccountApi(client),
+    });
     controller.current = instance;
     void platform.ready.then((ready) => {
       if (!alive) return;
@@ -69,42 +75,47 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       document.removeEventListener("visibilitychange", resume);
     };
   }, [platform]);
-  if (view.kind === "consent") {
-    return (
-      <RegistrationFrame
-        footer={
-          <PrimaryAction
-            onClick={() => {
-              if (!syntheticOnly()) return;
-              const proof = platform.getLaunchProof();
-              if (proof) void controller.current?.authenticate(proof);
-              else
-                setView({
-                  kind: "auth-error",
-                  message: "Нет данных запуска. Откройте приложение заново.",
-                  retryable: false,
-                });
-            }}
-          >
-            Согласен на тест
-          </PrimaryAction>
-        }
-      >
-        <RegistrationStatus kind="success">
-          Тестовое согласие. Используются только синтетические данные. Не
-          вводите реальные персональные данные.
-        </RegistrationStatus>
-      </RegistrationFrame>
-    );
+  const logout = () => void controller.current?.logout();
+  const retry = () => void controller.current?.retry();
+  const feedback = () => platform.hapticFeedback?.();
+  let screen;
+  switch(view.kind) {
+    case "consent":
+      screen = (
+        <RegistrationFrame footer={<PrimaryAction onClick={()=>{
+          if (!syntheticOnly()) return;
+          const proof=platform.getLaunchProof();
+          if (proof) void controller.current?.authenticate(proof);
+          else setView({kind:"auth-error",message:"Нет данных запуска. Откройте приложение заново.",retryable:false});
+        }}>Согласен на тест</PrimaryAction>}>
+          <div className="reg-heading">
+            <h1>Тестовая регистрация</h1>
+            <p>Используются только синтетические данные. Не вводите реальные персональные данные.</p>
+          </div>
+        </RegistrationFrame>
+      );
+      break;
+    case "group":
+      screen=<AcademicGroupStep key={view.contextKey} institutionName={view.institution.name} initialGroup={view.initialGroup} submitting={view.submitting} error={view.error} onEdit={(group)=>controller.current?.editGroup(group)} onSubmit={(group)=>void controller.current?.saveGroup(group)} onLogout={logout} onFeedback={feedback}/>;
+      break;
+    case "account": {
+      const storage=view.documents.documents.find((doc)=>doc.purpose==="university_account_storage");
+      const access=view.documents.documents.find((doc)=>doc.purpose==="university_account_access");
+      screen=storage && access ? <UniversityAccountStep key={view.contextKey} consentCopy={{dataProcessing:storage.text+" ("+storage.version+")",accountAccess:access.text+" ("+access.version+")"}} submitting={view.submitting} error={view.error} onSubmit={(input)=>void controller.current?.saveAccount(input)} onLogout={logout} onFeedback={feedback}/> : <RegistrationFrame><RegistrationStatus kind="error">Документы согласия недоступны.</RegistrationStatus><TextAction onClick={retry}>Повторить</TextAction></RegistrationFrame>;
+      break;
+    }
+    case "connection-pending":
+      // Published server state permits registration scope only. The accepted
+      // completion adapter and finalization contract must arrive separately.
+      screen=<RegistrationFrame footer={<><PrimaryAction onClick={retry}>Обновить состояние</PrimaryAction><TextAction onClick={logout}>Выйти</TextAction></>}>
+        <StepHeading step={4}>Подключение академической группы</StepHeading>
+        <p>Группа: {view.groupCode}</p>
+        <p>{view.account.credentials_status==="saved"?"Реквизиты сохранены.":"Реквизиты не сохранены."} {view.account.verification_status==="verified"?"Проверка ЛК подтверждена сервером.":"ЛК не подтверждён."}</p>
+        <p role="status">Подключение чата пока недоступно в этой сборке. Регистрация не завершена.</p>
+      </RegistrationFrame>;
+      break;
+    default:
+      screen=<IdentityView state={view} onSubmit={(name)=>void controller.current?.save(name)} onEdit={(name)=>controller.current?.editName(name)} onRetry={retry} onLogout={logout} onFeedback={feedback}/>;
   }
-  return (
-    <IdentityView
-      state={view}
-      onSubmit={(name) => void controller.current?.save(name)}
-      onEdit={(name) => controller.current?.editName(name)}
-      onRetry={() => void controller.current?.retry()}
-      onLogout={() => void controller.current?.logout()}
-      onFeedback={() => platform.hapticFeedback?.()}
-    />
-  );
+  return <RegistrationFrame composed intro stepKey={view.kind} phase={view.kind==="loading"?"idle":"enter"} interrupted={view.kind==="auth-error"}>{screen}</RegistrationFrame>;
 }
