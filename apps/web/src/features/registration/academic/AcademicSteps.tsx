@@ -291,6 +291,16 @@ function consentLabel(status: UniversityAccount["storage_consent_status"]) {
   return "Требуется";
 }
 
+function accountStatusText(account: UniversityAccount) {
+  if (account.credentials_status === "not_saved") {
+    return "Реквизиты не сохранены.";
+  }
+  if (account.verification_status === "verified") {
+    return "Университетский аккаунт подтверждён.";
+  }
+  return "Реквизиты сохранены. Вход в ЛК не подтверждён.";
+}
+
 function AccountForm({
   registration,
   account,
@@ -378,18 +388,16 @@ function AccountForm({
         <p className="academic-note">
           Тестовый режим. Не вводите реальные реквизиты.
         </p>
-        {account.credentials_status === "saved" && (
+        {(account.credentials_status === "saved" || account.revision > 0) && (
           <div className="academic-status" role="status">
             <p>
-              {account.verification_status === "verified"
-                ? "Университетский аккаунт подтверждён."
-                : "Реквизиты сохранены. Вход в ЛК не подтверждён."}
+              {accountStatusText(account)}
             </p>
             <p>
               Обработка данных: {consentLabel(account.storage_consent_status)}
             </p>
             <p>Доступ к ЛК: {consentLabel(account.access_consent_status)}</p>
-            {!showForm && (
+            {!showForm && account.credentials_status === "saved" && (
               <button
                 type="button"
                 className="reg-text-action"
