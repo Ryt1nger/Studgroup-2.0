@@ -1,4 +1,4 @@
-"""Test-only connection orchestration. Adapters must implement documented atomic ports."""
+"""Connection orchestration. Adapters must implement documented atomic ports."""
 import hashlib
 import re
 import secrets
@@ -89,7 +89,7 @@ class GroupStore(Protocol):
 
 
 class TelegramPort(Protocol):
-    """Synthetic implementations only in this slice."""
+    """Trusted membership observation port; no raw messages."""
 
     def bot(self, chat_id: int) -> Member: ...
     def member(self, chat_id: int, user_id: int) -> Member: ...
@@ -131,12 +131,18 @@ class TelegramConnectionService:
         self, personal: PersonalStore, groups: GroupStore, telegram: TelegramPort,
         clock: Callable[[], datetime], *, synthetic_enabled: bool = False,
         namespace: str = "synthetic", token_factory: Callable[[], str] | None = None,
+        live_enabled: bool = False, launch_url: Callable[[str], str] | None = None,
     ) -> None:
         self.personal = personal
         self.groups = groups
         self.telegram = telegram
         self.clock = clock
-        self.enabled = synthetic_enabled
+        if live_enabled and (synthetic_enabled or launch_url is None or not namespace.startswith("telegram:")):
+            raise ConnectionError(ConnectionCode.DEPENDENCY)
+        if not live_enabled and launch_url is not None:
+            raise ConnectionError(ConnectionCode.DEPENDENCY)
+        self.enabled = synthetic_enabled or live_enabled
+        self.launch_url = launch_url
         self.namespace = namespace
         self.token_factory = token_factory or (lambda: secrets.token_urlsafe(32))
 
@@ -249,6 +255,7 @@ class TelegramConnectionService:
         token = self.token_factory()
         require(bool(TOKEN_PATTERN.fullmatch(token)), ConnectionCode.DEPENDENCY)
         digest = digest_token(token)
+        launch_url = self.launch_url(token) if self.launch_url is not None else None
         def write(tx: PersonalTransaction) -> Attempt:
             current = self._current(tx, s)
             require(current.installer_entitled, ConnectionCode.NOT_ENTITLED)
@@ -273,12 +280,12 @@ class TelegramConnectionService:
             tx.put_attempt(new)
             return new
         a = phase(self.personal.run, write)
-        # Synthetic fixture receives the generated token via injected generator.
-        # No live link or raw token exposed by public response.
+        # Link returned only after the digest transaction commits. No raw
+        # token is persisted or recoverable; retry rotates an unclaimed attempt.
         return Issued(
             ConnectionView(s.group_id, "install", "awaiting_bot", attempt_expires_at=a.expires_at,
                            action="await_bot"),
-            a.expires_at,
+            a.expires_at, launch_url,
         )
 
     @bounded
