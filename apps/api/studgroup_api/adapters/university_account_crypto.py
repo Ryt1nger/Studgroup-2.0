@@ -1,7 +1,6 @@
 """Envelope encryption; no cloud provider, no automatic key discovery."""
 
 import base64
-import binascii
 import json
 import re
 from dataclasses import dataclass
@@ -152,7 +151,7 @@ def _parse_test_keyring(raw: str) -> tuple[str, dict[str, bytes]]:
                 raise ValueError
             decoded[version] = key
         return active, decoded
-    except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
+    except (ValueError, TypeError, UnicodeError, RecursionError):
         raise ValueError("Invalid synthetic LK keyring configuration") from None
 
 
