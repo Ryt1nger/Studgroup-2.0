@@ -27,7 +27,11 @@ from studgroup_api.adapters.telegram_bot_api import TelegramBotAPI
 from studgroup_api.adapters.telegram_live_identity import live_registration_service
 from studgroup_api.adapters.telegram_updates import Outcome
 from studgroup_api.api.registration import COOKIE, dto
-from studgroup_api.domain.registration import TEST_CONSENT_VERSION, RegistrationCode, RegistrationError
+from studgroup_api.domain.registration import (
+    TEST_CONSENT_VERSION,
+    RegistrationCode,
+    RegistrationError,
+)
 from studgroup_api.domain.telegram_connection import ConnectionCode, ConnectionError
 from studgroup_api.storage.telegram_connection_pg import PostgresTelegramGroups
 from studgroup_api.storage.ydb_repository import YdbRepository

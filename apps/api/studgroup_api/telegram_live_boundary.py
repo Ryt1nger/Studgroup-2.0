@@ -8,7 +8,12 @@ from studgroup_api.adapters.telegram_bot_api import TelegramBotAPI
 from studgroup_api.adapters.telegram_updates import TelegramUpdateHandler
 from studgroup_api.application.telegram_connection import GroupStore, TelegramConnectionService
 from studgroup_api.application.telegram_connection_budget import bounded, phase
-from studgroup_api.domain.telegram_connection import ConnectionCode, ConnectionError, Installation, Selection
+from studgroup_api.domain.telegram_connection import (
+    ConnectionCode,
+    ConnectionError,
+    Installation,
+    Selection,
+)
 from studgroup_api.domain.telegram_live_prerequisites import (
     LiveEnrollmentSnapshot,
     authorization_revision,
