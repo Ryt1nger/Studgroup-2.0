@@ -1,4 +1,4 @@
-"""Application service, not mounted. Repository port joins the shared transaction later."""
+"""LK service using the existing registration transaction boundary."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -7,6 +7,9 @@ from typing import Protocol, TypeVar
 from uuid import UUID, uuid4
 
 from studgroup_api.adapters.university_account_crypto import Envelope, EnvelopeCipher
+from studgroup_api.application.registration import RegistrationService
+from studgroup_api.domain.registration import RegistrationCode, RegistrationError
+from studgroup_api.domain.registration_store import RegistrationRepository
 from studgroup_api.domain.university_account import (
     DOCUMENTS,
     AccountError,
@@ -201,3 +204,44 @@ class UniversityAccountService:
             return view(updated)
 
         return self._store.run_transaction(commit)
+
+
+class RegistrationAccountTransaction:
+    """Adapter over the already-open registration transaction; never commits."""
+
+    def __init__(self, registration: RegistrationService, repo: RegistrationRepository) -> None:
+        self._registration = registration
+        self._repo = repo
+
+    def authorize(self, proof: SessionProof) -> AuthorizedContext:
+        context = str(proof.context_id) if proof.context_id is not None else None
+        auth, selection = self._registration.require_active_group(
+            self._repo, proof.token, context,
+        )
+        if selection.group.institution_id != "ranepa":
+            raise RegistrationError(RegistrationCode.INSTITUTION_NOT_SUPPORTED)
+        return AuthorizedContext(
+            auth.user_id, selection.group.institution_id, auth.id,
+            selection.group.id, selection.version,
+        )
+
+    def state(self, context: AuthorizedContext) -> AccountState:
+        return self._repo.university_account_state(context.user_id, context.institution_id)
+
+    def operation(self, context: AuthorizedContext, operation_id: UUID) -> Operation | None:
+        return self._repo.university_account_operation(context.user_id, operation_id)
+
+    def apply(self, context: AuthorizedContext, mutation: Mutation) -> None:
+        self._repo.apply_university_account(context, mutation)
+
+
+class RegistrationAccountStore:
+    """Only adapts callbacks; the existing RegistrationStore owns all transactions."""
+
+    def __init__(self, registration: RegistrationService) -> None:
+        self._registration = registration
+
+    def run_transaction(self, callback: Callable[[UniversityAccountRepository], T]) -> T:
+        return self._registration.database.run_transaction(
+            lambda repo: callback(RegistrationAccountTransaction(self._registration, repo)),
+        )
