@@ -12,7 +12,7 @@ imported into migration metadata and accompanied by new revisions.
 
 ## Local startup
 
-SG-BE-002.3 replaces the original PostgreSQL-only startup. Registration uses YDB exclusively. See [the YDB runbook](YDB_USER_STORAGE_RUNBOOK.md) for native integration tests and cloud preparation.
+SG-BE-002.3 replaces the original PostgreSQL-only startup. Personal registration uses YDB exclusively. SG-BE-003 adds the private shared PostgreSQL catalog (migration 0002) and the personal YDB group selection (v0002). See [the YDB runbook](YDB_USER_STORAGE_RUNBOOK.md) for native integration tests and cloud preparation.
 
 From repository root, with Docker Compose v2:
 
@@ -86,7 +86,7 @@ Python/base-image digest pinning is outside scope. Linux Python 3.12 is the CI t
 
 API creates one lazy connection pool per process; connections are validated,
 sessions use explicit commit/rollback/close; pool and connection/statement timeouts
-are bounded. Application startup does not run migrations. Readiness checks PostgreSQL connectivity and YDB connectivity plus exact schema metadata and version/checksum. It does not check worker status.
+are bounded. Application startup does not run migrations. Readiness checks PostgreSQL connectivity and availability of the RANEPA catalog, and YDB connectivity plus exact schema metadata and sequential version/checksums. It does not check worker status.
 
 ## Contract and logging
 

@@ -7,6 +7,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from studgroup_api.adapters.university_account_crypto import validate_test_keyring
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -25,6 +27,7 @@ class Settings(BaseSettings):
     registration_test_enabled: bool = False
     registration_test_signing_key: SecretStr | None = None
     registration_test_origin: str = "https://testserver"
+    registration_test_lk_keyring: SecretStr | None = None
 
     @field_validator("database_url")
     @classmethod
@@ -63,6 +66,10 @@ class Settings(BaseSettings):
                 )
             ):
                 raise ValueError("Registration requires isolated synthetic test configuration")
+        if self.registration_test_lk_keyring is not None:
+            if self.environment != "test" or not self.registration_test_enabled:
+                raise ValueError("Synthetic LK keyring requires enabled test registration")
+            validate_test_keyring(self.registration_test_lk_keyring.get_secret_value())
         return self
 
     def validate_ydb(self) -> None:

@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import hashlib
+import json
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -20,6 +22,11 @@ from studgroup_api.storage.ydb import YdbStore
 from studgroup_api.storage.ydb_repository import YdbRepository, timestamp
 
 ORIGIN = "https://testserver"
+# Random per suite, retained by fixtures across independent app lifespans.
+TEST_LK_KEYRING = SecretStr(json.dumps({
+    "active_version": "test-v1",
+    "keys": {"test-v1": base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")},
+}))
 CONSENT = {"version": "identity-profile-test-v1", "accepted": True}
 
 
@@ -47,6 +54,7 @@ def settings(*, enabled: bool = True, live: bool = True) -> Settings:
         ydb_database=os.getenv("SG_YDB_DATABASE") if live else None,
         registration_test_enabled=enabled,
         registration_test_signing_key=SecretStr(TEST_KEY),
+        registration_test_lk_keyring=TEST_LK_KEYRING if enabled else None,
     )
 
 
