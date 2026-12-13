@@ -1,4 +1,10 @@
-import { createContext, useContext, useId, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useId,
+  useRef,
+  type ReactNode,
+} from "react";
 import symbol from "./assets/studgroup-symbol.png";
 import wordmark from "./assets/studgroup-wordmark.png";
 import {
@@ -40,18 +46,46 @@ export function StudGroupLogo() {
   );
 }
 
-type StageProps = Pick<RegistrationFrameProps, "stepKey" | "direction" | "phase" | "interrupted"> & { playing: boolean };
+type StageProps = Pick<
+  RegistrationFrameProps,
+  "stepKey" | "direction" | "phase" | "interrupted"
+> & { playing: boolean };
 const FrameContext = createContext<StageProps | null>(null);
 
-function RegistrationStage({ children, footer, playing, stepKey, direction, phase, interrupted }: StageProps & Pick<RegistrationFrameProps, "children" | "footer">) {
+function RegistrationStage({
+  children,
+  footer,
+  playing,
+  stepKey,
+  direction,
+  phase,
+  interrupted,
+}: StageProps & Pick<RegistrationFrameProps, "children" | "footer">) {
   return (
     <>
-      <main className="reg-body" inert={playing} aria-hidden={playing || undefined}>
-        <RegistrationStepTransition stepKey={stepKey} direction={direction} phase={phase} interrupted={interrupted || playing}>
+      <main
+        className="reg-body"
+        inert={playing}
+        aria-hidden={playing || undefined}
+      >
+        <RegistrationStepTransition
+          stepKey={stepKey}
+          direction={direction}
+          phase={phase}
+          interrupted={interrupted || playing}
+        >
           {children}
         </RegistrationStepTransition>
       </main>
-      {footer && <footer className="reg-footer" inert={playing} aria-hidden={playing || undefined}>{footer}</footer>}
+      {footer && (
+        <footer
+          className="reg-footer"
+          inert={playing}
+          aria-hidden={playing || undefined}
+        >
+          {footer}
+        </footer>
+      )}
     </>
   );
 }
@@ -62,12 +96,27 @@ export function RegistrationFrame(props: RegistrationFrameProps) {
   const parent = useContext(FrameContext);
   if (parent) {
     if (props.composed) throw new Error("Nested registration shell");
-    return <RegistrationStage {...parent} children={props.children} footer={props.footer} />;
+    return (
+      <RegistrationStage
+        {...parent}
+        children={props.children}
+        footer={props.footer}
+      />
+    );
   }
   return <RegistrationShell {...props} />;
 }
 
-function RegistrationShell({ children, footer, intro = false, stepKey, direction, phase, interrupted = false, composed = false }: RegistrationFrameProps) {
+function RegistrationShell({
+  children,
+  footer,
+  intro = false,
+  stepKey,
+  direction,
+  phase,
+  interrupted = false,
+  composed = false,
+}: RegistrationFrameProps) {
   const motion = useRegistrationIntro(intro, interrupted);
   const stage = {
     playing: motion.phase !== "ready",
@@ -77,12 +126,21 @@ function RegistrationShell({ children, footer, intro = false, stepKey, direction
     interrupted: motion.interrupted || interrupted,
   };
   return (
-    <div className="reg-screen" data-intro-phase={motion.phase} data-motion-interrupted={stage.interrupted || undefined} style={motionStyle}>
-      <header className="reg-header"><StudGroupLogo /></header>
+    <div
+      className="reg-screen"
+      data-intro-phase={motion.phase}
+      data-motion-interrupted={stage.interrupted || undefined}
+      style={motionStyle}
+    >
+      <header className="reg-header">
+        <StudGroupLogo />
+      </header>
       {composed ? (
         <FrameContext.Provider value={stage}>{children}</FrameContext.Provider>
       ) : (
-        <RegistrationStage {...stage} footer={footer}>{children}</RegistrationStage>
+        <RegistrationStage {...stage} footer={footer}>
+          {children}
+        </RegistrationStage>
       )}
     </div>
   );
