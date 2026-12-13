@@ -18,6 +18,7 @@ class Database:
         self.engine = create_engine(
             settings.database_url.get_secret_value(),
             pool_pre_ping=True,
+            isolation_level="READ COMMITTED",
             pool_size=5,
             max_overflow=0,
             pool_timeout=3,
@@ -37,6 +38,10 @@ class Database:
         try:
             with self.engine.connect() as connection:
                 connection.execute(text("SELECT 1")).scalar_one()
+                connection.execute(text("SELECT id FROM studgroup_product.institutions WHERE id = 'ranepa'")).scalar_one()
+                connection.execute(text("SELECT id FROM studgroup_product.academic_groups WHERE false"))
+                connection.execute(text("SELECT group_id FROM studgroup_product.public_bootstrap_jobs WHERE false"))
+                connection.execute(text("SELECT group_id FROM studgroup_product.telegram_group_connections WHERE false"))
         except SQLAlchemyError:
             raise DependencyUnavailable() from None
 

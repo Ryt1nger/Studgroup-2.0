@@ -65,6 +65,12 @@ async def test_mounted_registration_errors_and_aliases(prefix, monkeypatch, capl
         ("GET", "/registration/state"),
         ("PUT", "/registration/profile"),
         ("DELETE", "/auth/session"),
+        ("GET", "/registration/institutions"),
+        ("PUT", "/registration/academic-group"),
+        ("GET", "/registration/university-account/consent"),
+        ("GET", "/registration/university-account"),
+        ("PUT", "/registration/university-account"),
+        ("DELETE", "/registration/university-account"),
     ]
     async with mounted_client(mounted_api(api, prefix)) as client:
         for method, route in paths:
@@ -112,6 +118,12 @@ async def test_mounted_disabled_gate_and_errors():
         check_error(await client.get("/api/registration/state"), 503, "registration_disabled")
         check_error(await client.put("/api/registration/profile", content=b"malformed"), 503, "registration_disabled")
         check_error(await client.delete("/api/auth/session"), 503, "registration_disabled")
+        check_error(await client.get("/api/registration/institutions"), 503, "registration_disabled")
+        check_error(await client.put("/api/registration/academic-group", content=b"malformed"), 503, "registration_disabled")
+        check_error(await client.get("/api/registration/university-account"), 503, "registration_disabled")
+        check_error(await client.get("/api/registration/university-account/consent"), 503, "registration_disabled")
+        check_error(await client.put("/api/registration/university-account", content=b"malformed"), 503, "registration_disabled")
+        check_error(await client.delete("/api/registration/university-account"), 503, "registration_disabled")
         assert (await client.get("/api/healthz")).json() == {"status": "ok"}
 
 
@@ -157,6 +169,7 @@ async def test_mounted_full_registration(delivery_gateway, tmp_path, monkeypatch
     user_id = (1 << 51) + int(uuid4().hex[:10], 16)
     raw = launch(user_id)
     name = "Synthetic mount profile"
+    group_code = "SYNTHETIC-" + uuid4().hex[:16].upper()
     async with mounted_client(gateway) as client:
         if delivery_gateway:
             assert (await client.get("/", headers={"Accept": "text/html"})).status_code == 200
@@ -180,7 +193,39 @@ async def test_mounted_full_registration(delivery_gateway, tmp_path, monkeypatch
         assert saved.json()["next_step"] == "academic_group"
         restored = await client.get("/api/registration/state", headers=context(state))
         assert restored.json() == saved.json() and restored.headers["Cache-Control"] == "no-store"
-        for path in ("/api/auth/telegram/", "/api/registration/state/", "/api/registration/profile/", "/api/auth/session/"):
+        directory = await client.get("/api/registration/institutions", headers=context(state))
+        assert directory.status_code == 200 and directory.headers["Cache-Control"] == "no-store"
+        selection = await client.put(
+            "/api/registration/academic-group",
+            json={"institution_id": "ranepa", "group_code": group_code},
+            headers=context(state),
+        )
+        assert selection.status_code == 200 and selection.headers["Cache-Control"] == "no-store"
+        assert "set-cookie" not in selection.headers
+        assert selection.json()["next_step"] == "university_account"
+        assert selection.json()["academic_group"]["group_code"] == group_code
+        assert (await client.get("/api/registration/state", headers=context(state))).json() == selection.json()
+        lk_path = "/api/registration/university-account"
+        docs = await client.get(lk_path + "/consent", headers=context(state))
+        assert docs.status_code == 200 and docs.headers["Cache-Control"] == "no-store"
+        body = {
+            "login": "synthetic-mount-lk-login", "password": "synthetic-mount-lk-password",
+            "expected_revision": 0, "operation_id": str(uuid4()),
+            "consents": [{k: d[k] for k in ("purpose", "version", "document_sha256")} |
+                         {"accepted": True} for d in docs.json()["documents"]],
+        }
+        lk = await client.put(lk_path, json=body, headers=context(state))
+        assert lk.status_code == 200 and lk.headers["Cache-Control"] == "no-store"
+        assert lk.json()["verification_status"] == "not_verified"
+        assert (await client.get("/api/registration/state", headers=context(state))).json()["next_step"] == "bot_connection"
+        removed = await client.delete(lk_path, headers={
+            **context(state), "If-Match": '"1"', "X-Operation-ID": str(uuid4()),
+        })
+        assert removed.status_code == 200 and removed.json()["credentials_status"] == "not_saved"
+        assert (await client.get("/api/registration/state", headers=context(state))).json()["next_step"] == "university_account"
+        for path in ("/api/auth/telegram/", "/api/registration/state/", "/api/registration/profile/", "/api/auth/session/",
+                     "/api/registration/institutions/", "/api/registration/academic-group/",
+                     lk_path + "/", lk_path + "/consent/"):
             response = await client.get(path + "?private=synthetic-secret-query")
             check_error(response, 404, "not_found")
             assert "location" not in response.headers
@@ -190,5 +235,6 @@ async def test_mounted_full_registration(delivery_gateway, tmp_path, monkeypatch
         assert COOKIE not in client.cookies
         check_error(await client.post("/api/auth/telegram", json=payload(raw)), 409, "telegram_init_data_replayed")
     logs = stream.getvalue() + caplog.text
-    for secret in (raw, token, name, str(user_id), state["registration_session_id"], "synthetic-secret-query"):
+    for secret in (raw, token, name, str(user_id), state["registration_session_id"], group_code, "synthetic-secret-query",
+                   "synthetic-mount-lk-login", "synthetic-mount-lk-password"):
         assert secret not in logs

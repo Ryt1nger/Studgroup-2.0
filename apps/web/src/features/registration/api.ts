@@ -11,6 +11,30 @@ type LogoutResponse = components["schemas"]["HealthResponse"];
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function decodeGroup(value: unknown): RegistrationState["academic_group"] {
+  if (value === null) return null;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("id" in value) ||
+    typeof value.id !== "string" ||
+    !uuid.test(value.id) ||
+    !("institution_id" in value) ||
+    typeof value.institution_id !== "string" ||
+    !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(value.institution_id) ||
+    !("group_code" in value) ||
+    typeof value.group_code !== "string" ||
+    Array.from(value.group_code).length < 1 ||
+    Array.from(value.group_code).length > 64
+  )
+    throw new Error("Invalid academic group");
+  return {
+    id: value.id,
+    institution_id: value.institution_id,
+    group_code: value.group_code,
+  };
+}
+
 export function decodeState(value: unknown): RegistrationState {
   if (
     !value ||
@@ -30,22 +54,40 @@ export function decodeState(value: unknown): RegistrationState {
     ) ||
     !("next_step" in value) ||
     (value.next_step !== "display_name" &&
-      value.next_step !== "academic_group") ||
-    (value.next_step === "academic_group" && value.display_name === null) ||
+      value.next_step !== "academic_group" &&
+      value.next_step !== "university_account" &&
+      value.next_step !== "bot_connection" &&
+      value.next_step !== "preparation" &&
+      value.next_step !== "completed") ||
+    (value.next_step !== "display_name" && value.display_name === null) ||
+    !("academic_group" in value) ||
     (value.next_step === "display_name" && value.display_name !== null) ||
     !("registration_complete" in value) ||
-    value.registration_complete !== false ||
+    typeof value.registration_complete !== "boolean" ||
+    value.registration_complete !== (value.next_step === "completed") ||
     !("access_scope" in value) ||
-    value.access_scope !== "registration" ||
+    (value.access_scope !== "registration" &&
+      value.access_scope !== "product") ||
+    (value.access_scope === "product" && !value.registration_complete) ||
     !("session_expires_at" in value) ||
     typeof value.session_expires_at !== "string" ||
     !Number.isFinite(Date.parse(value.session_expires_at))
   )
     throw new Error("Invalid registration state");
+  const group = decodeGroup(value.academic_group);
+  if (
+    (value.next_step === "university_account" ||
+      value.next_step === "bot_connection" ||
+      value.next_step === "preparation" ||
+      value.next_step === "completed") !==
+    (group !== null)
+  )
+    throw new Error("Invalid group progress");
   return {
     user_id: value.user_id,
     registration_session_id: value.registration_session_id,
     display_name: value.display_name,
+    academic_group: group,
     next_step: value.next_step,
     registration_complete: value.registration_complete,
     access_scope: value.access_scope,
