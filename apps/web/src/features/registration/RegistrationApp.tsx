@@ -105,10 +105,13 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
                 const proof = platform.getLaunchProof();
                 if (proof) void controller.current?.authenticate(proof);
                 else
-                  setSnapshot({ owner: platform, view: {
-                    kind: "auth-error",
-                    message: "Нет данных запуска. Откройте приложение заново.",
-                    retryable: false,
+                  setSnapshot({
+                    owner: platform,
+                    view: {
+                      kind: "auth-error",
+                      message: "Нет данных запуска. Откройте приложение заново.",
+                      retryable: false,
+                    },
                   });
               }}
             >
