@@ -89,8 +89,8 @@ class Credentials:
 
 @dataclass(frozen=True, repr=False)
 class SessionProof:
-    token: str
-    context_id: UUID
+    token: str | None
+    context_id: UUID | str | None
 
 
 @dataclass(frozen=True)
@@ -98,15 +98,17 @@ class AuthorizedContext:
     """Only supplied by the existing authenticated transaction adapter."""
 
     user_id: UUID
-    institution_id: UUID
+    institution_id: str
     session_id: UUID
+    group_id: UUID | None = None
+    selection_version: int = 1
 
 
 @dataclass(frozen=True)
 class ConsentEvent:
     event_id: UUID
     user_id: UUID
-    institution_id: UUID
+    institution_id: str
     session_id: UUID
     purpose: Purpose
     version: str
