@@ -56,7 +56,7 @@ def load_schema(path: Path) -> tuple[str, dict[str, TableSpec]]:
             raise RuntimeError("Invalid versioned YDB primary key")
         for line in body[:pk.start()].strip().split(","):
             part = line.strip()
-            col = re.fullmatch(r"([a-z_]+) (Utf8|Uint32|Uint64|Int64|Bool|String|Timestamp)( NOT NULL)?", part)
+            col = re.fullmatch(r"([a-z_][a-z0-9_]*) (Utf8|Uint32|Uint64|Int64|Bool|String|Timestamp)( NOT NULL)?", part)
             if col is None or col[1] in columns:
                 raise RuntimeError("Invalid versioned YDB column")
             columns[col[1]] = col[2]
