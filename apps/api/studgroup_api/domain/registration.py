@@ -40,6 +40,7 @@ class RegistrationStep(StrEnum):
     DISPLAY_NAME = "display_name"
     ACADEMIC_GROUP = "academic_group"
     UNIVERSITY_ACCOUNT = "university_account"
+    BOT_CONNECTION = "bot_connection"
 
 
 @dataclass(frozen=True)
