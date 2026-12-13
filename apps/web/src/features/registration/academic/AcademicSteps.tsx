@@ -25,6 +25,7 @@ interface CommonProps {
   issue?: AcademicIssue;
   onResolve: (action: IssueAction) => void;
   onBack: () => void;
+  backLabel?: string;
   onFeedback?: () => void;
   onContinueSaved: () => void;
 }
@@ -37,7 +38,8 @@ function formKey(props: CommonProps) {
 function Back({
   onBack,
   submitting,
-}: Pick<CommonProps, "onBack" | "submitting">) {
+  backLabel = "← Назад",
+}: Pick<CommonProps, "onBack" | "submitting" | "backLabel">) {
   return (
     <button
       className="academic-back"
@@ -45,7 +47,7 @@ function Back({
       disabled={submitting}
       onClick={onBack}
     >
-      ← Назад
+      {backLabel}
     </button>
   );
 }
@@ -83,7 +85,7 @@ function StatusStep({
     >
       <div className="academic-form">
         {!props.loading && action !== "reauthenticate" && (
-          <Back onBack={props.onBack} submitting={props.submitting} />
+          <Back onBack={props.onBack} submitting={props.submitting} backLabel={props.backLabel} />
         )}
         <StepHeading step={step}>{loadingText}</StepHeading>
         {props.loading ? (
@@ -148,6 +150,7 @@ function GroupForm({
   issue,
   onSubmit,
   onBack,
+  backLabel,
   onFeedback,
   onContinueSaved,
 }: AcademicGroupStepProps) {
@@ -187,7 +190,7 @@ function GroupForm({
       }
     >
       <form className="academic-form" id={id} onSubmit={submit} noValidate>
-        <Back onBack={onBack} submitting={submitting} />
+        <Back onBack={onBack} submitting={submitting} backLabel={backLabel} />
         <StepHeading step={2}>
           Выберите вуз и введите официальный код группы из личного кабинета
         </StepHeading>
@@ -311,6 +314,7 @@ function AccountForm({
   onSubmit,
   onRemove,
   onBack,
+  backLabel,
   onFeedback,
   onContinueSaved,
 }: UniversityAccountStepProps & {
@@ -319,7 +323,7 @@ function AccountForm({
 }) {
   const id = useId();
   const canContinue =
-    registration.next_step === "bot_connection" &&
+    (registration.next_step === "bot_connection" || registration.next_step === "preparation" || registration.next_step === "completed") &&
     account.credentials_status === "saved" &&
     account.storage_consent_status === "accepted" &&
     account.access_consent_status === "accepted";
@@ -377,6 +381,7 @@ function AccountForm({
       >
         <Back
           submitting={submitting}
+          backLabel={backLabel}
           onBack={() => {
             clearSecret();
             onBack();

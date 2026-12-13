@@ -3,8 +3,8 @@ import type { Platform } from "../../platform/types";
 import { createApiClient } from "../../shared/api/client";
 import { getApiBase } from "../../shared/config/env";
 import { createRegistrationApi } from "./api";
-import { createAcademicGroupApi } from "./academic/api";
-import { createUniversityAccountApi } from "./academic/universityAccountApi";
+import { createAcademicIntegration } from "./academic/integration";
+import { CompletionView } from "./completion/CompletionView";
 import {
   AcademicGroupStep,
   UniversityAccountStep,
@@ -18,7 +18,6 @@ import {
   RegistrationFrame,
   RegistrationStatus,
   PrimaryAction,
-  StepHeading,
   TextAction,
 } from "./ui/RegistrationUi";
 
@@ -56,8 +55,8 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       createRegistrationApi(client),
       setView,
       {
-        academic: createAcademicGroupApi(client),
-        account: createUniversityAccountApi(client),
+        academic: createAcademicIntegration(client),
+        client,
       },
     );
     controller.current = instance;
@@ -76,12 +75,14 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     const resume = () => {
       if (!document.hidden) void instance.resume();
     };
+    const poll = window.setInterval(() => { if (!document.hidden) void instance.poll(); }, 5000);
     window.addEventListener("online", resume);
     window.addEventListener("focus", resume);
     window.addEventListener("pageshow", resume);
     document.addEventListener("visibilitychange", resume);
     return () => {
       alive = false;
+      window.clearInterval(poll);
       instance.dispose();
       controller.current = null;
       window.removeEventListener("online", resume);
@@ -131,79 +132,16 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       );
       break;
     case "group":
-      screen = (
-        <AcademicGroupStep
-          key={view.contextKey}
-          institutionName={view.institution.name}
-          initialGroup={view.initialGroup}
-          submitting={view.submitting}
-          error={view.error}
-          onEdit={(group) => controller.current?.editGroup(group)}
-          onSubmit={(group) => void controller.current?.saveGroup(group)}
-          onLogout={logout}
-          onFeedback={feedback}
-        />
-      );
+      screen=<AcademicGroupStep registration={view.registration} contextKey={view.contextKey} catalog={view.catalog} initialGroup={view.initialGroup} submitting={view.submitting} issue={view.issue} onEdit={(group)=>controller.current?.editGroup(group)} onSubmit={(input)=>void controller.current?.saveGroup(input)} onBack={logout} backLabel="Выйти" onResolve={(action)=>void controller.current?.resolve(action)} onContinueSaved={retry} onFeedback={feedback}/>;
       break;
-    case "account": {
-      const storage = view.documents.documents.find(
-        (doc) => doc.purpose === "university_account_storage",
-      );
-      const access = view.documents.documents.find(
-        (doc) => doc.purpose === "university_account_access",
-      );
-      screen =
-        storage && access ? (
-          <UniversityAccountStep
-            key={view.contextKey}
-            consentCopy={{
-              dataProcessing: storage.text + " (" + storage.version + ")",
-              accountAccess: access.text + " (" + access.version + ")",
-            }}
-            submitting={view.submitting}
-            error={view.error}
-            onSubmit={(input) => void controller.current?.saveAccount(input)}
-            onLogout={logout}
-            onFeedback={feedback}
-          />
-        ) : (
-          <RegistrationFrame>
-            <RegistrationStatus kind="error">
-              Документы согласия недоступны.
-            </RegistrationStatus>
-            <TextAction onClick={retry}>Повторить</TextAction>
-          </RegistrationFrame>
-        );
+    case "account":
+      screen=<UniversityAccountStep registration={view.registration} contextKey={view.contextKey} documents={view.documents} account={view.account} submitting={view.submitting} issue={view.issue} onSubmit={(input)=>void controller.current?.saveAccount(input)} onRemove={()=>void controller.current?.removeAccount()} onBack={logout} backLabel="Выйти" onResolve={(action)=>void controller.current?.resolve(action)} onContinueSaved={retry} onFeedback={feedback}/>;
       break;
-    }
-    case "connection-pending":
-      // Published server state permits registration scope only. The accepted
-      // completion adapter and finalization contract must arrive separately.
-      screen = (
-        <RegistrationFrame
-          footer={
-            <>
-              <PrimaryAction onClick={retry}>Обновить состояние</PrimaryAction>
-              <TextAction onClick={logout}>Выйти</TextAction>
-            </>
-          }
-        >
-          <StepHeading step={4}>Подключение академической группы</StepHeading>
-          <p>Группа: {view.groupCode}</p>
-          <p>
-            {view.account.credentials_status === "saved"
-              ? "Реквизиты сохранены."
-              : "Реквизиты не сохранены."}{" "}
-            {view.account.verification_status === "verified"
-              ? "Проверка ЛК подтверждена сервером."
-              : "ЛК не подтверждён."}
-          </p>
-          <p role="status">
-            Подключение чата пока недоступно в этой сборке. Регистрация не
-            завершена.
-          </p>
-        </RegistrationFrame>
-      );
+    case "completion":
+      screen=<CompletionView state={view.state} onOpenTelegram={()=>void controller.current?.connectionIntent("open")} onCheck={()=>void controller.current?.connectionIntent("check")} onConfirmChat={()=>void controller.current?.connectionIntent("confirm")} onCancelChat={()=>void controller.current?.connectionIntent("cancel")} onRestartConnection={()=>void controller.current?.connectionIntent("restart")} onRefreshConnection={()=>void controller.current?.connectionIntent("refresh")} onContinue={()=>void controller.current?.continueCompletion()} onRetryPreparation={retry} onEnterApp={()=>void controller.current?.enterApp()}/>;
+      break;
+    case "home":
+      screen=<RegistrationFrame footer={<PrimaryAction onClick={logout}>Выйти</PrimaryAction>}><div className="reg-heading"><h1>Главная</h1><p>StudGroup</p><p>Тестовая регистрация завершена. Доступ подтверждён сервером.</p><p>Учебные данные и реальные сборщики пока не подключены.</p></div><TextAction onClick={retry}>Проверить доступ</TextAction></RegistrationFrame>;
       break;
     default:
       screen = (
@@ -221,7 +159,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     <RegistrationFrame
       composed
       intro
-      stepKey={view.kind}
+      stepKey={view.kind === "completion" ? view.state.kind : view.kind}
       phase={view.kind === "loading" ? "idle" : "enter"}
       interrupted={view.kind === "auth-error"}
     >

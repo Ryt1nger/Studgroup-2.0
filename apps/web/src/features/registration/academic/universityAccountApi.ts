@@ -221,7 +221,9 @@ function assertScope(request: AcademicRequest) {
   if (
     !request.state.academic_group ||
     (request.state.next_step !== "university_account" &&
-      request.state.next_step !== "bot_connection")
+      request.state.next_step !== "bot_connection" &&
+      request.state.next_step !== "preparation" &&
+      request.state.next_step !== "completed")
   ) {
     throw new ApiFailure("http", 409);
   }
