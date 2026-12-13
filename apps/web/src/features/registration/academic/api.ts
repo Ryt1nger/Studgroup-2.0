@@ -180,7 +180,8 @@ export function createAcademicGroupApi(
         });
         checkState(result, request.state);
         if (
-          result.next_step !== "university_account" ||
+          (result.next_step !== "university_account" &&
+            result.next_step !== "bot_connection") ||
           result.academic_group?.institution_id !== input.institution_id
         ) {
           throw new ApiFailure("invalid-response");
