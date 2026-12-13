@@ -12,9 +12,7 @@ export async function assertSingleFrame(page: Page) {
     await expect(page.locator(selector)).toHaveCount(1);
   }
   await expect(page.locator(".reg-screen .reg-screen")).toHaveCount(0);
-  await expect(
-    page.locator(".reg-step-motion .reg-step-motion"),
-  ).toHaveCount(0);
+  await expect(page.locator(".reg-step-motion .reg-step-motion")).toHaveCount(0);
 }
 
 /** Equal pixels are insufficient: prove the very same header node survives. */
@@ -54,11 +52,7 @@ export async function guardVisualNetwork(page: Page, origin: string) {
     const staticPath =
       url.pathname === "/tests/visual-integration/visual-review.html" ||
       /^\/assets\/[A-Za-z0-9._-]+$/.test(url.pathname);
-    if (
-      url.origin === origin &&
-      request.method() === "GET" &&
-      staticPath
-    ) {
+    if (url.origin === origin && request.method() === "GET" && staticPath) {
       await route.continue();
       return;
     }

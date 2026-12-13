@@ -15,17 +15,15 @@ The agent 00 gate still requires the three explicitly accepted SHAs.
 
 Import from src/features/registration/ui/RegistrationUi.tsx:
 
-| Export | Existing interface |
-| --- | --- |
-| RegistrationFrame | children, footer?, intro?, stepKey? (string/number), direction? (forward/back), phase? (enter/exit/idle), interrupted? |
-| RegistrationStepTransition | children, stepKey?, direction?, phase?, interrupted? |
-| StudGroupLogo | no props; original V3 transparent symbol and wordmark |
-| StepHeading | step: number, children |
-| RegistrationTextField | value, onChange, label, placeholder?, disabled?, error?, onFeedback?, clearable?, type? (text/password), autoComplete?, enterKeyHint? |
-| NameField | value, onChange, disabled?, error?, onFeedback?; specialization of RegistrationTextField |
-| PrimaryAction | children, form?, disabled?, busy?, onClick? |
-| TextAction | children, onClick |
-| RegistrationStatus | kind (loading/success/error), children |
+- **RegistrationFrame:** children, footer?, intro?, stepKey? (string/number), direction? (forward/back), phase? (enter/exit/idle), interrupted?
+- **RegistrationStepTransition:** children, stepKey?, direction?, phase?, interrupted?
+- **StudGroupLogo:** no props; original V3 transparent symbol and wordmark
+- **StepHeading:** step: number, children
+- **RegistrationTextField:** value, onChange, label, placeholder?, disabled?, error?, onFeedback?, clearable?, type? (text/password), autoComplete?, enterKeyHint?
+- **NameField:** value, onChange, disabled?, error?, onFeedback?; specialization of RegistrationTextField
+- **PrimaryAction:** children, form?, disabled?, busy?, onClick?
+- **TextAction:** children, onClick
+- **RegistrationStatus:** kind (loading/success/error), children
 
 LivingMatter remains exported by ui/LivingMatter.tsx. Do not copy its
 renderer or the source images. Timings are in ui/motion.ts:
@@ -158,7 +156,9 @@ paths against the pinned common base and inspect cross-agent collisions.
 
 Run from repository root after approved commits are available locally:
 
-    node apps/web/tests/visual-integration/preflight.mjs SHA01 SHA02 SHA03
+```sh
+node apps/web/tests/visual-integration/preflight.mjs SHA01 SHA02 SHA03
+```
 
 This script only reads Git objects/diffs. It does not fetch, switch, merge,
 write refs or authorize itself. A collision, unexpected path or missing
