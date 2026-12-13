@@ -4,6 +4,14 @@ The caller supplies a fresh, isolated browser page and owns its lifetime.
 No collection, scheduling, persistence, CAPTCHA solving or access grants.
 """
 
+# Documentation-only inventory of hypothetical StudGroup 2.0 paths.
+# These files are absent, not dependencies, and not part of this adapter:
+# apps/api/studgroup_api/adapters/ranepa_captcha.py
+# apps/api/studgroup_api/adapters/ranepa_rotate.py
+# apps/api/studgroup_api/adapters/ranepa_rotate_v2.py
+# apps/api/studgroup_api/adapters/ranepa_rotate_upload.py
+# No imports or calls are provided. Challenges remain action_required.
+
 import asyncio
 import re
 from dataclasses import dataclass
