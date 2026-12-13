@@ -38,12 +38,12 @@ async function open(page: Page) {
 async function identity(page: Page) {
   await page.getByRole("textbox", { name: "Имя" }).fill("Демо");
   await next(page).click();
-  await page.getByRole("textbox", { name: "Номер группы" }).fill("DEMO-01");
+  await page.getByRole("textbox", { name: "Код группы" }).fill("DEMO-01");
   await next(page).click();
 }
 async function account(page: Page) {
-  await page.getByLabel("Логин от СДО").fill("demo-login");
-  await page.getByLabel("Пароль от СДО", { exact: true }).fill("demo-password");
+  await page.getByLabel("Логин ЛК/СДО").fill("demo-login");
+  await page.getByLabel("Пароль ЛК/СДО", { exact: true }).fill("demo-password");
   const checks = step(page).getByRole("checkbox");
   await checks.nth(0).check();
   await expect(next(page)).toBeDisabled();
@@ -73,12 +73,12 @@ test("first participant, explicit confirmation and final check", async ({
   await page.getByRole("textbox", { name: "Имя" }).fill("Демо");
   await next(page).click();
   await logo.assertUnchanged();
-  await page.getByRole("textbox", { name: "Номер группы" }).fill("DEMO-01");
+  await page.getByRole("textbox", { name: "Код группы" }).fill("DEMO-01");
   await capture(page, info.outputPath("02-group.png"));
   await next(page).click();
   await logo.assertUnchanged();
-  await page.getByLabel("Логин от СДО").fill("demo-login");
-  await page.getByLabel("Пароль от СДО", { exact: true }).fill("demo-password");
+  await page.getByLabel("Логин ЛК/СДО").fill("demo-login");
+  await page.getByLabel("Пароль ЛК/СДО", { exact: true }).fill("demo-password");
   await step(page).getByRole("checkbox").nth(0).check();
   await step(page).getByRole("checkbox").nth(1).check();
   await capture(page, info.outputPath("03-account.png"));
@@ -162,33 +162,33 @@ test("errors, cancel, expiry, retry and nonsecret draft retention", async ({
   await next(page).click();
   await expect(step(page).getByRole("alert")).toBeVisible();
   await next(page).click();
-  await page.getByRole("textbox", { name: "Номер группы" }).fill("DEMO-01");
+  await page.getByRole("textbox", { name: "Код группы" }).fill("DEMO-01");
   await fault(page, "group");
   await next(page).click();
   await expect(step(page).getByRole("alert")).toBeVisible();
   await action(page, "← Назад").click();
   await expect(page.getByRole("textbox", { name: "Имя" })).toHaveValue("Демо");
   await next(page).click();
-  await expect(page.getByRole("textbox", { name: "Номер группы" })).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "Код группы" })).toHaveValue(
     "DEMO-01",
   );
   await next(page).click();
-  await page.getByLabel("Логин от СДО").fill("demo-login");
-  await page.getByLabel("Пароль от СДО", { exact: true }).fill("demo-password");
+  await page.getByLabel("Логин ЛК/СДО").fill("demo-login");
+  await page.getByLabel("Пароль ЛК/СДО", { exact: true }).fill("demo-password");
   await action(page, "← Назад").click();
   await next(page).click();
-  await expect(page.getByLabel("Логин от СДО")).toHaveValue("demo-login");
-  await expect(page.getByLabel("Пароль от СДО", { exact: true })).toHaveValue(
+  await expect(page.getByLabel("Логин ЛК/СДО")).toHaveValue("");
+  await expect(page.getByLabel("Пароль ЛК/СДО", { exact: true })).toHaveValue(
     "",
   );
   await fault(page, "account");
   await account(page);
   await expect(step(page).getByRole("alert")).toBeVisible();
-  await expect(page.getByLabel("Пароль от СДО", { exact: true })).toHaveValue(
+  await expect(page.getByLabel("Пароль ЛК/СДО", { exact: true })).toHaveValue(
     "",
   );
-  await expect(page.getByLabel("Логин от СДО")).toHaveValue("demo-login");
-  await page.getByLabel("Пароль от СДО", { exact: true }).fill("demo-password");
+  await expect(page.getByLabel("Логин ЛК/СДО")).toHaveValue("demo-login");
+  await page.getByLabel("Пароль ЛК/СДО", { exact: true }).fill("demo-password");
   await action(page, "Повторить").click();
   await fault(page, "open");
   await action(page, "Открыть Telegram").click();
@@ -231,7 +231,7 @@ test("small viewport, safe area and reduced motion", async ({ page }, info) => {
   const logo = await trackLogo(page);
   await page.getByLabel("Safe area").check();
   await identity(page);
-  const field = page.getByLabel("Пароль от СДО", { exact: true });
+  const field = page.getByLabel("Пароль ЛК/СДО", { exact: true });
   await field.fill("demo-password");
   await field.focus();
   await assertVisibleLayout(page, next(page), field);

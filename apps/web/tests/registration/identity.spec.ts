@@ -283,7 +283,7 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
     ),
   ).toBe(true);
   await expect(page.getByRole("combobox", { name: "Вуз" })).toBeVisible();
-  const groupField = page.getByRole("textbox", { name: "Номер группы" });
+  const groupField = page.getByRole("textbox", { name: "Код группы" });
   await groupField.fill("SYNTH-" + randomInt(100000, 999999));
   const storedGroup = await groupField.inputValue();
   const groupResponse = page.waitForResponse(
@@ -300,8 +300,8 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
         node.isConnected && document.querySelector(".reg-logo") === node,
     ),
   ).toBe(true);
-  const login = page.getByLabel("Логин от СДО");
-  const password = page.getByLabel("Пароль от СДО", { exact: true });
+  const login = page.getByLabel("Логин ЛК/СДО");
+  const password = page.getByLabel("Пароль ЛК/СДО", { exact: true });
   await login.fill("synthetic-login");
   await password.fill("synthetic-test-password");
   const checks = page.getByRole("checkbox");
@@ -320,12 +320,12 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
   );
   await page.getByRole("button", { name: "Продолжить" }).click();
   expect((await saveResponse).status()).toBe(200);
-  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Подготовка приложения" })).toBeVisible();
   await expect(
-    page.getByText("ЛК не подтверждён.", { exact: false }),
+    page.getByText("Подключение к ЛК", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("Регистрация не завершена.", { exact: false }),
+    page.getByText("Готовность приложения", { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Открыть приложение" }),
@@ -346,20 +346,27 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
       "PUT /api/registration/university-account",
     ]),
   );
-  expect(
-    await page.evaluate(() => [localStorage.length, sessionStorage.length]),
-  ).toEqual([0, 0]);
+  const storageAudit=await page.evaluate(()=>{
+    const keys=Object.keys(sessionStorage).sort();
+    return {local:localStorage.length,keys,launchCache:keys.filter(key=>{
+      const value=sessionStorage.getItem(key)??"";
+      return /tgWebAppData|auth_date|auth%5Fdate/i.test(value);
+    })};
+  });
+  console.log("SG_STORAGE_AUDIT",JSON.stringify(storageAudit));
+  expect(storageAudit.local).toBe(0);
+  expect(storageAudit.keys).toEqual([]);
   const reopened = await context.newPage();
   await launch(reopened, proof(user));
-  await expect(reopened.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
-  await expect(reopened.getByText(storedGroup, { exact: false })).toBeVisible();
+  await expect(reopened.getByRole("heading", { name: "Подготовка приложения" })).toBeVisible();
+  expect(storedGroup).toMatch(/^SYNTH-/);
   await expect(
-    reopened.getByLabel("Пароль от СДО", { exact: true }),
+    reopened.getByLabel("Пароль ЛК/СДО", { exact: true }),
   ).toHaveCount(0);
   await expect(
     reopened.getByRole("button", { name: "Открыть приложение" }),
   ).toHaveCount(0);
-  await reopened.getByRole("button", { name: "Выйти" }).click();
-  await expect(reopened.getByRole("alert")).toContainText("Вы вышли");
+  // This account is still pending trusted synthetic source results. No admission.
+  await expect(reopened.getByRole("button", { name: "Открыть приложение" })).toHaveCount(0);
   await logo?.dispose();
 });

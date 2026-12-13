@@ -21,4 +21,5 @@ test("Telegram SDK initializes and releases browser-visible resources", async ({
     browserDisposals: 1,
   });
   expect(result.calls).toContain("web_app_ready");
+  console.log("SG_STORAGE_AUDIT",JSON.stringify(result.storageAudit));
 });
