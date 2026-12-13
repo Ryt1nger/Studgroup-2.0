@@ -355,13 +355,21 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
       keys,
       launchCache: keys.filter((key) => {
         const value = sessionStorage.getItem(key) ?? "";
-        return /tgWebAppData|auth_date|auth%5Fdate/i.test(value);
+        return /tgWebAppData|auth_date|auth%5Fdate|synthetic-login|synthetic-test-password/i.test(
+          value,
+        );
       }),
     };
   });
   expect(storageAudit.local).toBe(0);
   expect(storageAudit.launchCache).toEqual([]);
-  expect(storageAudit.keys).toEqual([]);
+  // The locked Telegram SDK writes presentation-only theme/viewport state.
+  // Never permit arbitrary keys or the signed launch-parameter cache.
+  expect(
+    storageAudit.keys.filter(
+      (key) => key !== "tapps/themeParams" && key !== "tapps/viewport",
+    ),
+  ).toEqual([]);
   const reopened = await context.newPage();
   await launch(reopened, proof(user));
   await expect(
