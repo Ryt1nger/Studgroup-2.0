@@ -7,15 +7,16 @@ import ydb
 from studgroup_api.config import Settings
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.ydb import YdbStore
+from studgroup_api.storage.ydb_schema import VERSION
 
 
-def migrate_isolated(store: YdbStore) -> None:
+def migrate_isolated(store: YdbStore, *, through: int = VERSION) -> None:
     # Discovery can complete before the local node binds its storage pools.
     # Only this specific known startup error is retried, outside the API.
     deadline = monotonic() + 45.0
     for attempt in range(10):
         try:
-            store.migrate()
+            store.migrate(through=through)
             return
         except ydb.BadRequest as exc:
             if (
@@ -52,7 +53,7 @@ def main() -> None:
     finally:
         if store is not None:
             store.close()
-    print("YDB schema v0001 verified")
+    print(f"YDB schema v{VERSION:04d} verified")
 
 
 if __name__ == "__main__":
