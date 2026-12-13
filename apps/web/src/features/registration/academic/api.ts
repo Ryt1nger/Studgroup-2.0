@@ -110,7 +110,9 @@ export function classifyAcademicFailure(error: unknown): AcademicFailure {
     return "invalid-request";
   }
   if (error.status === 413 || error.status === 415) return "invalid-request";
-  if (error.status === 403 || code === "registration_disabled") return "blocked";
+  if (error.status === 403 || code === "registration_disabled") {
+    return "blocked";
+  }
   if (error.status === 503) return "unavailable";
   return "unexpected";
 }

@@ -60,6 +60,7 @@ integrated SHA, generated DTOs and integration CI before writing any client.
 - **Retry:** Reconcile via GET first; same logical operation uses same operation_id and revision; changed credentials or consent intent is a new operation after reconciliation
 
 Detailed rules:
+
 - Separate two unchecked controls; display actual server-owned documents and
   explicit synthetic designation; never substitute placeholder text for a
   legal document or infer acceptance from the other checkbox.
