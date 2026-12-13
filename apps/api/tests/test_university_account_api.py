@@ -16,7 +16,12 @@ from studgroup_api.adapters.university_account_crypto import Envelope, WrappedKe
 from studgroup_api.api.registration import COOKIE
 from studgroup_api.application.registration import RegistrationService
 from studgroup_api.application.university_account import RegistrationAccountTransaction
-from studgroup_api.domain.university_account import AccountError, AuthorizedContext, Credentials, SessionProof
+from studgroup_api.domain.university_account import (
+    AccountError,
+    AuthorizedContext,
+    Credentials,
+    SessionProof,
+)
 from studgroup_api.main import create_app
 from studgroup_api.observability import LOGGER
 from studgroup_api.storage.ydb_repository import YdbRepository
