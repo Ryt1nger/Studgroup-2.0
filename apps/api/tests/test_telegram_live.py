@@ -9,7 +9,7 @@ import pytest
 from pydantic import SecretStr, ValidationError
 from test_telegram_connection_domain import CHAT, OTHER_CHAT, Scenario, error
 
-from studgroup_api.adapters.telegram_bot_api import TelegramBotAPI
+from studgroup_api.adapters.telegram_bot_api import HttpsBotTransport, TelegramBotAPI
 from studgroup_api.adapters.telegram_live_config import TelegramLiveSettings
 from studgroup_api.adapters.telegram_live_identity import verify_live_init_data
 from studgroup_api.adapters.telegram_updates import (
@@ -176,7 +176,9 @@ class LiveScenario:
 
     def issue(self):
         issued = self.service.issue(self.f.first.session_id)
-        return parse_qs(urlsplit(issued.launch_url).query)["startgroup"][0]
+        token = parse_qs(urlsplit(issued.launch_url).query)["startgroup"][0]
+        assert token not in repr(issued)
+        return token
 
     def link(self):
         token = self.issue()
@@ -278,3 +280,76 @@ def test_live_recovery_does_not_repeat_existing_commit():
     error(ConnectionCode.DEPENDENCY, lambda: s.service.confirm(s.f.first.session_id, state.candidate_id))
     assert s.service.verify(s.f.later.session_id).status == "verified"
     assert s.f.groups.bind_count == 1
+
+
+
+def test_pending_live_operation_loses_rights_before_commit():
+    s = LiveScenario()
+    token = s.issue()
+    s.send(start_update(token))
+    state = s.service.state(s.f.first.session_id)
+    s.f.groups.fail_bind_before = True
+    error(ConnectionCode.DEPENDENCY, lambda: s.service.confirm(s.f.first.session_id, state.candidate_id))
+    s.fake.members[CHAT, BOT_ID] = member(BOT_ID, "member")
+    error(ConnectionCode.RIGHTS, lambda: s.service.verify(s.f.first.session_id))
+    assert s.f.groups.binding(s.f.group) is None
+    assert s.issue() != token
+
+
+def test_expired_pending_can_resolve_even_when_telegram_unavailable():
+    s = LiveScenario()
+    token = s.issue()
+    s.send(start_update(token))
+    state = s.service.state(s.f.first.session_id)
+    s.f.groups.fail_bind_before = True
+    error(ConnectionCode.DEPENDENCY, lambda: s.service.confirm(s.f.first.session_id, state.candidate_id))
+    s.f.clock.now += timedelta(minutes=11)
+    s.fake.fail = True
+    error(ConnectionCode.EXPIRED, lambda: s.service.verify(s.f.first.session_id))
+    assert s.f.groups.binding(s.f.group) is None
+    assert s.issue() != token
+
+
+@pytest.mark.parametrize("http_status,payload", [
+    (200, b'{"ok":true,"result":{}}'),
+    (301, b"redirect"),
+    (429, b"rate limit"),
+    (200, b'{"ok":true,"ok":false}'),
+    (200, b"x" * 65537),
+])
+def test_https_transport_fixed_host_and_bounded_response(monkeypatch, http_status, payload):
+    calls = []
+
+    class Response:
+        status = http_status
+
+        def read(self, length):
+            assert length == 65537
+            return payload[:length]
+
+    class Connection:
+        def __init__(self, host, *, timeout, context):
+            assert host == "api.telegram.org" and timeout == 1
+            assert context.check_hostname and context.verify_mode != 0
+
+        def request(self, method, path, body, headers):
+            assert method == "POST"
+            assert path == f"/bot{TOKEN}/getMe"
+            assert body == b"{}"
+            calls.append("request")
+
+        def getresponse(self):
+            return Response()
+
+        def close(self):
+            calls.append("closed")
+
+    monkeypatch.setattr("http.client.HTTPSConnection", Connection)
+    transport = HttpsBotTransport()
+    if http_status == 200 and payload == b'{"ok":true,"result":{}}':
+        assert transport.post(TOKEN, "getMe", {}, 1) == {"ok": True, "result": {}}
+    else:
+        error(ConnectionCode.DEPENDENCY, lambda: transport.post(TOKEN, "getMe", {}, 1))
+    assert calls == ["request", "closed"]
+    error(ConnectionCode.DEPENDENCY, lambda: transport.post(TOKEN, "setWebhook", {}, 1))
+    assert calls == ["request", "closed"]

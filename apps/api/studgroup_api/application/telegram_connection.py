@@ -409,6 +409,7 @@ class TelegramConnectionService:
             return self.verify(session_id)
         if a.chat_id is None:
             raise ConnectionError(ConnectionCode.CANDIDATE_INVALID)
+        fresh_operation: UUID | None = None
         if a.phase != AttemptPhase.PENDING:
             self._drain_changes(a.chat_id)
             epoch = phase(self.groups.epoch, a.chat_id)
@@ -433,12 +434,14 @@ class TelegramConnectionService:
                 tx.put_attempt(pending)
                 return pending
             a = phase(self.personal.run, authorize)
-        self._recover(a)
+            if a.operation_id == operation_id:
+                fresh_operation = operation_id
+        self._recover(a, fresh_operation=fresh_operation)
         # Recheck fresh active session/enrollment and actual membership after
         # both stores committed. A revoked session never receives evidence.
         return self.verify(session_id)
 
-    def _recover(self, a: Attempt) -> None:
+    def _recover(self, a: Attempt, *, fresh_operation: UUID | None = None) -> None:
         """Resolve exactly one previously authorized durable operation.
 
         No user evidence is written here. After known revocation/expiry, the PG
@@ -462,16 +465,28 @@ class TelegramConnectionService:
                 raise
             return owns(a, current) and current.installer_entitled
         allowed = phase(self.personal.run, original_allowed)
-        if self.live_enabled and allowed:
-            # Recheck real bot/installer before a new recovery write. Existing
-            # commits remain reconcilable without the original actor online.
+        valid_until = min(a.expires_at, a.observed_at + EVIDENCE_TTL)
+        refusal: ConnectionError | None = None
+        if (self.live_enabled and allowed and self.clock() < valid_until
+                and fresh_operation != a.operation_id):
+            # A resumed uncommitted operation must re-observe actual rights.
+            # A new confirmation already observed them inside this same budget.
             existing = phase(self.groups.binding, a.group_id)
             if existing is None:
-                current = phase(self.personal.run, lambda tx: tx.original_selection(a.session_id))
-                if owns(a, current) and current.installer_entitled:
-                    self._check(a.chat_id, current.telegram_user_id, installer=True)
-                allowed = phase(self.personal.run, original_allowed)
-        valid_until = min(a.expires_at, a.observed_at + EVIDENCE_TTL)
+                def reread(tx: PersonalTransaction) -> Selection | None:
+                    return tx.original_selection(a.session_id) if original_allowed(tx) else None
+                current = phase(self.personal.run, reread)
+                if current is None:
+                    allowed = False
+                else:
+                    try:
+                        self._check(a.chat_id, current.telegram_user_id, installer=True)
+                    except ConnectionError as exc:
+                        if exc.code not in {ConnectionCode.BOT_MISSING, ConnectionCode.RIGHTS,
+                                            ConnectionCode.NOT_MEMBER, ConnectionCode.NOT_ADMIN}:
+                            raise
+                        refusal = exc
+                allowed = allowed and refusal is None and phase(self.personal.run, original_allowed)
         try:
             phase(
                 self.groups.bind, a.group_id, a.chat_id, a.operation_id, a.epoch,
@@ -485,6 +500,8 @@ class TelegramConnectionService:
                     if tx.attempt(a.group_id) == a:
                         tx.put_attempt(replace(a, phase=AttemptPhase.FAILED))
                 phase(self.personal.run, fail)
+                if refusal is not None and exc.code == ConnectionCode.EXPIRED:
+                    raise refusal from None
                 if (exc.code == ConnectionCode.EXPIRED and allowed
                         and self.clock() < a.expires_at
                         and self.clock() >= a.observed_at + EVIDENCE_TTL):
