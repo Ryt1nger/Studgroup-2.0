@@ -3,15 +3,13 @@ import type { components, paths } from "../../../shared/api/generated";
 
 export type ConnectionState = components["schemas"]["ConnectionStateResponse"];
 type AttemptIssued = components["schemas"]["AttemptIssuedResponse"];
-type ConfirmBody =
-  paths["/registration/telegram-connection/confirm"]["post"]["requestBody"]["content"]["application/json"];
-type EmptyBody =
-  paths["/registration/telegram-connection/attempt"]["post"]["requestBody"]["content"]["application/json"];
+type ConfirmBody = components["schemas"]["ConfirmRequest"];
+type EmptyBody = components["schemas"]["EmptyRequest"];
 
 const root = "/registration/telegram-connection" satisfies keyof paths;
-const attempt = "/registration/telegram-connection/attempt" satisfies keyof paths;
-const confirm = "/registration/telegram-connection/confirm" satisfies keyof paths;
-const verify = "/registration/telegram-connection/verify" satisfies keyof paths;
+const attempt = `${root}/attempt` satisfies keyof paths;
+const confirm = `${root}/confirm` satisfies keyof paths;
+const verify = `${root}/verify` satisfies keyof paths;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const modes = ["install", "verify"] as const;
 const actions = [
@@ -43,11 +41,8 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function oneOf<T extends string>(
-  value: unknown,
-  allowed: readonly T[],
-): value is T {
-  return typeof value === "string" && allowed.some((item) => item === value);
+function oneOf<T extends string>(value: unknown, items: readonly T[]): value is T {
+  return typeof value === "string" && items.some((item) => item === value);
 }
 
 function timestamp(value: unknown): value is string {
@@ -167,6 +162,7 @@ export function createCompletionApi(
   const decode = (value: unknown) => decodeConnection(value, groupId);
   const empty: EmptyBody = {};
   return {
+    groupId,
     read: (signal: AbortSignal) =>
       client.request({ path: root, headers, signal, decode }),
     issue: (signal: AbortSignal) =>

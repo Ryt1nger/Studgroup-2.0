@@ -51,6 +51,20 @@ published generated contract. Do not enter ready until the approved common
 server response grants full access. No preparation adapter or invented
 finalizer is supplied before that contract.
 
+## Agent 04 interface checkpoint
+
+PR #21 published docs/REGISTRATION_FINAL_BOOTSTRAP_INTERFACES.md at
+2708e41eb99e046fa596d50aa5ae1f3e79e25a82. It proposes GET preparation,
+POST complete and dynamic common RegistrationState. Canonical generated
+types/routes are not yet present in the pinned server base. Shared job maps
+to group schedule; the personal job is aggregate evidence for LK, personal
+schedule, attendance and performance. Before a successful personal receipt
+there is no independently authoritative per-dataset progress. A shared
+succeeded job is already available; never enqueue again from the UI.
+can_complete is not admission. After explicit complete, and on resume,
+ready requires current registration_complete=true AND access_scope=product.
+A durable completed next_step alone does not grant product access.
+
 ## Verification
 
 Run the existing Frontend CI (unit tests plus Registration UI integration

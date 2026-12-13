@@ -11,7 +11,12 @@ import "./completion.css";
 // Presentation states only. The common registration controller owns transitions.
 // None of these types is a proposed server DTO or evidence of authorization.
 export type ConnectionPath = "install" | "membership";
-export type PreparationTaskState = "pending" | "running" | "done" | "error" | "reused";
+export type PreparationTaskState =
+  | "pending"
+  | "running"
+  | "done"
+  | "error"
+  | "reused";
 export type PreparationTasks = readonly [
   PreparationTaskState,
   PreparationTaskState,
@@ -45,7 +50,12 @@ export type ConnectionErrorReason =
   | "candidate-invalid";
 
 export type CompletionState =
-  | { kind: "install"; opening?: boolean; openError?: boolean }
+  | {
+      kind: "install";
+      opening?: boolean;
+      openError?: boolean;
+      synthetic?: boolean;
+    }
   | { kind: "membership" }
   | { kind: "checking"; path: ConnectionPath }
   | {
@@ -138,9 +148,11 @@ function Glyph({
 function TelegramAction({
   onClick,
   busy,
+  synthetic,
 }: {
   onClick: () => void;
   busy?: boolean;
+  synthetic?: boolean;
 }) {
   return (
     <button
@@ -150,7 +162,15 @@ function TelegramAction({
       disabled={busy}
       aria-busy={busy || undefined}
     >
-      <span>{busy ? "Открываем Telegram…" : "Открыть Telegram"}</span>
+      <span>
+        {synthetic
+          ? busy
+            ? "Создаём попытку…"
+            : "Начать подключение"
+          : busy
+            ? "Открываем Telegram…"
+            : "Открыть Telegram"}
+      </span>
       <Glyph kind="arrow" />
     </button>
   );
@@ -319,7 +339,11 @@ export function CompletionView({
       );
       footer = (
         <div className="completion-actions">
-          <TelegramAction onClick={onOpenTelegram} busy={state.opening} />
+          <TelegramAction
+            onClick={onOpenTelegram}
+            busy={state.opening}
+            synthetic={state.synthetic}
+          />
           <TextAction onClick={onCheck}>Я уже добавил(а) бота →</TextAction>
         </div>
       );
@@ -464,7 +488,10 @@ export function CompletionView({
         <div className="completion-centered" role="status">
           <StepHeading step={5}>Ожидаем добавление бота</StepHeading>
           <Matter />
-          <p>Проверьте статус после добавления бота и назначения прав.</p>
+          <p>
+            В тестовом режиме переход в Telegram недоступен. Проверьте статус
+            после подтверждения тестовым адаптером.
+          </p>
         </div>
       );
       footer = (
@@ -550,10 +577,7 @@ export function CompletionView({
       );
       if ("rows" in state) {
         footer = (
-          <PrimaryAction
-            onClick={onRetryPreparation}
-            busy={state.refreshing}
-          >
+          <PrimaryAction onClick={onRetryPreparation} busy={state.refreshing}>
             Проверить статус
           </PrimaryAction>
         );

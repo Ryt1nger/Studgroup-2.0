@@ -19,7 +19,8 @@ export async function executeConnectionIntent(
   intent: ConnectionIntent,
   signal: AbortSignal,
 ): Promise<ConnectionState> {
-  if (!snapshot || intent === "refresh") return api.read(signal);
+  if (!snapshot || snapshot.group_id !== api.groupId || intent === "refresh")
+    return api.read(signal);
   switch (intent) {
     case "open":
     case "restart":
@@ -55,7 +56,7 @@ export function connectionView(
     case "install":
       return state.status === "expired"
         ? { kind: "attempt-expired" }
-        : { kind: "install" };
+        : { kind: "install", synthetic: true };
     case "wait_for_installer":
       return { kind: "waiting-for-participant" };
     case "await_bot":

@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiFailure, createApiClient } from "../../../shared/api/client";
 import { createCompletionApi, decodeConnection } from "./api";
 import type { ConnectionState } from "./api";
-import { connectionFailure, connectionView, executeConnectionIntent } from "./model";
+import {
+  connectionFailure,
+  connectionView,
+  executeConnectionIntent,
+} from "./model";
 
 const groupId = "00000000-0000-4000-8000-000000000001";
 const sessionId = "00000000-0000-4000-8000-000000000002";
@@ -51,10 +55,7 @@ describe("completion contract", () => {
       "waiting-for-participant",
     ],
     [snapshot({ status: "pending", action: "recover" }), "recovery"],
-    [
-      snapshot({ mode: "verify", action: "verify" }),
-      "membership",
-    ],
+    [snapshot({ mode: "verify", action: "verify" }), "membership"],
     [
       snapshot({
         status: "awaiting_bot",
@@ -75,7 +76,10 @@ describe("completion contract", () => {
     { ...linked, action: "install" },
     { ...candidate, candidate: { candidate_id: candidateId, label: " " } },
     { ...candidate, candidate: null },
-    { ...candidate, candidate: { candidate_id: candidateId, label: "\u202eX" } },
+    {
+      ...candidate,
+      candidate: { candidate_id: candidateId, label: "\u202eX" },
+    },
     { ...snapshot(), group_id: sessionId },
   ])("rejects malformed or wrong-context response", (data) => {
     expect(() => decodeConnection(data, groupId)).toThrow();
@@ -108,16 +112,16 @@ describe("completion contract", () => {
     ["telegram_bot_permissions_insufficient", "check-error", "permissions"],
     ["telegram_installer_not_admin", "check-error", "not-admin"],
     ["telegram_membership_not_confirmed", "check-error", "not-member"],
-  ])("maps business failure %s", (code, kind, reason) => {
+  ] as const)("maps business failure %s", (code, kind, reason) => {
     const error = new ApiFailure("http", 409, {
-      code: code!,
+      code,
       message: "",
       request_id: "fixture",
     });
     expect(connectionFailure(error)).toMatchObject({ kind, reason });
   });
 
-  it("uses every canonical operation and the shared request policy", async () => {
+  it("uses five operations and shared request policy", async () => {
     const transport = vi.fn<typeof fetch>();
     const client = createApiClient(
       new URL("https://studgroup.test/api/"),
@@ -145,9 +149,10 @@ describe("completion contract", () => {
       .mockResolvedValueOnce(response(snapshot()))
       .mockResolvedValueOnce(response(linked))
       .mockResolvedValueOnce(response(linked));
-    const first = await executeConnectionIntent(api, undefined, "refresh", signal);
+    const first = await api.read(signal);
     const issued = await executeConnectionIntent(api, first, "open", signal);
-    const selected = await executeConnectionIntent(api, issued, "refresh", signal);
+    const selected = await api.read(signal);
+    expect(issued.status).toBe("awaiting_bot");
     await executeConnectionIntent(api, selected, "cancel", signal);
     await executeConnectionIntent(api, selected, "confirm", signal);
     await executeConnectionIntent(
@@ -156,21 +161,23 @@ describe("completion contract", () => {
       "check",
       signal,
     );
-    const calls = transport.mock.calls.map(([url, init]) => ({
-      path: (url as URL).pathname,
-      method: init?.method,
-      body: init?.body,
-    }));
+    const prefix = "/api/registration/telegram-connection";
+    const calls = transport.mock.calls.map(([url, init]) => [
+      (url as URL).pathname.slice(prefix.length),
+      init?.method,
+      init?.body,
+    ]);
     expect(calls).toEqual([
-      { path: "/api/registration/telegram-connection", method: "GET", body: undefined },
-      { path: "/api/registration/telegram-connection/attempt", method: "POST", body: "{}" },
-      { path: "/api/registration/telegram-connection", method: "GET", body: undefined },
-      { path: "/api/registration/telegram-connection/attempt", method: "DELETE", body: undefined },
-      { path: "/api/registration/telegram-connection/confirm", method: "POST", body: JSON.stringify({ candidate_id: candidateId }) },
-      { path: "/api/registration/telegram-connection/verify", method: "POST", body: "{}" },
+      ["", "GET", undefined],
+      ["/attempt", "POST", "{}"],
+      ["", "GET", undefined],
+      ["/attempt", "DELETE", undefined],
+      ["/confirm", "POST", JSON.stringify({ candidate_id: candidateId })],
+      ["/verify", "POST", "{}"],
     ]);
     for (const [, init] of transport.mock.calls) {
-      expect(new Headers(init?.headers).get("X-Registration-Session-ID")).toBe(sessionId);
+      const headers = new Headers(init?.headers);
+      expect(headers.get("X-Registration-Session-ID")).toBe(sessionId);
       expect(init?.credentials).toBe("same-origin");
       expect(init?.cache).toBe("no-store");
       expect(init?.signal).toBe(signal);
@@ -178,13 +185,16 @@ describe("completion contract", () => {
   });
 
   it("refreshes unknown results instead of repeating a write", async () => {
-    const transport = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify(snapshot({ status: "pending", action: "recover" }))),
+    const pending = snapshot({ status: "pending", action: "recover" });
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => new Response(JSON.stringify(pending)));
+    const client = createApiClient(
+      new URL("https://studgroup.test/api/"),
+      transport,
+      () => true,
     );
-    const api = createCompletionApi(
-      createApiClient(new URL("https://studgroup.test/api/"), transport, () => true),
-      { sessionId, groupId },
-    );
+    const api = createCompletionApi(client, { sessionId, groupId });
     await executeConnectionIntent(api, undefined, "confirm", signal);
     await executeConnectionIntent(api, linked, "open", signal);
     expect(transport.mock.calls.map(([, options]) => options?.method)).toEqual([
