@@ -9,11 +9,15 @@ import pytest
 import ydb
 from test_academic_group_api import app as group_app
 from test_academic_group_api import choose, code, named
-from test_registration_api import check_error, client_for, context
+from test_registration_api import check_error, client_for, context, launch, login, settings
 from test_ydb_storage import synthetic_id
 
 from studgroup_api.adapters.university_account_crypto import Envelope, WrappedKey
-from studgroup_api.domain.university_account import AuthorizedContext, Credentials
+from studgroup_api.api.registration import COOKIE
+from studgroup_api.application.registration import RegistrationService
+from studgroup_api.application.university_account import RegistrationAccountTransaction
+from studgroup_api.domain.university_account import AccountError, AuthorizedContext, Credentials, SessionProof
+from studgroup_api.main import create_app
 from studgroup_api.observability import LOGGER
 from studgroup_api.storage.ydb_repository import YdbRepository
 
@@ -263,3 +267,85 @@ async def test_real_unknown_commit_delete_recovery(app, monkeypatch, committed):
         assert recovered.json()["access_consent_status"] == "withdrawn"
         assert len(rows(app, state["user_id"])[2]) == 4
         assert len(rows(app, state["user_id"])[3]) == 2
+
+
+def recover_ciphertext(app, client, state, revision):
+    """Use the same session/group guard and transaction as registration writes."""
+    store = app.state.registration_store
+    registration = RegistrationService(
+        store, app.state.settings.registration_test_signing_key.get_secret_value(),
+    )
+    proof = SessionProof(client.cookies[COOKIE], state["registration_session_id"])
+
+    def read(repo):
+        authorized = RegistrationAccountTransaction(registration, repo).authorize(proof)
+        return authorized, repo.university_account_envelope(authorized, revision)
+
+    return store.run_transaction(read)
+
+
+async def test_real_ydb_recovery_after_app_restart(app):
+    # Existing app fixture owns only an independent idle pool. The writer
+    # app/driver/key provider actually shut down before the reader is created.
+    configured = settings()
+    uid = synthetic_id()
+    writer = create_app(configured)
+    async with writer.router.lifespan_context(writer), client_for(writer) as client:
+        state = await enrolled(client, uid)
+        body = await body_for(client, state)
+        response = await client.put(PATH, json=body, headers=context(state))
+        assert response.status_code == 200 and response.json()["revision"] == 1
+        before = rows(writer, state["user_id"])
+        old_context, old_envelope = recover_ciphertext(writer, client, state, 1)
+        assert writer.state.university_account_cipher.open(old_envelope, old_context, 1) == Credentials(LOGIN, PASSWORD)
+
+    reader = create_app(configured)
+    async with reader.router.lifespan_context(reader), client_for(reader) as client:
+        resumed = await login(client, launch(uid))
+        assert resumed["user_id"] == state["user_id"]
+        assert resumed["registration_session_id"] != state["registration_session_id"]
+        assert resumed["next_step"] == "bot_connection"
+        status = (await client.get(PATH, headers=context(resumed))).json()
+        assert status["revision"] == 1 and status["verification_status"] == "not_verified"
+        restored_context, restored_envelope = recover_ciphertext(reader, client, resumed, 1)
+        assert restored_envelope == old_envelope
+        assert reader.state.university_account_cipher.open(restored_envelope, restored_context, 1) == Credentials(LOGIN, PASSWORD)
+        assert rows(reader, state["user_id"]) == before
+        with pytest.raises(AccountError, match="university_account_revision_conflict"):
+            recover_ciphertext(reader, client, resumed, 0)
+        updated = await client.put(PATH, json=await body_for(client, resumed, 1), headers=context(resumed))
+        assert updated.status_code == 200 and updated.json()["revision"] == 2
+        with pytest.raises(AccountError, match="university_account_revision_conflict"):
+            recover_ciphertext(reader, client, resumed, 1)
+        assert (await client.delete(PATH, headers=deletion(resumed, 2))).status_code == 200
+        with pytest.raises(AccountError, match="university_consent_required"):
+            recover_ciphertext(reader, client, resumed, 3)
+
+
+async def test_real_ydb_missing_key_does_not_overwrite_or_prevent_delete(app):
+    uid = synthetic_id()
+    async with client_for(app) as client:
+        state = await enrolled(client, uid)
+        response = await client.put(PATH, json=await body_for(client, state), headers=context(state))
+        assert response.status_code == 200
+        before = rows(app, state["user_id"])
+
+    # No hidden random fallback when a process starts without the test keyring.
+    absent = create_app(settings().model_copy(update={"registration_test_lk_keyring": None}))
+    async with absent.router.lifespan_context(absent), client_for(absent) as client:
+        resumed = await login(client, launch(uid))
+        assert resumed["next_step"] == "bot_connection"
+        status = await client.get(PATH, headers=context(resumed))
+        assert status.status_code == 200 and status.json()["revision"] == 1
+        authorized, envelope = recover_ciphertext(absent, client, resumed, 1)
+        with pytest.raises(AccountError, match="credential_integrity_error"):
+            absent.state.university_account_cipher.open(envelope, authorized, 1)
+        replacement = await body_for(client, resumed, 1)
+        check_error(await client.put(PATH, json=replacement, headers=context(resumed)), 503,
+                    "credential_encryption_unavailable")
+        assert rows(absent, state["user_id"]) == before
+        response = await client.delete(PATH, headers=deletion(resumed, 1))
+        assert response.status_code == 200 and response.json()["revision"] == 2
+        assert response.json()["storage_consent_status"] == "withdrawn"
+        assert response.json()["access_consent_status"] == "withdrawn"
+        assert rows(absent, state["user_id"])[1] is None
