@@ -359,10 +359,23 @@ class YdbRepository:
             lk = view(self.university_account_state(auth.user_id, selection.group.institution_id))
             if lk.storage_consent_status != ConsentStatus.ACCEPTED or lk.access_consent_status != ConsentStatus.ACCEPTED:
                 step = RegistrationStep.UNIVERSITY_ACCOUNT
+        completion = self.one("registration_completions", str(auth.user_id))
+        if completion is not None:
+            if (
+                selection is None or uuid_value(completion["user_id"]) != auth.user_id
+                or uuid_value(completion["group_id"]) != selection.group.id
+                or completion["selection_version"] != selection.version
+            ):
+                raise broken()
+            timestamp(completion["completed_at"])
+            step = RegistrationStep.COMPLETED
+        job = self.one("personal_bootstrap_jobs", str(auth.user_id)) if selection is not None else None
         return RegistrationState(
             auth.user_id, auth.id, user["display_name"],
             step, auth.expires_at,
             selection.group if selection is not None else None,
+            registration_complete=completion is not None,
+            preparation_receipt=job is not None and job["status"] == "succeeded",
         )
 
     def save_name(self, user_id: UUID, name: str, now: datetime) -> None:

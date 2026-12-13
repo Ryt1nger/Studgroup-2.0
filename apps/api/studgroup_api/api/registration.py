@@ -16,6 +16,7 @@ from studgroup_api.api.errors import error_response
 from studgroup_api.api.schemas import ErrorResponse, HealthResponse
 from studgroup_api.application.registration import RegistrationService
 from studgroup_api.config import Settings
+from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import (
     SESSION_LIFETIME_SECONDS,
     RegistrationCode,
@@ -34,6 +35,7 @@ REGISTRATION_PATHS = frozenset({
     "/registration/university-account", "/registration/university-account/consent",
     "/registration/telegram-connection", "/registration/telegram-connection/attempt",
     "/registration/telegram-connection/confirm", "/registration/telegram-connection/verify",
+    "/registration/preparation", "/registration/complete",
 })
 
 ERRORS: dict[RegistrationCode, tuple[int, str]] = {
@@ -56,6 +58,7 @@ ERRORS: dict[RegistrationCode, tuple[int, str]] = {
     RegistrationCode.LK_REVISION: (409, "University account revision conflict"),
     RegistrationCode.LK_OPERATION: (409, "Operation ID conflict"),
     RegistrationCode.LK_ENCRYPTION: (503, "Credential encryption unavailable"),
+    RegistrationCode.PREPARATION_REQUIRED: (409, "Required preparation or authorization evidence missing"),
 }
 
 
@@ -95,8 +98,8 @@ class RegistrationStateResponse(BaseModel):
     display_name: str | None = Field(min_length=1, max_length=80)
     next_step: RegistrationStep
     academic_group: AcademicGroupResponse | None
-    registration_complete: Literal[False]
-    access_scope: Literal["registration"]
+    registration_complete: bool
+    access_scope: Literal["registration", "product"]
     session_expires_at: datetime
 
 
@@ -110,10 +113,29 @@ def dto(state: RegistrationState) -> RegistrationStateResponse:
             id=state.academic_group.id, institution_id=state.academic_group.institution_id,
             group_code=state.academic_group.group_code,
         ),
-        registration_complete=False,
-        access_scope="registration",
+        registration_complete=state.registration_complete,
+        access_scope=state.access_scope,
         session_expires_at=state.session_expires_at,
     )
+
+
+def projected_dto(
+    request: Request, state: RegistrationState, token: str | None = None,
+) -> RegistrationStateResponse:
+    # Incomplete legacy steps need no cross-store read. Completed users and
+    # successful personal preparation need a fresh server authorization check.
+    if state.registration_complete or state.preparation_receipt:
+        from studgroup_api.api.bootstrap import bootstrap_service
+
+        try:
+            state = bootstrap_service(request).inspect(
+                token if token is not None else cookie_token(request), str(state.registration_session_id),
+            ).state
+        except DependencyUnavailable:
+            # Preserve identity/onboarding recovery, never a positive access
+            # decision when a dependency is unavailable after authentication.
+            pass
+    return dto(state)
 
 
 def gate(request: Request) -> Settings:
@@ -305,7 +327,7 @@ def authenticate_telegram(
     )
     if token is not None:
         set_cookie(response, token)
-    return dto(state)
+    return projected_dto(request, state, token)
 
 
 @router.get(
@@ -315,7 +337,7 @@ def authenticate_telegram(
     openapi_extra=context_schema(True),
 )
 def get_registration_state(request: Request) -> RegistrationStateResponse:
-    return dto(service(request).state(cookie_token(request), context_id(request)))
+    return projected_dto(request, service(request).state(cookie_token(request), context_id(request)))
 
 
 @router.put(
@@ -327,7 +349,7 @@ def get_registration_state(request: Request) -> RegistrationStateResponse:
 def save_registration_profile(
     request: Request, body: SaveProfileRequest
 ) -> RegistrationStateResponse:
-    return dto(service(request).save_profile(
+    return projected_dto(request, service(request).save_profile(
         cookie_token(request), context_id(request), body.display_name
     ))
 

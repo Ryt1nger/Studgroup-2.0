@@ -11,7 +11,7 @@ from studgroup_api.api.registration import (
     context_id,
     context_schema,
     cookie_token,
-    dto,
+    projected_dto,
     responses,
     service,
     success,
@@ -73,6 +73,6 @@ def list_institutions(request: Request) -> InstitutionsResponse:
     openapi_extra=context_schema(True),
 )
 def save_academic_group(request: Request, body: SaveAcademicGroupRequest) -> RegistrationStateResponse:
-    return dto(academic_service(request).save(
+    return projected_dto(request, academic_service(request).save(
         cookie_token(request), context_id(request), body.institution_id, body.group_code,
     ))

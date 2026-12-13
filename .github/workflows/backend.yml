@@ -1,7 +1,7 @@
 name: Backend foundation
 on:
   pull_request:
-    branches: [main, docs/architecture-baseline, chore/integration-registration-ydb]
+    branches: [main, docs/architecture-baseline, chore/integration-registration-ydb, backend/agent-06-telegram-integration]
     paths:
       - 'apps/api/**'
       - 'docs/BACKEND_FOUNDATION.md'

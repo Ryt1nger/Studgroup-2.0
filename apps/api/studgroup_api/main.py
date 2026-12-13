@@ -14,6 +14,7 @@ from starlette.types import Scope
 from studgroup_api.adapters.synthetic_telegram_connection import SyntheticTelegram
 from studgroup_api.adapters.university_account_crypto import EnvelopeCipher, SyntheticKeyProvider
 from studgroup_api.api.academic_group import router as academic_group_router
+from studgroup_api.api.bootstrap import router as bootstrap_router
 from studgroup_api.api.errors import error_response, request_id
 from studgroup_api.api.registration import (
     REGISTRATION_PATHS,
@@ -111,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(academic_group_router)
     app.include_router(university_account_router)
     app.include_router(telegram_connection_router)
+    app.include_router(bootstrap_router)
 
     @app.exception_handler(RegistrationError)
     async def registration_failure(request: Request, exc: RegistrationError) -> JSONResponse:
