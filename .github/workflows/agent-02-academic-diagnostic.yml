@@ -32,7 +32,8 @@ jobs:
       - run: npm run type-check
       - run: npm test
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:integration -- --grep "Registration UI: (final academic|uncertain LK|context change|saved group)"
+      - run: |
+          npm run test:integration -- --grep "Registration UI: (final academic|uncertain LK|context change|saved group)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
