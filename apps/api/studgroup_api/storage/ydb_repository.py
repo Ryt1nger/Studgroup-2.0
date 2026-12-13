@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import ydb
 
+from studgroup_api.adapters.university_account_crypto import Envelope, WrappedKey
 from studgroup_api.domain.academic_group import normalize_group_code, valid_institution_id
 from studgroup_api.domain.registration import (
     MAX_TELEGRAM_ID,
@@ -21,6 +22,7 @@ from studgroup_api.domain.registration import (
     normalize_display_name,
 )
 from studgroup_api.domain.university_account import (
+    AccountError,
     AccountState,
     AuthorizedContext,
     ConsentEvent,
@@ -430,6 +432,37 @@ class YdbRepository:
         ):
             raise broken()
         return state
+
+    def university_account_envelope(
+        self, context: AuthorizedContext, expected_revision: int,
+    ) -> Envelope:
+        """Internal ciphertext-only read within the existing registration transaction.
+
+        Caller must first obtain context through the shared session/group guard in
+        this same transaction. No credential plaintext or external I/O here.
+        """
+        selection = self.get_group_selection(context.user_id)
+        if (selection is None or selection.group.id != context.group_id
+                or selection.version != context.selection_version
+                or selection.group.institution_id != context.institution_id
+                or context.institution_id != "ranepa"):
+            raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+        state = self.university_account_state(context.user_id, context.institution_id)
+        check_revision(state, expected_revision)
+        status = view(state)
+        if (not state.saved or status.storage_consent_status != ConsentStatus.ACCEPTED
+                or status.access_consent_status != ConsentStatus.ACCEPTED):
+            raise AccountError("university_consent_required")
+        # State validates the matching envelope row in this same serializable
+        # transaction. A second read cannot admit a newer credential revision.
+        row = self.one("university_account_secrets", str(context.user_id))
+        if row is None or row["revision"] != expected_revision:
+            raise broken()
+        return Envelope(
+            row["nonce"], row["ciphertext"],
+            WrappedKey(row["kek_id"], row["kek_version"], row["wrapped_nonce"], row["wrapped_dek"]),
+            row["envelope_version"], row["algorithm"],
+        )
 
     def university_account_operation(self, user_id: UUID, operation_id: UUID) -> Operation | None:
         row = self.one("university_account_operations", f"{user_id}:{operation_id}")
