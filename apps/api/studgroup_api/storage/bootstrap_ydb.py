@@ -160,6 +160,19 @@ class PersonalQueue:
             and row["attempts"] == lease.attempts and timestamp(row["lease_until"]) > now
         )
 
+    def persisting(self, lease: PersonalLease, now: datetime | None = None) -> bool:
+        instant = now or datetime.now(UTC)
+
+        def mark(repo: YdbRepository) -> bool:
+            if not self._owns(repo, lease, instant):
+                return False
+            if current_task(repo, lease.task.user_id) != lease.task:
+                return False
+            update_job(repo, lease.task.user_id, stage="persisting", updated_at=instant)
+            return True
+
+        return validated(self.store, mark)
+
     def succeed(self, lease: PersonalLease, result: PersonalResult, now: datetime | None = None) -> bool:
         validate_personal(lease.task, result)
         instant = now or datetime.now(UTC)

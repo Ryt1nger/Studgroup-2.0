@@ -67,7 +67,13 @@ def main() -> None:
         v3 = store.run_native(lambda repo: repo.one("schema_migrations", 3))
         store.create_table("telegram_connection_attempts")
         must_fail(store.check)
+        store.migrate(through=4)
+        assert store.run_native(store.read_version) == 4
+        v4 = store.run_native(lambda repo: repo.one("schema_migrations", 4))
+        store.create_table("personal_bootstrap_jobs")
+        must_fail(store.check)
         store.migrate()
+        assert store.run_native(lambda repo: repo.one("schema_migrations", 4)) == v4
         assert store.run_native(store.read_version) == VERSION
         assert store.run_native(lambda repo: repo.one("schema_migrations", 3)) == v3
         assert store.run_native(lambda repo: repo.one("schema_migrations", 2)) == v2
@@ -88,7 +94,7 @@ def main() -> None:
             # Test-owned empty table only; explicit repair of this injected fault.
             store.create_table("registration_academic_groups")
         store.check()
-        print("YDB v1->v2->v3->v4, immutable checksum, partial DDL recovery and recorded missing table: PASS")
+        print("YDB v1->v2->v3->v4->v5, immutable checksum, partial DDL recovery and recorded missing table: PASS")
     finally:
         store.close()
 

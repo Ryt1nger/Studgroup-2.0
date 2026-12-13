@@ -32,7 +32,8 @@ class BootstrapWorker:
         else:
             # Unknown receipt commit propagates; do not mark failed or rerun
             # external work blindly. An expired lease is reclaimed by a worker.
-            self.personal.succeed(lease, result)
+            if self.personal.persisting(lease):
+                self.personal.succeed(lease, result)
         return True
 
     def _public(self) -> bool:
@@ -47,7 +48,8 @@ class BootstrapWorker:
         except Exception:
             self.public.fail(lease, "source_unavailable", True)
         else:
-            self.public.succeed(lease, result)
+            if self.public.persisting(lease):
+                self.public.succeed(lease, result)
         return True
 
     def run_once(self) -> bool:

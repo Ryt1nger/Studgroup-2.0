@@ -126,6 +126,22 @@ class PublicQueue:
         except SQLAlchemyError:
             raise DependencyUnavailable() from None
 
+    def persisting(self, lease: PublicLease, now: datetime | None = None) -> bool:
+        instant = now or datetime.now(UTC)
+        try:
+            with self.database.transaction() as session:
+                row = session.execute(text("""
+                    UPDATE studgroup_product.public_bootstrap_jobs
+                    SET stage='persisting',updated_at=:now
+                    WHERE group_id=:group AND status='running' AND lease_token=:token
+                      AND lease_until>:now AND attempts=:attempts
+                    RETURNING group_id
+                """), {"now": instant, "group": lease.task.group_id,
+                       "token": str(lease.token), "attempts": lease.attempts})
+                return row.scalar_one_or_none() is not None
+        except SQLAlchemyError:
+            raise DependencyUnavailable() from None
+
     def succeed(self, lease: PublicLease, result: PublicResult, now: datetime | None = None) -> bool:
         validate_public(result)
         now = now or datetime.now(UTC)

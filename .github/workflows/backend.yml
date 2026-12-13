@@ -47,6 +47,12 @@ jobs:
           apps/api/.venv/bin/python -m pip install --no-deps -r apps/api/requirements-dev.lock
           apps/api/.venv/bin/python -m pip install --no-build-isolation --no-deps -e 'apps/api[dev]' -e apps/worker
           apps/api/.venv/bin/python -m pip check
+      - name: Export candidate contract for review
+        run: |
+          python -m studgroup_api.export_openapi --output "$RUNNER_TEMP/generated-openapi.json"
+          echo GENERATED_OPENAPI_BEGIN
+          cat "$RUNNER_TEMP/generated-openapi.json"
+          echo GENERATED_OPENAPI_END
       - name: Lock coverage
         run: python apps/api/check_lock.py --dev
       - name: Ruff

@@ -185,7 +185,7 @@ class RegistrationRoute(APIRoute):
                         body.extend(chunk)
                 except ClientDisconnect:
                     raise RegistrationError(RegistrationCode.VALIDATION) from None
-                if self.path == "/registration/university-account" or self.path.startswith("/registration/telegram-connection"):
+                if self.path in {"/registration/university-account", "/registration/complete"} or self.path.startswith("/registration/telegram-connection"):
                     try:
                         json.loads(body, object_pairs_hook=unique_json_object)
                     except (ValueError, UnicodeError, RecursionError):

@@ -25,7 +25,13 @@ from studgroup_api.domain.telegram_connection import (
 )
 from studgroup_api.domain.university_account import ConsentStatus, view
 from studgroup_api.storage.bootstrap_pg import PublicQueue
-from studgroup_api.storage.bootstrap_ydb import TABLE, current_task, ensure_personal, job_view, task_from
+from studgroup_api.storage.bootstrap_ydb import (
+    TABLE,
+    current_task,
+    ensure_personal,
+    job_view,
+    task_from,
+)
 from studgroup_api.storage.telegram_connection_pg import PostgresTelegramGroups
 from studgroup_api.storage.telegram_connection_ydb import YdbTelegramTransaction
 from studgroup_api.storage.ydb import YdbStore
