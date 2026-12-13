@@ -118,7 +118,7 @@ function deferred() {
 }
 
 describe("university account API", () => {
-  it("reads exact synthetic documents and independent account statuses", async () => {
+  it("reads synthetic documents and separate statuses", async () => {
     const { api, fetcher } = setup();
     const mixed = { ...saved, access_consent_status: "required" };
     fetcher
@@ -161,7 +161,7 @@ describe("university account API", () => {
     }
   });
 
-  it("requires separate affirmative choices and exact document metadata", () => {
+  it("requires two separate document acceptances", () => {
     for (const purpose of Object.keys(choices)) {
       expect(() =>
         makeConsentAcceptances(documents, { ...choices, [purpose]: false }),
@@ -177,7 +177,7 @@ describe("university account API", () => {
     );
   });
 
-  it("saves with CAS and operation ID without retaining credentials", async () => {
+  it("saves with CAS and no credential retention", async () => {
     const { api, fetcher } = setup();
     fetcher.mockResolvedValueOnce(response(saved));
     const request = scope();
@@ -196,7 +196,7 @@ describe("university account API", () => {
     expect(operation).not.toHaveProperty("consents");
   });
 
-  it("rejects an incomplete or duplicate consent array before transport", async () => {
+  it("rejects invalid consent arrays before transport", async () => {
     const { api, fetcher } = setup();
     const request = scope();
     const operation = api.begin(request, "save", empty);
@@ -213,7 +213,7 @@ describe("university account API", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("deletes with quoted revision and operation headers, without a body", async () => {
+  it("deletes with revision and operation headers", async () => {
     const { api, fetcher } = setup();
     const request = scope();
     fetcher.mockResolvedValueOnce(response(removed));
@@ -228,17 +228,16 @@ describe("university account API", () => {
     expect(init?.body).toBeUndefined();
   });
 
-  it("treats a replay result as current status, not proof of original save", async () => {
+  it("treats replay as current status", async () => {
     const { api, fetcher } = setup();
     const request = scope();
     fetcher.mockResolvedValueOnce(response(removed));
     const operation = api.begin(request, "save", empty);
-    await expect(api.save(request, operation, payload())).resolves.toEqual(
-      removed,
-    );
+    const result = await api.save(request, operation, payload());
+    expect(result).toEqual(removed);
   });
 
-  it("rejects invalid status, unsafe revision, and secret response fields", async () => {
+  it("rejects unsafe or invalid response fields", async () => {
     const { api, fetcher } = setup();
     for (const invalid of [
       { ...empty, verification_status: "verified" },
@@ -253,7 +252,7 @@ describe("university account API", () => {
     }
   });
 
-  it("reconciles an uncertain save without a second mutation or password", async () => {
+  it("recovers uncertain save without resending secrets", async () => {
     const { api, fetcher } = setup();
     const request = scope();
     const operation = api.begin(request, "save", empty);
@@ -263,9 +262,9 @@ describe("university account API", () => {
       .mockResolvedValueOnce(
         response({ ...request.state, next_step: "bot_connection" }),
       );
-    await expect(api.save(request, operation, payload())).rejects.toMatchObject({
-      status: 503,
-    });
+    await expect(
+      api.save(request, operation, payload()),
+    ).rejects.toMatchObject({ status: 503 });
     await expect(api.recover(request, operation)).resolves.toMatchObject({
       account: saved,
       registration: { next_step: "bot_connection" },
@@ -294,7 +293,7 @@ describe("university account API", () => {
     });
   });
 
-  it("rejects an operation from another account or changed session", async () => {
+  it("rejects operation from another context", async () => {
     const { api, fetcher } = setup();
     const request = scope();
     const operation = api.begin(request, "save", empty);
@@ -312,18 +311,17 @@ describe("university account API", () => {
   it("rejects mismatched identity on recovery", async () => {
     const { api, fetcher } = setup();
     const request = scope();
+    const foreign = { ...request.state, user_id: sessionId };
     fetcher
       .mockResolvedValueOnce(response(saved))
-      .mockResolvedValueOnce(
-        response({ ...request.state, user_id: sessionId }),
-      );
+      .mockResolvedValueOnce(response(foreign));
     const operation = api.begin(request, "save", empty);
     await expect(api.recover(request, operation)).rejects.toMatchObject({
       status: 409,
     });
   });
 
-  it("discards late success and failure after invalidation or a newer read", async () => {
+  it("discards late successes and failures", async () => {
     const { api, fetcher } = setup();
     const request = scope();
     const late = deferred();

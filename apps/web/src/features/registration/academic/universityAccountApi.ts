@@ -26,7 +26,8 @@ const digestPattern = /^[a-f0-9]{64}$/;
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 function revisionValid(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  if (typeof value !== "number") return false;
+  return Number.isSafeInteger(value) && value >= 0;
 }
 
 function isConsentStatus(value: unknown): value is ConsentStatus {
@@ -290,11 +291,14 @@ export function createUniversityAccountApi(
     }
   }
 
-  function checkRevision(result: UniversityAccount, operation: AccountOperation) {
+  function checkRevision(
+    result: UniversityAccount,
+    operation: AccountOperation,
+  ) {
     if (
       result.revision < operation.expected_revision ||
-      (operation.action === "save" &&
-        result.revision === operation.expected_revision)
+      (result.revision === operation.expected_revision &&
+        (operation.action === "save" || result.credentials_status === "saved"))
     ) {
       throw new ApiFailure("invalid-response");
     }
