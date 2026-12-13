@@ -165,11 +165,36 @@ class AccountView:
     access_consent_status: ConsentStatus
 
 
+def current_consent(slot: ConsentSlot, doc: Document) -> ConsentStatus:
+    acceptance = slot.acceptance
+    if acceptance is None:
+        return slot.status
+    if acceptance.version != doc.version or acceptance.document_sha256 != doc.digest:
+        return ConsentStatus.REQUIRED
+    return ConsentStatus.ACCEPTED
+
+
+def validate_owner(state: AccountState, context: AuthorizedContext) -> None:
+    for slot in (state.storage, state.access):
+        acceptance = slot.acceptance
+        if acceptance is not None and (
+            acceptance.user_id != context.user_id
+            or acceptance.institution_id != context.institution_id
+        ):
+            raise AccountError("account_invariant")
+
+
 def view(state: AccountState) -> AccountView:
+    storage = current_consent(state.storage, DOCUMENTS[0])
+    access = current_consent(state.access, DOCUMENTS[1])
+    verified = (
+        state.verified_revision is not None
+        and storage == access == ConsentStatus.ACCEPTED
+    )
     return AccountView(
         "saved" if state.saved else "not_saved",
-        "verified" if state.verified_revision is not None else "not_verified",
-        state.revision, state.storage.status, state.access.status,
+        "verified" if verified else "not_verified",
+        state.revision, storage, access,
     )
 
 
