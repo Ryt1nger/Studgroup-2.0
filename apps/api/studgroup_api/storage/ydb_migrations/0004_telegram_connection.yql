@@ -55,5 +55,6 @@ CREATE TABLE IF NOT EXISTS telegram_connection_start_events (
 CREATE TABLE IF NOT EXISTS telegram_pending_change_events (
     chat_id Int64 NOT NULL,
     operation_id Utf8 NOT NULL,
+    installation Utf8,
     PRIMARY KEY (chat_id, operation_id)
 );

@@ -164,6 +164,13 @@ class EventReceipt:
 
 
 @dataclass(frozen=True)
+class PendingChange:
+    chat_id: int
+    operation_id: UUID
+    installation: Installation | None
+
+
+@dataclass(frozen=True)
 class ConnectionView:
     group_id: UUID
     mode: str

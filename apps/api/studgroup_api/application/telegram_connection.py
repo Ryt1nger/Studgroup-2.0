@@ -22,6 +22,7 @@ from studgroup_api.domain.telegram_connection import (
     Installation,
     Issued,
     Member,
+    PendingChange,
     Selection,
     StartEvent,
     StartReceipt,
@@ -45,7 +46,9 @@ class PersonalTransaction(Protocol):
     def put_evidence(self, evidence: Evidence) -> None: ...
     def start_receipt(self, namespace: str, update_id: int) -> StartReceipt | None: ...
     def put_start_receipt(self, namespace: str, update_id: int, receipt: StartReceipt) -> None: ...
-    def has_pending_change(self, chat_id: int) -> bool: ...
+    def pending_changes(self, chat_id: int) -> list[PendingChange]: ...
+    def put_pending_change(self, change: PendingChange) -> None: ...
+    def clear_pending_change(self, change: PendingChange) -> None: ...
     def event(self, namespace: str, update_id: int) -> EventReceipt | None: ...
     def put_event(self, namespace: str, update_id: int, receipt: EventReceipt) -> None: ...
 
@@ -133,6 +136,7 @@ class TelegramConnectionService:
         s = tx.selection(session_id)
         require(s.session_id == session_id, ConnectionCode.CONTEXT)
         require(self.clock() < s.session_expires_at, ConnectionCode.SESSION)
+        require(s.revision > 0 and 0 < s.telegram_user_id < (1 << 52), ConnectionCode.DEPENDENCY)
         require(s.enrollment_verified and s.prerequisite_verified, ConnectionCode.GROUP_REQUIRED)
         return s
 
@@ -155,15 +159,17 @@ class TelegramConnectionService:
                 own = owns(a, s)
                 return ConnectionView(
                     s.group_id, "install" if own else "verify", "pending",
-                    a.candidate_id if own else None,
+                    None,
                 )
             if binding:
                 verified = (
                     e is not None and e.selection_revision == s.revision
                     and e.binding_revision == binding.revision and e.epoch == binding.epoch
                     and self.clock() < e.expires_at and binding.installation == Installation.ACTIVE
-                    and not tx.has_pending_change(binding.chat_id)
+                    and not tx.pending_changes(binding.chat_id)
                 )
+                if tx.pending_changes(binding.chat_id):
+                    return ConnectionView(s.group_id, "verify", "pending")
                 status = "verified" if verified else {
                     Installation.ACTIVE: "not_started",
                     Installation.REMOVED: "bot_missing",
@@ -188,14 +194,17 @@ class TelegramConnectionService:
         # Read-only result, never authorization. Re-read shared snapshot to
         # reject a concurrently invalidated positive observation.
         result = self.personal.run(read)
-        if result.status == "verified" and self.groups.binding(s.group_id) != binding:
-            raise ConnectionError(ConnectionCode.PENDING)
+        if result.status == "verified":
+            if self.groups.binding(s.group_id) != binding or self.personal.run(
+                lambda tx: bool(tx.pending_changes(binding.chat_id if binding else 0))
+            ):
+                raise ConnectionError(ConnectionCode.PENDING)
         return result
 
     def issue(self, session_id: UUID) -> Issued:
         s = self._get(session_id)
-        require(s.installer_entitled, ConnectionCode.NOT_ENTITLED)
         require(self.groups.binding(s.group_id) is None, ConnectionCode.ALREADY_LINKED)
+        require(s.installer_entitled, ConnectionCode.NOT_ENTITLED)
         token = self.token_factory()
         require(bool(TOKEN_PATTERN.fullmatch(token)), ConnectionCode.DEPENDENCY)
         digest = digest_token(token)
@@ -255,6 +264,8 @@ class TelegramConnectionService:
                 current.installer_entitled and owns(a, current)
                 and current.telegram_user_id == event.actor_id
             ):
+                return False
+            if tx.event(event.namespace, event.update_id) is not None:
                 return False
             receipt = tx.start_receipt(event.namespace, event.update_id)
             if receipt is not None:
@@ -320,8 +331,7 @@ class TelegramConnectionService:
         if a.chat_id is None:
             raise ConnectionError(ConnectionCode.CANDIDATE_INVALID)
         if a.phase != AttemptPhase.PENDING:
-            require(not self.personal.run(lambda tx: tx.has_pending_change(a.chat_id or 0)),
-                    ConnectionCode.PENDING)
+            self._drain_changes(a.chat_id)
             epoch = self.groups.epoch(a.chat_id)
             observed_at = self.clock()
             self._check(a.chat_id, s.telegram_user_id, installer=True)
@@ -335,7 +345,7 @@ class TelegramConnectionService:
                 require(old == a, ConnectionCode.CANDIDATE_INVALID)
                 require(self.clock() < a.expires_at, ConnectionCode.EXPIRED)
                 require(self.clock() < observed_at + EVIDENCE_TTL, ConnectionCode.EXPIRED)
-                require(a.chat_id is not None and not tx.has_pending_change(a.chat_id),
+                require(a.chat_id is not None and not tx.pending_changes(a.chat_id),
                         ConnectionCode.PENDING)
                 pending = replace(
                     a, phase=AttemptPhase.PENDING, operation_id=operation_id,
@@ -357,6 +367,7 @@ class TelegramConnectionService:
         """
         if a.chat_id is None or a.operation_id is None or a.epoch is None or a.observed_at is None:
             raise ConnectionError(ConnectionCode.DEPENDENCY)
+        self._drain_changes(a.chat_id)
         try:
             self.groups.bind(
                 a.group_id, a.chat_id, a.operation_id, a.epoch,
@@ -391,8 +402,10 @@ class TelegramConnectionService:
         binding = self.groups.binding(s.group_id)
         if binding is None:
             raise ConnectionError(ConnectionCode.LOST)
-        require(not self.personal.run(lambda tx: tx.has_pending_change(binding.chat_id)),
-                ConnectionCode.PENDING)
+        self._drain_changes(binding.chat_id)
+        binding = self.groups.binding(s.group_id)
+        if binding is None:
+            raise ConnectionError(ConnectionCode.LOST)
         observed_at = self.clock()
         try:
             self._check(binding.chat_id, s.telegram_user_id, installer=False)
@@ -404,7 +417,9 @@ class TelegramConnectionService:
                 ConnectionCode.RIGHTS: Installation.INSUFFICIENT,
                 ConnectionCode.DEPENDENCY: Installation.LOST,
             }.get(exc.code)
-            self.groups.invalidate(binding.chat_id, uuid4(), installation)
+            change = PendingChange(binding.chat_id, uuid4(), installation)
+            self.personal.run(lambda tx: tx.put_pending_change(change))
+            self._apply_change(change)
             raise
         require(self.clock() < observed_at + EVIDENCE_TTL, ConnectionCode.EXPIRED)
         # CAS rechecks epoch even if installation was already active.
@@ -413,7 +428,7 @@ class TelegramConnectionService:
         def record(tx: PersonalTransaction) -> None:
             self._current(tx, s)
             require(self.clock() < observed_at + EVIDENCE_TTL, ConnectionCode.EXPIRED)
-            require(not tx.has_pending_change(current.chat_id), ConnectionCode.PENDING)
+            require(not tx.pending_changes(current.chat_id), ConnectionCode.PENDING)
             tx.put_evidence(Evidence(
                 s.user_id, s.group_id, s.revision, current.revision, current.epoch,
                 observed_at, observed_at + EVIDENCE_TTL,
@@ -423,27 +438,46 @@ class TelegramConnectionService:
         require(result.status == "verified", ConnectionCode.PENDING)
         return result
 
+    def _apply_change(self, change: PendingChange) -> None:
+        self.groups.invalidate(change.chat_id, change.operation_id, change.installation)
+        self.personal.run(lambda tx: tx.clear_pending_change(change))
+
+    def _drain_changes(self, chat_id: int) -> None:
+        changes = self.personal.run(lambda tx: tx.pending_changes(chat_id))
+        # Bounded recovery; leave excess work durable for a later request.
+        for change in changes[:16]:
+            self._apply_change(change)
+        require(not self.personal.run(lambda tx: tx.pending_changes(chat_id)), ConnectionCode.PENDING)
+
     def changed(self, event: ChangeEvent) -> None:
         self._gate()
         require(event.namespace == self.namespace and event.update_id >= 0, ConnectionCode.DEPENDENCY)
         require(-(1 << 52) < event.chat_id < 0, ConnectionCode.DEPENDENCY)
         def reserve(tx: PersonalTransaction) -> EventReceipt:
             receipt = tx.event(event.namespace, event.update_id)
+            require(tx.start_receipt(event.namespace, event.update_id) is None,
+                    ConnectionCode.DEPENDENCY)
             if receipt:
                 require(
                     receipt.chat_id == event.chat_id and receipt.bot_changed == event.bot_changed,
                     ConnectionCode.DEPENDENCY,
                 )
-                return receipt
-            receipt = EventReceipt(uuid4(), event.chat_id, event.bot_changed)
-            tx.put_event(event.namespace, event.update_id, receipt)
+            else:
+                receipt = EventReceipt(uuid4(), event.chat_id, event.bot_changed)
+                tx.put_event(event.namespace, event.update_id, receipt)
+            if not receipt.applied:
+                tx.put_pending_change(PendingChange(
+                    receipt.chat_id, receipt.operation_id,
+                    Installation.LOST if receipt.bot_changed else None,
+                ))
             return receipt
         receipt = self.personal.run(reserve)
         if receipt.applied:
             return
-        self.groups.invalidate(
-            event.chat_id, receipt.operation_id, Installation.LOST if event.bot_changed else None,
-        )
+        self._apply_change(PendingChange(
+            receipt.chat_id, receipt.operation_id,
+            Installation.LOST if receipt.bot_changed else None,
+        ))
         def done(tx: PersonalTransaction) -> None:
             current = tx.event(event.namespace, event.update_id)
             require(current is not None and current.operation_id == receipt.operation_id,
