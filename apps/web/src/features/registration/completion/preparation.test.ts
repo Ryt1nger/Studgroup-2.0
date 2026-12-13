@@ -69,7 +69,10 @@ describe("preparation projection", () => {
     const view = decodePreparation({
       ...eligible,
       can_complete: false,
-      blockers: ["university_verification_required", "personal_evidence_changed"],
+      blockers: [
+        "university_verification_required",
+        "personal_evidence_changed",
+      ],
     });
     expect(view.rows.lk).toBe("pending");
     expect(view.rows.performance).toBe("pending");
