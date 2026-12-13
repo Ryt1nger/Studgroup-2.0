@@ -6,7 +6,7 @@ in this slice is an explicitly injected synthetic assertion, denied by default.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from hashlib import sha256
 from uuid import UUID
 
 from studgroup_api.application.telegram_connection import (
@@ -15,9 +15,10 @@ from studgroup_api.application.telegram_connection import (
     TelegramPort,
     require,
 )
-from studgroup_api.domain.registration import AuthSession
+from studgroup_api.domain.registration import AcademicGroupSelection, AuthSession
 from studgroup_api.domain.registration_store import RegistrationRepository
 from studgroup_api.domain.telegram_connection import ConnectionCode, ConnectionError, Selection
+from studgroup_api.domain.university_account import ConsentStatus, view
 from studgroup_api.storage.telegram_connection_ydb import (
     YdbTelegramPersonalStore,
     validated_native,
@@ -26,24 +27,10 @@ from studgroup_api.storage.ydb import YdbStore
 from studgroup_api.storage.ydb_repository import YdbRepository, telegram_id
 
 
-class GroupReference(Protocol):
-    @property
-    def id(self) -> UUID: ...
-
-
-class GroupSelection(Protocol):
-    @property
-    def group(self) -> GroupReference: ...
-    @property
-    def version(self) -> int: ...
-
-
-# Exactly Agent 04's require_active_group(repo, token, context) contract,
-# typed structurally to compile on the pinned base before PR #14 is integrated.
 RequireActiveGroup = Callable[
-    [RegistrationRepository, str | None, str | None], tuple[AuthSession, GroupSelection]
+    [RegistrationRepository, str | None, str | None], tuple[AuthSession, AcademicGroupSelection]
 ]
-GetGroupSelection = Callable[[YdbRepository, UUID], GroupSelection | None]
+GetGroupSelection = Callable[[YdbRepository, UUID], AcademicGroupSelection | None]
 
 
 @dataclass(frozen=True)
@@ -65,11 +52,45 @@ def deny_enrollment(
     return SyntheticEnrollment(False, False, False, "")
 
 
+def current_prerequisites(
+    repo: YdbRepository, user_id: UUID, group_id: UUID, version: int,
+) -> SyntheticEnrollment:
+    """Read trusted test-only evidence tied to exact current account/consent versions."""
+    account = repo.university_account_state(user_id, "ranepa")
+    account_view = view(account)
+    require(account_view.storage_consent_status == ConsentStatus.ACCEPTED
+            and account_view.access_consent_status == ConsentStatus.ACCEPTED,
+            ConnectionCode.CONSENTS_REQUIRED)
+    require(account.saved, ConnectionCode.LK_REQUIRED)
+    rows = repo.select("telegram_synthetic_prerequisites", {
+        "user_id": str(user_id), "group_id": str(group_id),
+    })
+    require(len(rows) <= 1, ConnectionCode.DEPENDENCY)
+    if not rows:
+        raise ConnectionError(ConnectionCode.LK_REQUIRED)
+    proof = rows[0]
+    require(proof["account_revision"] == account.revision
+            and bool(proof["verification_revision"]), ConnectionCode.LK_REQUIRED)
+    require(proof["selection_revision"] == version
+            and bool(proof["enrollment_revision"]), ConnectionCode.ENROLLMENT_REQUIRED)
+    storage, access = account.storage.acceptance, account.access.acceptance
+    if storage is None or access is None:
+        raise ConnectionError(ConnectionCode.CONSENTS_REQUIRED)
+    # No credentials, ciphertext, cookies or secret identifiers in this digest.
+    revision = sha256("|".join((str(account.revision), str(version),
+        str(storage.event_id), storage.version, storage.document_sha256,
+        str(access.event_id), access.version, access.document_sha256,
+        str(proof["verification_revision"]), str(proof["enrollment_revision"]),
+    )).encode()).hexdigest()
+    require(type(proof["installer_entitled"]) is bool, ConnectionCode.DEPENDENCY)
+    return SyntheticEnrollment(True, True, proof["installer_entitled"], revision)
+
+
 class SyntheticConnectionBoundary:
     def __init__(
         self, store: YdbStore, groups: GroupStore, telegram: TelegramPort,
         require_active_group: RequireActiveGroup, get_group_selection: GetGroupSelection,
-        clock: Callable[[], datetime], *, enrollment: EnrollmentProvider = deny_enrollment,
+        clock: Callable[[], datetime], *, enrollment: EnrollmentProvider = current_prerequisites,
         enabled: bool = False, namespace: str = "synthetic",
         token_factory: Callable[[], str] | None = None,
     ) -> None:
@@ -85,11 +106,12 @@ class SyntheticConnectionBoundary:
         self.token_factory = token_factory
 
     def _selection(
-        self, repo: YdbRepository, auth: AuthSession, group: GroupSelection,
+        self, repo: YdbRepository, auth: AuthSession, group: AcademicGroupSelection,
     ) -> Selection:
         require(self.enabled, ConnectionCode.DEPENDENCY)
         require(auth.scope == "registration" and auth.revoked_at is None
                 and self.clock() < auth.expires_at, ConnectionCode.SESSION)
+        require(group.group.institution_id == "ranepa", ConnectionCode.GROUP_REQUIRED)
         user, _ = repo.identity(auth.user_id)
         proof = self.enrollment(repo, auth.user_id, group.group.id, group.version)
         return Selection(

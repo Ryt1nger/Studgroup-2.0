@@ -36,8 +36,8 @@ from studgroup_api.storage.ydb_repository import (
     YdbRepository,
     digest,
     timestamp,
-    uuid_value,
     telegram_id,
+    uuid_value,
 )
 
 T = TypeVar("T")

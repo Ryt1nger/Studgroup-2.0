@@ -7,9 +7,9 @@ from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import Result
-from sqlalchemy.sql import TextClause
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import TextClause
 
 from studgroup_api.application.telegram_connection import require
 from studgroup_api.application.telegram_connection_budget import check_budget, remaining_seconds

@@ -62,8 +62,14 @@ def main() -> None:
         # Partial unrecorded v3 DDL must resume without modifying v1/v2 history.
         store.create_table("university_account_state")
         must_fail(store.check)
+        store.migrate(through=3)
+        assert store.run_native(store.read_version) == 3
+        v3 = store.run_native(lambda repo: repo.one("schema_migrations", 3))
+        store.create_table("telegram_connection_attempts")
+        must_fail(store.check)
         store.migrate()
         assert store.run_native(store.read_version) == VERSION
+        assert store.run_native(lambda repo: repo.one("schema_migrations", 3)) == v3
         assert store.run_native(lambda repo: repo.one("schema_migrations", 2)) == v2
         assert store.run_native(lambda repo: repo.one("schema_migrations", 1)) == original
         assert store.run_native(lambda repo: repo.get_group_selection(UUID(legacy_id))) is None
@@ -82,7 +88,7 @@ def main() -> None:
             # Test-owned empty table only; explicit repair of this injected fault.
             store.create_table("registration_academic_groups")
         store.check()
-        print("YDB v1->v2->v3, immutable checksum, partial DDL recovery and recorded missing table: PASS")
+        print("YDB v1->v2->v3->v4, immutable checksum, partial DDL recovery and recorded missing table: PASS")
     finally:
         store.close()
 

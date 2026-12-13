@@ -3,8 +3,10 @@ from alembic import context
 from studgroup_api.config import Settings
 from studgroup_api.storage.academic_group_models import SCHEMA
 from studgroup_api.storage.database import Base, Database
+from studgroup_api.storage.telegram_connection_models import telegram_group_connections
 
 target_metadata = Base.metadata
+assert telegram_group_connections.metadata is target_metadata
 
 
 def include_name(name, type_, parent_names):

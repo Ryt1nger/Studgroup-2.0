@@ -1,4 +1,4 @@
-"""Approved feature routes; not mounted until shared integration by Agent 00."""
+"""Test-gated feature routes; only internal synthetic evidence is accepted."""
 from collections.abc import Callable
 from datetime import datetime
 from typing import Literal, cast

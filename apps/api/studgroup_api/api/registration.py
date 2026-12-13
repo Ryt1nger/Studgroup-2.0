@@ -32,6 +32,8 @@ REGISTRATION_PATHS = frozenset({
     "/auth/telegram", "/registration/state", "/registration/profile", "/auth/session",
     "/registration/institutions", "/registration/academic-group",
     "/registration/university-account", "/registration/university-account/consent",
+    "/registration/telegram-connection", "/registration/telegram-connection/attempt",
+    "/registration/telegram-connection/confirm", "/registration/telegram-connection/verify",
 })
 
 ERRORS: dict[RegistrationCode, tuple[int, str]] = {
@@ -161,7 +163,7 @@ class RegistrationRoute(APIRoute):
                         body.extend(chunk)
                 except ClientDisconnect:
                     raise RegistrationError(RegistrationCode.VALIDATION) from None
-                if self.path == "/registration/university-account":
+                if self.path == "/registration/university-account" or self.path.startswith("/registration/telegram-connection"):
                     try:
                         json.loads(body, object_pairs_hook=unique_json_object)
                     except (ValueError, UnicodeError, RecursionError):
@@ -177,7 +179,7 @@ class RegistrationRoute(APIRoute):
                     return await request.receive()
 
                 return await original(Request(request.scope, receive=receive))
-            if request.method == "DELETE" and self.path == "/registration/university-account":
+            if request.method == "DELETE" and self.path in {"/registration/university-account", "/registration/telegram-connection/attempt"}:
                 try:
                     async for chunk in request.stream():
                         if chunk:

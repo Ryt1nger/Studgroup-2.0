@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import Scope
 
+from studgroup_api.adapters.synthetic_telegram_connection import SyntheticTelegram
 from studgroup_api.adapters.university_account_crypto import EnvelopeCipher, SyntheticKeyProvider
 from studgroup_api.api.academic_group import router as academic_group_router
 from studgroup_api.api.errors import error_response, request_id
@@ -19,13 +21,18 @@ from studgroup_api.api.registration import (
 )
 from studgroup_api.api.registration import router as registration_router
 from studgroup_api.api.routes import router
+from studgroup_api.api.telegram_connection import router as telegram_connection_router
 from studgroup_api.api.university_account import router as university_account_router
+from studgroup_api.application.registration import RegistrationService
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import RegistrationError
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.database import Database
+from studgroup_api.storage.telegram_connection_pg import PostgresTelegramGroups
 from studgroup_api.storage.ydb import YdbStore
+from studgroup_api.storage.ydb_repository import YdbRepository
+from studgroup_api.telegram_connection_boundary import SyntheticConnectionBoundary
 
 
 def application_path(scope: Scope) -> str:
@@ -69,6 +76,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled
             else None
         )
+        app.state.telegram_connection_factory = None
+        key = resolved_settings.registration_test_signing_key
+        if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled and key is not None:
+            registration = RegistrationService(user_store, key.get_secret_value())
+            def clock() -> datetime:
+                return datetime.now(UTC)
+            telegram = SyntheticTelegram()
+            boundary = SyntheticConnectionBoundary(
+                user_store, PostgresTelegramGroups(database, clock), telegram,
+                registration.require_active_group, YdbRepository.get_group_selection,
+                clock, enabled=True,
+            )
+            app.state.telegram_connection_boundary = boundary
+            app.state.synthetic_telegram = telegram
+            app.state.telegram_connection_factory = boundary.for_request
         emit_event("api.started")
         try:
             yield
@@ -88,6 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(registration_router)
     app.include_router(academic_group_router)
     app.include_router(university_account_router)
+    app.include_router(telegram_connection_router)
 
     @app.exception_handler(RegistrationError)
     async def registration_failure(request: Request, exc: RegistrationError) -> JSONResponse:
