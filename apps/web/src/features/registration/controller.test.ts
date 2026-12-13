@@ -101,7 +101,6 @@ function setup() {
     recover: vi.fn(),
     invalidate: vi.fn(),
   };
-  const catalog = { institutions: [{ id: "ranepa", name: "РАНХиГС" }] };
   const academic = {
     loadGroup: vi.fn(
       async ({ state: registration }: { state: RegistrationState }) => ({
@@ -355,6 +354,8 @@ it("closed catalog never exposes a hardcoded selection", async () => {
   expect(publish).toHaveBeenLastCalledWith(
     expect.objectContaining({ kind: "group", catalog: { institutions: [] } }),
   );
+  await controller.saveGroup({ institution_id: "ranepa", group_code: "DEMO" });
+  expect(academic.saveGroup).not.toHaveBeenCalled();
   controller.dispose();
 });
 

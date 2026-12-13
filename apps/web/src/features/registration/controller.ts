@@ -366,9 +366,7 @@ export function createRegistrationController(
         );
         if (!current(request)) return;
         connection = result;
-        if (result.status === "verified" && result.action === "none") {
-          publishCompletion(connectionView(result));
-        } else publishCompletion(connectionView(result));
+        publishCompletion(connectionView(result));
       } catch (error) {
         if (!current(request)) return;
         if (sessionFailure(error)) failed(error, request, state);
@@ -521,7 +519,8 @@ export function createRegistrationController(
         active ||
         !confirmed ||
         view.kind !== "group" ||
-        confirmed.next_step !== "academic_group"
+        confirmed.next_step !== "academic_group" ||
+        !view.catalog?.institutions.some((item) => item.id === input.institution_id)
       )
         return;
       const prior = confirmed;

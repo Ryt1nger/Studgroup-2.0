@@ -52,8 +52,8 @@ jobs:
             for(const file of walk(root).filter(x=>x.endsWith('.map'))) {
               const m=JSON.parse(fs.readFileSync(file,'utf8'));
               (m.sourcesContent??[]).forEach((source,i)=>{
-                if(!source || !/sessionStorage|setStorageValue|saveLaunchParams/.test(source))return;
-                const lines=source.split('\n').filter(l=>/sessionStorage|setStorageValue|saveLaunchParams|STORAGE_KEY|storageKey/.test(l));
+                if(!source || !/sessionStorage|setStorageValue|saveLaunchParams|createComponentStorage/.test(source))return;
+                const lines=source.split('\n').filter(l=>/sessionStorage|setStorageValue|saveLaunchParams|STORAGE_KEY|storageKey|formatKey|tapps\/|createComponentStorage/.test(l));
                 if(lines.length)process.stdout.write('SG_SDK '+JSON.stringify([pkg,m.sources[i],lines])+'\n');
               });
             }
@@ -82,6 +82,7 @@ jobs:
       - run: npm run build
       - run: node scripts/check-production.mjs dist
       - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:integration -- --grep "Telegram SDK"
       - run: npm run test:e2e
       - run: npm run test:integration -- --grep "Registration UI"
       - uses: actions/upload-artifact@v4
