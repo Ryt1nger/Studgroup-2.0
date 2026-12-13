@@ -1,0 +1,298 @@
+import re
+from collections.abc import Callable, Coroutine
+from datetime import datetime
+from typing import Any, Literal, cast
+from uuid import UUID
+
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.requests import ClientDisconnect
+from starlette.types import Message
+
+from studgroup_api.api.errors import error_response
+from studgroup_api.api.schemas import ErrorResponse, HealthResponse
+from studgroup_api.application.registration import RegistrationService
+from studgroup_api.config import Settings
+from studgroup_api.domain.registration import (
+    SESSION_LIFETIME_SECONDS,
+    RegistrationCode,
+    RegistrationError,
+    RegistrationState,
+    RegistrationStep,
+)
+from studgroup_api.domain.registration_store import RegistrationStore
+
+COOKIE = "__Host-sg_registration"
+CONTEXT_HEADER = "X-Registration-Session-ID"
+BODY_LIMIT = 32768
+REGISTRATION_PATHS = frozenset({
+    "/auth/telegram", "/registration/state", "/registration/profile", "/auth/session",
+})
+
+ERRORS: dict[RegistrationCode, tuple[int, str]] = {
+    RegistrationCode.INVALID_PROOF: (401, "Invalid Telegram launch proof"),
+    RegistrationCode.EXPIRED_PROOF: (401, "Telegram launch proof expired"),
+    RegistrationCode.REPLAY: (409, "Telegram launch proof already consumed"),
+    RegistrationCode.INVALID_SESSION: (401, "Session is invalid or expired"),
+    RegistrationCode.CONTEXT_MISMATCH: (409, "Registration session context mismatch"),
+    RegistrationCode.CONSENT_REQUIRED: (403, "Explicit test consent required"),
+    RegistrationCode.ORIGIN_NOT_ALLOWED: (403, "Request origin not allowed"),
+    RegistrationCode.TOO_LARGE: (413, "Request body too large"),
+    RegistrationCode.UNSUPPORTED_MEDIA: (415, "JSON content type required"),
+    RegistrationCode.VALIDATION: (422, "Invalid request"),
+    RegistrationCode.DISABLED: (503, "Registration is disabled"),
+}
+
+
+def registration_error_response(request: Request, exc: RegistrationError) -> JSONResponse:
+    status, message = ERRORS[exc.code]
+    return error_response(request, status, exc.code.value, message)
+
+
+class TestConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: str = Field(min_length=1, max_length=64)
+    accepted: bool
+
+
+class TelegramAuthRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    init_data: str = Field(min_length=1, max_length=16384)
+    test_consent: TestConsent
+
+
+class SaveProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    display_name: str = Field(min_length=1, max_length=256)
+
+
+class RegistrationStateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: UUID
+    registration_session_id: UUID
+    display_name: str | None = Field(min_length=1, max_length=80)
+    next_step: RegistrationStep
+    registration_complete: Literal[False]
+    access_scope: Literal["registration"]
+    session_expires_at: datetime
+
+
+def dto(state: RegistrationState) -> RegistrationStateResponse:
+    return RegistrationStateResponse(
+        user_id=state.user_id,
+        registration_session_id=state.registration_session_id,
+        display_name=state.display_name,
+        next_step=state.next_step,
+        registration_complete=False,
+        access_scope="registration",
+        session_expires_at=state.session_expires_at,
+    )
+
+
+def gate(request: Request) -> Settings:
+    settings = cast(Settings, request.app.state.settings)
+    if (
+        settings.environment != "test"
+        or not settings.registration_test_enabled
+        or settings.registration_test_signing_key is None
+    ):
+        raise RegistrationError(RegistrationCode.DISABLED)
+    return settings
+
+
+class RegistrationRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        original = super().get_route_handler()
+
+        async def handler(request: Request) -> Response:
+            settings = gate(request)
+            if f"{request.url.scheme}://{request.url.netloc}" != settings.registration_test_origin or (
+                request.method != "GET"
+                and request.headers.getlist("origin") != [settings.registration_test_origin]
+            ):
+                raise RegistrationError(RegistrationCode.ORIGIN_NOT_ALLOWED)
+            if request.url.query:
+                raise RegistrationError(RegistrationCode.VALIDATION)
+            if request.method in {"POST", "PUT"}:
+                content_types = request.headers.getlist("content-type")
+                if len(content_types) != 1 or (
+                    content_types[0].split(";", 1)[0].strip().lower() != "application/json"
+                ):
+                    raise RegistrationError(RegistrationCode.UNSUPPORTED_MEDIA)
+                body = bytearray()
+                try:
+                    async for chunk in request.stream():
+                        if len(body) + len(chunk) > BODY_LIMIT:
+                            raise RegistrationError(RegistrationCode.TOO_LARGE)
+                        body.extend(chunk)
+                except ClientDisconnect:
+                    raise RegistrationError(RegistrationCode.VALIDATION) from None
+                # Replay only the bounded body into FastAPI's standard strict DTO parser.
+                delivered = False
+
+                async def receive() -> Message:
+                    nonlocal delivered
+                    if not delivered:
+                        delivered = True
+                        return {"type": "http.request", "body": bytes(body), "more_body": False}
+                    return await request.receive()
+
+                return await original(Request(request.scope, receive=receive))
+            return await original(request)
+
+        return handler
+
+
+def service(request: Request) -> RegistrationService:
+    settings = gate(request)
+    key = settings.registration_test_signing_key
+    if key is None:
+        raise RegistrationError(RegistrationCode.DISABLED)
+    return RegistrationService(cast(RegistrationStore, request.app.state.registration_store), key.get_secret_value())
+
+
+def cookie_token(request: Request) -> str | None:
+    # Do not let duplicate cookie names silently select another session.
+    tokens: list[str] = []
+    for header in request.headers.getlist("cookie"):
+        for part in header.split(";"):
+            name, sep, value = part.strip().partition("=")
+            if sep and name == COOKIE:
+                tokens.append(value)
+    if len(tokens) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{43}", tokens[0]):
+        return None
+    return tokens[0]
+
+
+def context_id(request: Request) -> str | None:
+    values = request.headers.getlist(CONTEXT_HEADER)
+    if not values:
+        return None
+    return values[0] if len(values) == 1 else ""
+
+
+def set_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        COOKIE, token, max_age=SESSION_LIFETIME_SECONDS,
+        secure=True, httponly=True, samesite="lax", path="/",
+    )
+
+
+def clear_cookie(response: Response) -> None:
+    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="lax", path="/")
+
+
+def responses(*codes: int) -> dict[int | str, dict[str, Any]]:
+    result: dict[int | str, dict[str, Any]] = {
+        status: {
+            "model": ErrorResponse,
+            "description": {
+                401: "Invalid or expired identity/session",
+                403: "Origin or synthetic consent rejected",
+                409: "Proof replay or session context mismatch",
+                413: "Request body too large",
+                415: "JSON content type required",
+                422: "Invalid request",
+                503: "Registration disabled or database unavailable",
+                500: "Internal server error",
+            }[status],
+        }
+        for status in codes
+    }
+    for value in result.values():
+        value["headers"] = {
+            "X-Request-ID": {"schema": {"type": "string", "format": "uuid"}},
+            "Cache-Control": {"schema": {"type": "string", "const": "no-store"}},
+        }
+    return result
+
+
+def success(cookie: bool = False) -> dict[str, Any]:
+    headers: dict[str, Any] = {
+        "X-Request-ID": {"schema": {"type": "string", "format": "uuid"}},
+        "Cache-Control": {"schema": {"type": "string", "const": "no-store"}},
+    }
+    if cookie:
+        headers["Set-Cookie"] = {
+            "schema": {"type": "string"},
+            "description": "Secure HttpOnly registration cookie; only on issuance or matched logout.",
+        }
+    return {"headers": headers}
+
+
+def context_schema(required: bool, auth: bool = False, logout: bool = False) -> dict[str, Any]:
+    description = (
+        "Optional prior instance context; supplied context must match a known cookie."
+        if auth else
+        "Required with a known cookie. Missing, malformed, duplicate or mismatch: 409."
+    )
+    return {
+        "parameters": [{
+            "name": CONTEXT_HEADER, "in": "header", "required": required,
+            "description": description, "schema": {"type": "string", "format": "uuid"},
+        }],
+        # Explicit security is documented on the generated operation; the
+        # service performs authoritative cookie + context validation itself.
+        "security": [] if auth else (
+            [{}, {"RegistrationCookie": []}] if logout else [{"RegistrationCookie": []}]
+        ),
+    }
+
+
+router = APIRouter(route_class=RegistrationRoute)
+
+
+@router.post(
+    "/auth/telegram", response_model=RegistrationStateResponse,
+    operation_id="authenticateTelegram",
+    responses={200: success(cookie=True), **responses(401, 403, 409, 413, 415, 422, 503, 500)},
+    openapi_extra=context_schema(False, auth=True),
+)
+def authenticate_telegram(
+    request: Request, response: Response, body: TelegramAuthRequest
+) -> RegistrationStateResponse:
+    state, token = service(request).authenticate(
+        body.init_data, body.test_consent.version, body.test_consent.accepted,
+        cookie_token(request), context_id(request),
+    )
+    if token is not None:
+        set_cookie(response, token)
+    return dto(state)
+
+
+@router.get(
+    "/registration/state", response_model=RegistrationStateResponse,
+    operation_id="getRegistrationState",
+    responses={200: success(), **responses(401, 403, 409, 422, 503, 500)},
+    openapi_extra=context_schema(True),
+)
+def get_registration_state(request: Request) -> RegistrationStateResponse:
+    return dto(service(request).state(cookie_token(request), context_id(request)))
+
+
+@router.put(
+    "/registration/profile", response_model=RegistrationStateResponse,
+    operation_id="saveRegistrationProfile",
+    responses={200: success(), **responses(401, 403, 409, 413, 415, 422, 503, 500)},
+    openapi_extra=context_schema(True),
+)
+def save_registration_profile(
+    request: Request, body: SaveProfileRequest
+) -> RegistrationStateResponse:
+    return dto(service(request).save_profile(
+        cookie_token(request), context_id(request), body.display_name
+    ))
+
+
+@router.delete(
+    "/auth/session", response_model=HealthResponse,
+    operation_id="revokeRegistrationSession",
+    responses={200: success(cookie=True), **responses(403, 409, 422, 503, 500)},
+    openapi_extra=context_schema(False, logout=True),
+)
+def revoke_registration_session(request: Request, response: Response) -> HealthResponse:
+    if service(request).revoke(cookie_token(request), context_id(request)):
+        clear_cookie(response)
+    return HealthResponse(status="ok")

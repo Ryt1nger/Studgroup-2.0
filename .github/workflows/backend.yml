@@ -15,7 +15,7 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -33,6 +33,8 @@ jobs:
     env:
       SG_ENVIRONMENT: test
       SG_DATABASE_URL: postgresql+psycopg://studgroup@127.0.0.1:5432/studgroup_test
+      SG_YDB_ENDPOINT: grpc://127.0.0.1:2136
+      SG_YDB_DATABASE: /local
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -58,8 +60,43 @@ jobs:
           alembic -c apps/api/alembic.ini downgrade base
           alembic -c apps/api/alembic.ini upgrade head
           alembic -c apps/api/alembic.ini current
-      - name: API and PostgreSQL tests
-        run: pytest -q apps/api/tests
+      - name: Locate reviewed delivery gateway
+        run: |
+          gateway=infrastructure/render/staging_gateway.py
+          if test -f "$gateway"; then
+            echo "SG_GATEWAY_SOURCE=$PWD/$gateway" >> "$GITHUB_ENV"
+          else
+            # PR #7 is independent until merged. Read only the pinned reviewed source.
+            git fetch --no-tags origin 6de12d192c5b0161e1cd8308b2033a7a4742af19
+            git show "6de12d192c5b0161e1cd8308b2033a7a4742af19:$gateway" > "$RUNNER_TEMP/staging_gateway.py"
+            echo "SG_GATEWAY_SOURCE=$RUNNER_TEMP/staging_gateway.py" >> "$GITHUB_ENV"
+          fi
+      - name: Start isolated YDB and apply schema
+        run: |
+          docker run -d --name sg-ydb-ci --hostname localhost \
+            -p 127.0.0.1:2136:2136 \
+            -e GRPC_PORT=2136 -e GRPC_TLS_PORT=2135 -e MON_PORT=8765 \
+            -e YDB_USE_IN_MEMORY_PDISKS=1 \
+            ydbplatform/local-ydb:26.2.1.16@sha256:b5ccc8fa737321094f17963193c2e4213694a3bda261742ea582cadece63bb09
+          python - <<'PY'
+          import ydb
+          with ydb.Driver(endpoint="grpc://127.0.0.1:2136", database="/local",
+                          credentials=ydb.AnonymousCredentials()) as driver:
+              driver.wait(timeout=90, fail_fast=False)
+          PY
+          python -m studgroup_api.migrate_ydb
+          python -m studgroup_api.migrate_ydb
+      - name: API, PostgreSQL and YDB tests
+        run: |
+          pytest -q apps/api/tests -rA > "$RUNNER_TEMP/pytest-result.txt" || { cat "$RUNNER_TEMP/pytest-result.txt"; exit 1; }
+          cat "$RUNNER_TEMP/pytest-result.txt"
+          if grep -Eq '^SKIPPED|^XFAIL' "$RUNNER_TEMP/pytest-result.txt"; then
+            echo "Required integration coverage skipped"
+            exit 1
+          fi
+      - name: Remove isolated YDB test node
+        if: always()
+        run: docker rm -f sg-ydb-ci 2>/dev/null || true
       - name: OpenAPI contract
         run: python -m studgroup_api.export_openapi --check
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -69,13 +106,20 @@ jobs:
           if-no-files-found: error
       - name: Docker smoke
         run: |
-          docker compose -f infrastructure/compose.backend.yml up -d --build --wait
+          docker compose -f infrastructure/compose.backend.yml up -d --wait db ydb
+          docker compose -f infrastructure/compose.backend.yml build api
+          docker compose -f infrastructure/compose.backend.yml run --rm api python -c 'import ydb; d=ydb.Driver(endpoint="grpc://ydb:2136", database="/local", credentials=ydb.AnonymousCredentials()); d.wait(timeout=90, fail_fast=False); d.stop()'
           docker compose -f infrastructure/compose.backend.yml run --rm api alembic -c apps/api/alembic.ini upgrade head
+          docker compose -f infrastructure/compose.backend.yml run --rm api python -m studgroup_api.migrate_ydb
+          docker compose -f infrastructure/compose.backend.yml up -d --build --wait
           curl --fail --silent http://127.0.0.1:8000/healthz | grep -Fx '{"status":"ok"}'
           curl --fail --silent http://127.0.0.1:8000/readyz | grep -Fx '{"status":"ok"}'
           docker compose -f infrastructure/compose.backend.yml exec -T api python /app/apps/api/check_lock.py
           docker compose -f infrastructure/compose.backend.yml exec -T api python -m pip check
           docker compose -f infrastructure/compose.backend.yml ps
+          docker compose -f infrastructure/compose.backend.yml stop ydb
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/readyz)" = 503
+          curl --fail --silent http://127.0.0.1:8000/healthz | grep -Fx '{"status":"ok"}'
       - name: Check clean working tree
         run: |
           git status --short --untracked-files=all

@@ -25,9 +25,15 @@ async def test_live_postgres_and_transaction(client_factory) -> None:
             raise RuntimeError("intentional rollback")
         with database.transaction() as session:
             assert session.execute(text("SELECT to_regclass('pg_temp.sg_rollback_probe')")).scalar_one() is None
+        with database.transaction() as session:
+            for table in ("users", "telegram_accounts", "registration_sessions", "auth_sessions", "auth_token_keys", "consumed_proofs"):
+                assert session.execute(text("SELECT to_regclass(:name)"), {"name": table}).scalar_one() is None
         async with client_factory(create_app(settings)) as client:
             response = await client.get("/readyz")
-            assert response.status_code == 200
-            assert response.json() == {"status": "ok"}
+            if os.getenv("SG_YDB_ENDPOINT"):
+                assert response.status_code == 200
+                assert response.json() == {"status": "ok"}
+            else:
+                assert response.status_code == 503
     finally:
         database.close()
