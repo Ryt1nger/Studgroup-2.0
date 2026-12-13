@@ -68,9 +68,11 @@ class TelegramUpdateHandler:
     def authenticate(self, secret_headers: Sequence[str]) -> None:
         if not self.config.test_bot_enabled:
             raise UpdateRejected(503)
-        if len(secret_headers) != 1 or not hmac.compare_digest(
-            secret_headers[0].encode("utf-8"), self.config.secret().encode("ascii"),
-        ):
+        if (len(secret_headers) != 1
+                or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", secret_headers[0])
+                or not hmac.compare_digest(
+            secret_headers[0].encode("ascii"), self.config.secret().encode("ascii"),
+        )):
             raise UpdateRejected(401)
 
     @bounded

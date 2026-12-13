@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class TelegramLiveSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="SG_TELEGRAM_", hide_input_in_errors=True, extra="forbid",
+        env_prefix="SG_TELEGRAM_", hide_input_in_errors=True, extra="forbid", frozen=True,
     )
 
     test_bot_enabled: bool = False
@@ -30,7 +30,7 @@ class TelegramLiveSettings(BaseSettings):
             not re.fullmatch(r"[1-9][0-9]{0,15}:[A-Za-z0-9_-]{20,128}", token)
             or not 0 < int(token.split(":", 1)[0]) < (1 << 52)
             or not self.bot_username
-            or not re.fullmatch(r"(?i)[a-z][a-z0-9_]{2,28}bot", self.bot_username)
+            or not re.fullmatch(r"(?i)[a-z][a-z0-9_]{1,28}bot", self.bot_username)
             or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", secret)
             or secret == token.split(":", 1)[-1]
         ):
