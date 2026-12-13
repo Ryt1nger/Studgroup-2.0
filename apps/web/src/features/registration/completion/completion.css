@@ -229,3 +229,14 @@
   opacity: 0.55;
   cursor: default;
 }
+
+.completion-task-reused {
+  border-color: var(--reg-ink);
+  color: var(--reg-ink);
+}
+.completion-task-status {
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+  color: var(--reg-muted);
+  font-size: 12px;
+}

@@ -125,6 +125,13 @@ describe("academic group API", () => {
     );
   });
 
+  it("accepts a later canonical step on idempotent group save", async () => {
+    const { api, fetcher } = setup();
+    const later = { ...saved(), next_step: "bot_connection" };
+    fetcher.mockResolvedValueOnce(response(later));
+    await expect(api.save(request(saved()), input)).resolves.toEqual(later);
+  });
+
   it("rejects foreign context, nonadvancing save and regressed selection", async () => {
     const { api, fetcher } = setup();
     fetcher.mockResolvedValueOnce(

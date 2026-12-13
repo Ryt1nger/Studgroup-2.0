@@ -16,6 +16,7 @@ from studgroup_api.domain.academic_group import (
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import AcademicGroup, RegistrationCode, RegistrationError
 from studgroup_api.storage.academic_group_models import AcademicGroupRow, InstitutionRow
+from studgroup_api.storage.bootstrap_pg import enqueue_public
 from studgroup_api.storage.database import Database
 
 
@@ -93,6 +94,8 @@ class AcademicGroupCatalog:
                     raise RuntimeError("Invalid catalog status")
                 if row.institution_id != institution_id or row.normalized_group_code != code:
                     raise RuntimeError("Invalid catalog key")
+                # Shared group and its initial task commit together; repeat joins reuse it.
+                enqueue_public(session, row.id)
                 result = AcademicGroup(row.id, row.institution_id, row.normalized_group_code)
                 require_time(deadline)
             # Return only after confirmed COMMIT.

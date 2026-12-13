@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 from unicodedata import category, normalize
 from uuid import UUID
 
@@ -25,6 +26,7 @@ class RegistrationCode(StrEnum):
     LK_REVISION = "university_account_revision_conflict"
     LK_OPERATION = "operation_id_conflict"
     LK_ENCRYPTION = "credential_encryption_unavailable"
+    PREPARATION_REQUIRED = "registration_preparation_required"
 
 
 class RegistrationError(Exception):
@@ -45,6 +47,8 @@ class RegistrationStep(StrEnum):
     ACADEMIC_GROUP = "academic_group"
     UNIVERSITY_ACCOUNT = "university_account"
     BOT_CONNECTION = "bot_connection"
+    PREPARATION = "preparation"
+    COMPLETED = "completed"
 
 
 @dataclass(frozen=True)
@@ -79,6 +83,9 @@ class RegistrationState:
     next_step: RegistrationStep
     session_expires_at: datetime
     academic_group: AcademicGroup | None = None
+    registration_complete: bool = False
+    access_scope: Literal["registration", "product"] = "registration"
+    preparation_receipt: bool = False
 
 
 def normalize_display_name(value: str) -> str:

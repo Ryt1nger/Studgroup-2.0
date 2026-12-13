@@ -14,6 +14,7 @@ from starlette.types import Scope
 from studgroup_api.adapters.synthetic_telegram_connection import SyntheticTelegram
 from studgroup_api.adapters.university_account_crypto import EnvelopeCipher, SyntheticKeyProvider
 from studgroup_api.api.academic_group import router as academic_group_router
+from studgroup_api.api.bootstrap import router as bootstrap_router
 from studgroup_api.api.errors import error_response, request_id
 from studgroup_api.api.registration import (
     REGISTRATION_PATHS,
@@ -59,6 +60,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configure_logging()
         try:
             resolved_settings = settings if settings is not None else Settings()
+            lk_keyring = resolved_settings.registration_test_lk_keyring
+            cipher = (
+                EnvelopeCipher(SyntheticKeyProvider(
+                    lk_keyring.get_secret_value() if lk_keyring is not None else None,
+                    environment=resolved_settings.environment,
+                ))
+                if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled
+                else None
+            )
             database = Database(resolved_settings)
             try:
                 user_store = YdbStore(resolved_settings)
@@ -71,11 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.database = database
         app.state.registration_store = user_store
         app.state.settings = resolved_settings
-        app.state.university_account_cipher = (
-            EnvelopeCipher(SyntheticKeyProvider())
-            if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled
-            else None
-        )
+        app.state.university_account_cipher = cipher
         app.state.telegram_connection_factory = None
         key = resolved_settings.registration_test_signing_key
         if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled and key is not None:
@@ -111,6 +117,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(academic_group_router)
     app.include_router(university_account_router)
     app.include_router(telegram_connection_router)
+    app.include_router(bootstrap_router)
 
     @app.exception_handler(RegistrationError)
     async def registration_failure(request: Request, exc: RegistrationError) -> JSONResponse:

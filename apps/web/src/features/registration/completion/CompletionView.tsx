@@ -8,10 +8,15 @@ import {
 } from "../ui/RegistrationUi";
 import "./completion.css";
 
-// Presentation states only. The future controller owns every state transition.
+// Presentation states only. The common registration controller owns transitions.
 // None of these types is a proposed server DTO or evidence of authorization.
 export type ConnectionPath = "install" | "membership";
-export type PreparationTaskState = "pending" | "running" | "done" | "error";
+export type PreparationTaskState =
+  | "pending"
+  | "running"
+  | "done"
+  | "error"
+  | "reused";
 export type PreparationTasks = readonly [
   PreparationTaskState,
   PreparationTaskState,
@@ -19,14 +24,45 @@ export type PreparationTasks = readonly [
   PreparationTaskState,
 ];
 
+// Named rows are presentation values, not a server DTO. The preparation
+// adapter must derive every value from the approved canonical contract.
+export type PreparationKey =
+  | "lk"
+  | "group-schedule"
+  | "personal-schedule"
+  | "attendance"
+  | "performance"
+  | "admission";
+
+export type PreparationRows = Readonly<
+  Record<PreparationKey, PreparationTaskState>
+>;
+
+export type ConnectionErrorReason =
+  | "network"
+  | "not-found"
+  | "permissions"
+  | "not-member"
+  | "not-admin"
+  | "lost"
+  | "stale"
+  | "conflict"
+  | "candidate-invalid";
+
 export type CompletionState =
-  | { kind: "install"; opening?: boolean; openError?: boolean }
+  | {
+      kind: "install";
+      opening?: boolean;
+      openError?: boolean;
+      synthetic?: boolean;
+    }
   | { kind: "membership" }
   | { kind: "checking"; path: ConnectionPath }
   | {
       kind: "check-error";
       path: ConnectionPath;
-      reason: "network" | "not-found" | "permissions" | "not-member";
+      reason: ConnectionErrorReason;
+      canOpenTelegram?: boolean;
     }
   | {
       kind: "confirm-chat";
@@ -36,8 +72,22 @@ export type CompletionState =
     }
   | { kind: "attempt-expired"; restarting?: boolean; error?: boolean }
   | { kind: "waiting-for-participant"; refreshing?: boolean; error?: boolean }
+  | { kind: "awaiting-bot"; busy?: boolean }
+  | { kind: "recovery"; busy?: boolean; message?: string }
+  | {
+      kind: "blocked";
+      reason: "lk" | "enrollment" | "group" | "consent" | "session";
+    }
   | { kind: "connected"; path: ConnectionPath }
+  // Four-slot tasks are retained only for the accepted visual preview.
   | { kind: "preparing"; tasks: PreparationTasks; failed?: boolean }
+  | {
+      kind: "preparing";
+      rows: PreparationRows;
+      canComplete?: boolean;
+      refreshing?: boolean;
+      failed?: boolean;
+    }
   | { kind: "ready" };
 
 export interface CompletionViewProps {
@@ -65,6 +115,7 @@ const taskStatusLabels: Record<PreparationTaskState, string> = {
   running: "В процессе",
   done: "Готово",
   error: "Ошибка",
+  reused: "Уже доступно",
 };
 
 function Glyph({
@@ -98,9 +149,11 @@ function Glyph({
 function TelegramAction({
   onClick,
   busy,
+  synthetic,
 }: {
   onClick: () => void;
   busy?: boolean;
+  synthetic?: boolean;
 }) {
   return (
     <button
@@ -110,7 +163,15 @@ function TelegramAction({
       disabled={busy}
       aria-busy={busy || undefined}
     >
-      <span>{busy ? "Открываем Telegram…" : "Открыть Telegram"}</span>
+      <span>
+        {synthetic
+          ? busy
+            ? "Создаём попытку…"
+            : "Начать подключение"
+          : busy
+            ? "Открываем Telegram…"
+            : "Открыть Telegram"}
+      </span>
       <Glyph kind="arrow" />
     </button>
   );
@@ -153,22 +214,49 @@ function PreparationRing({ ready }: { ready: boolean }) {
   );
 }
 
-function PreparationList({ tasks }: { tasks: PreparationTasks }) {
+const preparationLabels: Record<PreparationKey, string> = {
+  lk: "Подключение к ЛК",
+  "group-schedule": "Общее расписание",
+  "personal-schedule": "Индивидуальное расписание",
+  attendance: "Посещаемость",
+  performance: "Успеваемость",
+  admission: "Готовность приложения",
+};
+
+function PreparationList({
+  state,
+}: {
+  state: Extract<CompletionState, { kind: "preparing" }>;
+}) {
+  const named = "rows" in state;
+  const rows = named
+    ? Object.entries(preparationLabels).map(([key, label]) => ({
+        label,
+        status: state.rows[key as PreparationKey],
+      }))
+    : taskLabels.map((label, index) => ({
+        label,
+        status: state.tasks[index] ?? "pending",
+      }));
   return (
     <ul className="completion-tasks">
-      {taskLabels.map((label, index) => {
-        const status = tasks[index] ?? "pending";
+      {rows.map(({ label, status }) => {
         return (
           <li key={label}>
             <span
               className={`completion-task-icon completion-task-${status}`}
               aria-hidden="true"
             >
-              {status === "done" && <Glyph kind="check" />}
+              {(status === "done" || status === "reused") && (
+                <Glyph kind="check" />
+              )}
               {status === "error" && <Glyph kind="error" />}
             </span>
             <span>{label}</span>
-            <span className="reg-sr-only"> — {taskStatusLabels[status]}</span>
+            <span className={named ? "completion-task-status" : "reg-sr-only"}>
+              {named ? "" : " — "}
+              {taskStatusLabels[status]}
+            </span>
           </li>
         );
       })}
@@ -201,11 +289,24 @@ function InstallInstructions() {
   );
 }
 
-const errorText = {
+const errorText: Record<ConnectionErrorReason, string> = {
   network: "Не удалось выполнить проверку. Проверьте соединение и повторите.",
   "not-found": "Бот пока не найден в чате вашей группы.",
   permissions: "Боту не хватает прав. Проверьте права администратора в чате.",
   "not-member": "Не удалось подтвердить ваше членство в чате группы.",
+  "not-admin": "Подключение должен подтвердить администратор чата.",
+  lost: "Восстановите бота в ранее подключённом чате и повторите проверку.",
+  stale: "Подтверждение членства устарело. Проверьте его повторно.",
+  conflict: "Этот чат нельзя привязать. Проверьте выбранный чат.",
+  "candidate-invalid": "Выбор чата больше недействителен. Обновите статус.",
+};
+
+const blockedText = {
+  lk: "Необходимо подтвердить подключение личного кабинета.",
+  enrollment: "Необходимо подтвердить академическую принадлежность.",
+  group: "Необходимо подтвердить академическую группу.",
+  consent: "Необходимо подтвердить обязательные согласия.",
+  session: "Сессия недействительна. Откройте приложение заново.",
 };
 
 export function CompletionView({
@@ -239,7 +340,11 @@ export function CompletionView({
       );
       footer = (
         <div className="completion-actions">
-          <TelegramAction onClick={onOpenTelegram} busy={state.opening} />
+          <TelegramAction
+            onClick={onOpenTelegram}
+            busy={state.opening}
+            synthetic={state.synthetic}
+          />
           <TextAction onClick={onCheck}>Я уже добавил(а) бота →</TextAction>
         </div>
       );
@@ -280,7 +385,7 @@ export function CompletionView({
       footer = (
         <div className="completion-actions">
           <PrimaryAction onClick={onCheck}>Повторить проверку</PrimaryAction>
-          {state.path === "install" && (
+          {state.path === "install" && state.canOpenTelegram !== false && (
             <TextAction onClick={onOpenTelegram}>Открыть Telegram</TextAction>
           )}
         </div>
@@ -365,8 +470,8 @@ export function CompletionView({
           <StepHeading step={4}>Подключение уже начато</StepHeading>
           <Matter />
           <p>
-            Другой участник вашей группы подключает бота. Дождитесь окончания
-            подключения — добавлять бота повторно не нужно.
+            Дождитесь подключения бота уполномоченным участником вашей группы.
+            Добавлять бота повторно не нужно.
           </p>
           {state.error && (
             <p role="alert">Не удалось обновить статус. Попробуйте снова.</p>
@@ -379,6 +484,65 @@ export function CompletionView({
         </PrimaryAction>
       );
       break;
+    case "awaiting-bot":
+      body = (
+        <div className="completion-centered" role="status">
+          <StepHeading step={5}>Ожидаем добавление бота</StepHeading>
+          <Matter />
+          <p>
+            В тестовом режиме переход в Telegram недоступен. Проверьте статус
+            после подтверждения тестовым адаптером.
+          </p>
+        </div>
+      );
+      footer = (
+        <div className="completion-actions">
+          <PrimaryAction onClick={onRefreshConnection} busy={state.busy}>
+            Проверить статус
+          </PrimaryAction>
+          <button
+            type="button"
+            className="reg-text-action"
+            disabled={state.busy}
+            onClick={onCancelChat}
+          >
+            Отменить попытку
+          </button>
+        </div>
+      );
+      break;
+    case "recovery":
+      body = (
+        <div className="completion-centered" role="status">
+          <StepHeading step={5}>Уточняем статус подключения</StepHeading>
+          <Matter />
+          <p>
+            {state.message ??
+              "Дождитесь проверки результата. Не подключайте новый чат."}
+          </p>
+        </div>
+      );
+      footer = (
+        <PrimaryAction onClick={onCheck} busy={state.busy}>
+          Проверить статус
+        </PrimaryAction>
+      );
+      break;
+    case "blocked":
+      body = (
+        <div className="completion-centered">
+          <StepHeading step={5}>Регистрация не завершена</StepHeading>
+          <p role="alert">{blockedText[state.reason]}</p>
+        </div>
+      );
+      if (state.reason !== "session") {
+        footer = (
+          <PrimaryAction onClick={onRefreshConnection}>
+            Проверить регистрацию
+          </PrimaryAction>
+        );
+      }
+      break;
     case "connected":
       body = (
         <div className="completion-centered" role="status">
@@ -390,7 +554,7 @@ export function CompletionView({
           </h1>
           <p>
             {state.path === "install"
-              ? "Теперь вы будете получать уведомления в Telegram"
+              ? "Подключение чата и ваше членство подтверждены"
               : "Вы состоите в подключённом чате вашей группы"}
           </p>
         </div>
@@ -403,7 +567,7 @@ export function CompletionView({
           <div role="status" aria-busy={!state.failed}>
             <PreparationRing ready={false} />
             <h1 className="reg-sr-only">Подготовка приложения</h1>
-            <PreparationList tasks={state.tasks} />
+            <PreparationList state={state} />
           </div>
           {state.failed && (
             <p className="reg-error" role="alert">
@@ -412,7 +576,16 @@ export function CompletionView({
           )}
         </div>
       );
-      if (state.failed) {
+      if ("rows" in state) {
+        footer = (
+          <PrimaryAction
+            onClick={state.canComplete ? onContinue : onRetryPreparation}
+            busy={state.refreshing}
+          >
+            {state.canComplete ? "Завершить регистрацию" : "Проверить статус"}
+          </PrimaryAction>
+        );
+      } else if (state.failed) {
         footer = (
           <PrimaryAction onClick={onRetryPreparation}>
             Повторить подготовку
@@ -441,7 +614,9 @@ export function CompletionView({
     stepKey: state.kind,
     direction: "forward" as const,
     interrupted:
-      state.kind === "check-error" || state.kind === "attempt-expired",
+      state.kind === "check-error" ||
+      state.kind === "attempt-expired" ||
+      state.kind === "blocked",
   };
   return (
     <RegistrationFrame {...motion} footer={footer}>

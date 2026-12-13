@@ -85,6 +85,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/registration/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete */
+        post: operations["completeRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/registration/institutions": {
         parameters: {
             query?: never;
@@ -94,6 +111,23 @@ export interface paths {
         };
         /** List Institutions */
         get: operations["listRegistrationInstitutions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/registration/preparation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preparation */
+        get: operations["getRegistrationPreparation"];
         put?: never;
         post?: never;
         delete?: never;
@@ -360,6 +394,8 @@ export interface components {
          * @enum {string}
          */
         ConsentStatus: "required" | "accepted" | "withdrawn";
+        /** EmptyPreparationRequest */
+        EmptyPreparationRequest: Record<string, never>;
         /** EmptyRequest */
         EmptyRequest: Record<string, never>;
         /** ErrorDetail */
@@ -396,6 +432,41 @@ export interface components {
             institutions: components["schemas"]["InstitutionResponse"][];
         };
         /**
+         * JobStage
+         * @enum {string}
+         */
+        JobStage: "waiting" | "collecting" | "persisting" | "done";
+        /**
+         * JobStatus
+         * @enum {string}
+         */
+        JobStatus: "not_started" | "queued" | "running" | "retry_wait" | "succeeded" | "failed";
+        /** PreparationJobResponse */
+        PreparationJobResponse: {
+            /** Attempts */
+            attempts: number;
+            /** Error Code */
+            error_code: string | null;
+            stage: components["schemas"]["JobStage"];
+            status: components["schemas"]["JobStatus"];
+        };
+        /** PreparationStateResponse */
+        PreparationStateResponse: {
+            /**
+             * Access Scope
+             * @enum {string}
+             */
+            access_scope: "registration" | "product";
+            /** Blockers */
+            blockers: string[];
+            /** Can Complete */
+            can_complete: boolean;
+            personal: components["schemas"]["PreparationJobResponse"];
+            /** Registration Complete */
+            registration_complete: boolean;
+            shared: components["schemas"]["PreparationJobResponse"];
+        };
+        /**
          * Purpose
          * @enum {string}
          */
@@ -405,17 +476,14 @@ export interface components {
             academic_group: components["schemas"]["AcademicGroupResponse"] | null;
             /**
              * Access Scope
-             * @constant
+             * @enum {string}
              */
-            access_scope: "registration";
+            access_scope: "registration" | "product";
             /** Display Name */
             display_name: string | null;
             next_step: components["schemas"]["RegistrationStep"];
-            /**
-             * Registration Complete
-             * @constant
-             */
-            registration_complete: false;
+            /** Registration Complete */
+            registration_complete: boolean;
             /**
              * Registration Session Id
              * Format: uuid
@@ -436,7 +504,7 @@ export interface components {
          * RegistrationStep
          * @enum {string}
          */
-        RegistrationStep: "display_name" | "academic_group" | "university_account" | "bot_connection";
+        RegistrationStep: "display_name" | "academic_group" | "university_account" | "bot_connection" | "preparation" | "completed";
         /** SaveAcademicGroupRequest */
         SaveAcademicGroupRequest: {
             /** Group Code */
@@ -886,6 +954,123 @@ export interface operations {
             };
         };
     };
+    completeRegistration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required with a known cookie. Missing, malformed, duplicate or mismatch: 409. */
+                "X-Registration-Session-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmptyPreparationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationStateResponse"];
+                };
+            };
+            /** @description Invalid or expired identity/session */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Origin or synthetic consent rejected */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Proof replay or session context mismatch */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description JSON content type required */
+            415: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Registration disabled or database unavailable */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     listRegistrationInstitutions: {
         parameters: {
             query?: never;
@@ -932,6 +1117,97 @@ export interface operations {
                 };
             };
             /** @description Session context or registration step conflict; group unavailable */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Registration disabled or database unavailable */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getRegistrationPreparation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required with a known cookie. Missing, malformed, duplicate or mismatch: 409. */
+                "X-Registration-Session-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreparationStateResponse"];
+                };
+            };
+            /** @description Invalid or expired identity/session */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Origin or synthetic consent rejected */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Request-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Proof replay or session context mismatch */
             409: {
                 headers: {
                     "Cache-Control"?: "no-store";
