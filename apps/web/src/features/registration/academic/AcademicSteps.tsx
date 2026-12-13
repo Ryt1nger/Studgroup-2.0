@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type ComponentProps, type FormEvent } from "react";
 import {
   PrimaryAction,
   RegistrationFrame,
@@ -9,6 +9,10 @@ import "./academic.css";
 // Presentation-only inputs, not transport DTOs. Parent owns session and writes.
 interface CommonProps {
   submitting: boolean;
+  frameProps?: Omit<
+    ComponentProps<typeof RegistrationFrame>,
+    "children" | "footer"
+  >;
   onBack: () => void;
   onFeedback?: () => void;
 }
@@ -22,6 +26,7 @@ export interface AcademicGroupStepProps extends CommonProps {
 export function AcademicGroupStep({
   initialGroup,
   submitting,
+  frameProps,
   error,
   onSubmit,
   onBack,
@@ -32,12 +37,11 @@ export function AcademicGroupStep({
   const [touched, setTouched] = useState(false);
   const [edited, setEdited] = useState(false);
   const empty = !group.trim();
-  const fieldError =
-    empty && touched
-      ? "Введите номер группы"
-      : error === "invalid-group" && !edited
-        ? "Проверьте номер группы"
-        : undefined;
+  let fieldError: string | undefined;
+  if (empty && touched) fieldError = "Введите номер группы";
+  else if (error === "invalid-group" && !edited && !submitting) {
+    fieldError = "Проверьте номер группы";
+  }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting || empty) return;
@@ -47,6 +51,7 @@ export function AcademicGroupStep({
   };
   return (
     <RegistrationFrame
+      {...frameProps}
       footer={
         <PrimaryAction form={id} busy={submitting} disabled={empty}>
           {submitting ? "Проверка…" : "Продолжить"}
@@ -64,7 +69,11 @@ export function AcademicGroupStep({
         </button>
         <StepHeading step={2}>Выберите ваш вуз и укажите группу</StepHeading>
         <div className="reg-field academic-select">
-          <select aria-label="Вуз" disabled={submitting} defaultValue="РАНХиГС">
+          <select
+            aria-label="Вуз"
+            disabled={submitting}
+            defaultValue="РАНХиГС"
+          >
             <option>РАНХиГС</option>
           </select>
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -125,6 +134,7 @@ export interface UniversityAccountStepProps extends CommonProps {
 export function UniversityAccountStep({
   consentCopy,
   submitting,
+  frameProps,
   error,
   onDetails,
   onSubmit,
@@ -137,6 +147,9 @@ export function UniversityAccountStep({
   const [visible, setVisible] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [access, setAccess] = useState(false);
+  let actionLabel = "Продолжить";
+  if (submitting) actionLabel = "Сохранение…";
+  else if (error) actionLabel = "Повторить";
   const ready =
     !!login.trim() &&
     !!password &&
@@ -160,13 +173,10 @@ export function UniversityAccountStep({
   };
   return (
     <RegistrationFrame
+      {...frameProps}
       footer={
         <PrimaryAction form={id} disabled={!ready} busy={submitting}>
-          {submitting
-            ? "Сохранение…"
-            : error
-              ? "Повторить"
-              : "Продолжить"}
+          {actionLabel}
         </PrimaryAction>
       }
     >
@@ -271,7 +281,7 @@ export function UniversityAccountStep({
             )}
           </div>
         </div>
-        {error && (
+        {error && !submitting && (
           <p className="reg-error" role="alert">
             Не удалось сохранить данные. Введите пароль ещё раз и повторите
             попытку.

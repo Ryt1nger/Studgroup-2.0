@@ -8,11 +8,15 @@ heading, fields CSS and primary action. Agent 01 owns motion and common UI.
   institutional ID or lookup logic.
 - Step 3 follows mockup 03. Both legal labels are required props; the fixture
   uses explicitly nonlegal copy. The final content, document versions and
-  legal details callbacks require approval.
+  legal details callbacks require approval. The fixture labels both consents
+  explicitly as synthetic and tests that neither consent implies the other.
 - Credentials are transient form state, cleared on every submission and
   unmount. Retry requires reentry of the password. Never persist or log them.
   The host must remount on session/account changes and must not cache credentials.
 - No positive verification state in the component. A save is not verification.
+- Optional `frameProps` is inferred from the existing `RegistrationFrame` type.
+  The host can supply agent 01 motion parameters when its shared UI lands;
+  neither step owns animation timing or invents a second motion system.
 - No API or controller changes. The view props express local user intent only;
   agents 04 and 05 must approve the actual transport contract before integration.
 

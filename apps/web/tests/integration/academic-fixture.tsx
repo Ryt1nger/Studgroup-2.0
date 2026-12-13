@@ -19,7 +19,9 @@ function Fixture() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [saved, setSaved] = useState(false);
-  if (saved) return <p role="status">Реквизиты сохранены. ЛК не подтверждён.</p>;
+  if (saved) {
+    return <p role="status">Реквизиты сохранены. ЛК не подтверждён.</p>;
+  }
   if (step === 2) {
     return (
       <AcademicGroupStep
@@ -47,8 +49,8 @@ function Fixture() {
       submitting={busy}
       error={failed}
       consentCopy={{
-        dataProcessing: "Согласие на обработку данных (макет, не документ)",
-        accountAccess: "Согласие на доступ к ЛК (макет, не документ)",
+        dataProcessing: "Синтетическое согласие: обработка данных (тест)",
+        accountAccess: "Синтетическое согласие: доступ к ЛК (тест)",
       }}
       onBack={() => {
         setFailed(false);
