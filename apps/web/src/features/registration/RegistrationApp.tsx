@@ -29,12 +29,20 @@ const syntheticOnly = () =>
   window.location.origin === "https://studgroup.test:8443";
 
 export function RegistrationApp({ platform }: { platform: Platform }) {
-  const [view, setView] = useState<RegistrationView>({ kind: "loading" });
+  const [snapshot, setSnapshot] = useState<{
+    owner: Platform;
+    view: RegistrationView;
+  }>({ owner: platform, view: { kind: "loading" } });
+  const view: RegistrationView =
+    snapshot.owner === platform ? snapshot.view : { kind: "loading" };
   const controller = useRef<ReturnType<
     typeof createRegistrationController
   > | null>(null);
   useEffect(() => {
     let alive = true;
+    const setView = (next: RegistrationView) => {
+      if (alive) setSnapshot({ owner: platform, view: next });
+    };
     if (!syntheticOnly()) {
       setView({
         kind: "auth-error",
@@ -97,7 +105,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
                 const proof = platform.getLaunchProof();
                 if (proof) void controller.current?.authenticate(proof);
                 else
-                  setView({
+                  setSnapshot({ owner: platform, view: {
                     kind: "auth-error",
                     message: "Нет данных запуска. Откройте приложение заново.",
                     retryable: false,
