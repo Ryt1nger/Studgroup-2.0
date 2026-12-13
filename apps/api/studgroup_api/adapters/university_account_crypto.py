@@ -37,7 +37,8 @@ def binding(context: AuthorizedContext, revision: int) -> bytes:
     # Canonical fixed-order array, separate domain and environment.
     return json.dumps(
         ["studgroup", "test", "university_account", 1,
-         str(context.user_id), str(context.institution_id), revision],
+         str(context.user_id), context.institution_id, str(context.group_id),
+         context.selection_version, revision],
         separators=(",", ":"), ensure_ascii=True,
     ).encode("ascii")
 
@@ -109,3 +110,22 @@ class EnvelopeCipher:
             return Envelope(envelope.nonce, envelope.ciphertext, wrapped)
         except Exception:
             raise AccountError("credential_rotation_failed") from None
+
+
+class SyntheticKeyProvider:
+    """Process-scoped test KEK. No cloud, no persistence, no production use."""
+
+    def __init__(self) -> None:
+        self._key = AESGCM.generate_key(bit_length=256)
+
+    def wrap(self, dek: bytes, aad: bytes) -> WrappedKey:
+        nonce = urandom(12)
+        return WrappedKey("synthetic-local", "1", nonce,
+                          AESGCM(self._key).encrypt(nonce, dek, b"synthetic-local-v1:" + aad))
+
+    def unwrap(self, wrapped: WrappedKey, aad: bytes) -> bytes:
+        if wrapped.key_id != "synthetic-local" or wrapped.key_version != "1":
+            raise AccountError("credential_integrity_error")
+        return AESGCM(self._key).decrypt(
+            wrapped.nonce, wrapped.ciphertext, b"synthetic-local-v1:" + aad,
+        )
