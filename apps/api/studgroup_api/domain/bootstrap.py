@@ -1,0 +1,132 @@
+"""Source-neutral registration preparation contracts. All results are internal receipts."""
+
+import re
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Protocol
+from uuid import UUID
+
+
+class JobStatus(StrEnum):
+    NOT_STARTED = "not_started"
+    QUEUED = "queued"
+    RUNNING = "running"
+    RETRY_WAIT = "retry_wait"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class JobStage(StrEnum):
+    WAITING = "waiting"
+    COLLECTING = "collecting"
+    PERSISTING = "persisting"
+    DONE = "done"
+
+
+MAX_ATTEMPTS = 5
+LEASE_SECONDS = 120
+PRIORITY = 100
+RECEIPT = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+ERROR_CODES = frozenset({
+    "adapter_unavailable", "source_unavailable", "source_rejected",
+    "invalid_result", "authorization_changed", "lease_expired",
+})
+
+
+@dataclass(frozen=True)
+class JobView:
+    status: JobStatus = JobStatus.NOT_STARTED
+    stage: JobStage = JobStage.WAITING
+    attempts: int = 0
+    error_code: str | None = None
+
+
+@dataclass(frozen=True)
+class PublicTask:
+    group_id: UUID
+    institution_id: str
+    group_code: str
+
+
+@dataclass(frozen=True)
+class PersonalTask:
+    user_id: UUID
+    group_id: UUID
+    institution_id: str
+    selection_version: int
+    account_revision: int
+
+
+@dataclass(frozen=True)
+class PublicResult:
+    data_revision: str
+
+
+@dataclass(frozen=True)
+class PersonalResult:
+    data_revision: str
+    verification_revision: str
+    enrollment_revision: str
+    confirmed_group_id: UUID
+    individual_schedule: bool
+    attendance: bool
+    performance: bool
+
+
+@dataclass(frozen=True)
+class PublicLease:
+    task: PublicTask
+    token: UUID
+    attempts: int
+
+
+@dataclass(frozen=True)
+class PersonalLease:
+    task: PersonalTask
+    token: UUID
+    attempts: int
+
+
+class BootstrapFailure(Exception):
+    def __init__(self, code: str, *, retryable: bool = True) -> None:
+        self.code = code if code in ERROR_CODES else "source_unavailable"
+        self.retryable = retryable
+        super().__init__(self.code)
+
+
+class BootstrapAdapters(Protocol):
+    def public(self, task: PublicTask) -> PublicResult: ...
+    def personal(self, task: PersonalTask) -> PersonalResult: ...
+
+
+class DisabledAdapters:
+    """No fabricated receipts or external calls, including in the test runtime."""
+
+    def public(self, task: PublicTask) -> PublicResult:
+        raise BootstrapFailure("adapter_unavailable")
+
+    def personal(self, task: PersonalTask) -> PersonalResult:
+        raise BootstrapFailure("adapter_unavailable")
+
+
+def validate_public(result: PublicResult) -> None:
+    if not isinstance(result, PublicResult) or not RECEIPT.fullmatch(result.data_revision):
+        raise BootstrapFailure("invalid_result", retryable=False)
+
+
+def validate_personal(task: PersonalTask, result: PersonalResult) -> None:
+    if (
+        not isinstance(result, PersonalResult)
+        or result.confirmed_group_id != task.group_id
+        or any(flag is not True for flag in (
+            result.individual_schedule, result.attendance, result.performance,
+        ))
+        or not all(RECEIPT.fullmatch(value) for value in (
+            result.data_revision, result.verification_revision, result.enrollment_revision,
+        ))
+    ):
+        raise BootstrapFailure("invalid_result", retryable=False)
+
+
+def retry_delay(attempts: int) -> int:
+    return min(300, 2 ** min(attempts, 8))
