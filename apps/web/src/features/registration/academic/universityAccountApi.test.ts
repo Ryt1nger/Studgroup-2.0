@@ -262,9 +262,9 @@ describe("university account API", () => {
       .mockResolvedValueOnce(
         response({ ...request.state, next_step: "bot_connection" }),
       );
-    await expect(
-      api.save(request, operation, payload()),
-    ).rejects.toMatchObject({ status: 503 });
+    await expect(api.save(request, operation, payload())).rejects.toMatchObject(
+      { status: 503 },
+    );
     await expect(api.recover(request, operation)).resolves.toMatchObject({
       account: saved,
       registration: { next_step: "bot_connection" },
