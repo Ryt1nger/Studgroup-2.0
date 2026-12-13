@@ -45,3 +45,15 @@ CREATE TABLE IF NOT EXISTS telegram_connection_events (
     applied Bool,
     PRIMARY KEY (bot_namespace, update_id)
 );
+CREATE TABLE IF NOT EXISTS telegram_connection_start_events (
+    bot_namespace Utf8 NOT NULL,
+    update_id Uint64 NOT NULL,
+    attempt_id Utf8,
+    chat_id Int64,
+    PRIMARY KEY (bot_namespace, update_id)
+);
+CREATE TABLE IF NOT EXISTS telegram_pending_change_events (
+    chat_id Int64 NOT NULL,
+    operation_id Utf8 NOT NULL,
+    PRIMARY KEY (chat_id, operation_id)
+);

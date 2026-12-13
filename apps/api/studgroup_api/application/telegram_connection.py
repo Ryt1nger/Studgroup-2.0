@@ -24,6 +24,7 @@ from studgroup_api.domain.telegram_connection import (
     Member,
     Selection,
     StartEvent,
+    StartReceipt,
 )
 
 T = TypeVar("T")
@@ -42,6 +43,9 @@ class PersonalTransaction(Protocol):
     def put_attempt(self, attempt: Attempt) -> None: ...
     def evidence(self, user_id: UUID, group_id: UUID) -> Evidence | None: ...
     def put_evidence(self, evidence: Evidence) -> None: ...
+    def start_receipt(self, namespace: str, update_id: int) -> StartReceipt | None: ...
+    def put_start_receipt(self, namespace: str, update_id: int, receipt: StartReceipt) -> None: ...
+    def has_pending_change(self, chat_id: int) -> bool: ...
     def event(self, namespace: str, update_id: int) -> EventReceipt | None: ...
     def put_event(self, namespace: str, update_id: int, receipt: EventReceipt) -> None: ...
 
@@ -69,7 +73,9 @@ class GroupStore(Protocol):
     def restore(
         self, binding: Binding, valid_until: datetime,
     ) -> Binding: ...
-    def invalidate(self, chat_id: int, operation_id: UUID, bot_changed: bool) -> None: ...
+    def invalidate(
+        self, chat_id: int, operation_id: UUID, installation: Installation | None,
+    ) -> None: ...
 
 
 class TelegramPort(Protocol):
@@ -93,6 +99,10 @@ def same_selection(a: Selection, b: Selection) -> bool:
         a.user_id == b.user_id and a.telegram_user_id == b.telegram_user_id
         and a.group_id == b.group_id and a.revision == b.revision
     )
+
+
+def owns(a: Attempt, s: Selection) -> bool:
+    return a.user_id == s.user_id and a.group_id == s.group_id and a.selection_revision == s.revision
 
 
 def clean_label(label: str | None) -> str | None:
@@ -141,13 +151,18 @@ class TelegramConnectionService:
             self._current(tx, s)
             a = tx.attempt(s.group_id)
             e = tx.evidence(s.user_id, s.group_id)
-            if a and a.phase == AttemptPhase.PENDING and same_selection(a.selection, s):
-                return ConnectionView(s.group_id, "install", "pending", a.candidate_id)
+            if a and a.phase == AttemptPhase.PENDING:
+                own = owns(a, s)
+                return ConnectionView(
+                    s.group_id, "install" if own else "verify", "pending",
+                    a.candidate_id if own else None,
+                )
             if binding:
                 verified = (
                     e is not None and e.selection_revision == s.revision
                     and e.binding_revision == binding.revision and e.epoch == binding.epoch
                     and self.clock() < e.expires_at and binding.installation == Installation.ACTIVE
+                    and not tx.has_pending_change(binding.chat_id)
                 )
                 status = "verified" if verified else {
                     Installation.ACTIVE: "not_started",
@@ -159,7 +174,7 @@ class TelegramConnectionService:
                     s.group_id, "verify", status,
                     verified_at=e.checked_at if verified and e else None,
                 )
-            if a and same_selection(a.selection, s) and a.selection.session_id == session_id:
+            if a and owns(a, s) and a.session_id == session_id:
                 if a.phase in ACTIVE:
                     if self.clock() >= a.expires_at:
                         return ConnectionView(s.group_id, "install", "expired")
@@ -191,13 +206,18 @@ class TelegramConnectionService:
             old = tx.attempt(s.group_id)
             if old and old.phase == AttemptPhase.PENDING:
                 raise ConnectionError(ConnectionCode.PENDING)
+            if old and old.phase == AttemptPhase.DONE:
+                raise ConnectionError(ConnectionCode.ALREADY_LINKED)
             if old and old.phase in ACTIVE and now < old.expires_at:
-                require(same_selection(old.selection, s), ConnectionCode.NOT_ENTITLED)
-                require(old.selection.session_id == session_id, ConnectionCode.NOT_ENTITLED)
+                require(owns(old, s), ConnectionCode.NOT_ENTITLED)
+                require(old.session_id == session_id, ConnectionCode.NOT_ENTITLED)
             require(tx.by_digest(digest) is None, ConnectionCode.DEPENDENCY)
             if old and old.phase in ACTIVE:
                 tx.put_attempt(replace(old, phase=AttemptPhase.CANCELLED))
-            new = Attempt(uuid4(), current, digest, min(now + TOKEN_TTL, s.session_expires_at))
+            new = Attempt(
+                uuid4(), current.user_id, session_id, current.group_id, current.revision,
+                digest, min(now + TOKEN_TTL, current.session_expires_at),
+            )
             tx.put_attempt(new)
             return new
         a = self.personal.run(write)
@@ -221,28 +241,39 @@ class TelegramConnectionService:
         digest = digest_token(event.token)
         def claim(tx: PersonalTransaction) -> bool:
             a = tx.by_digest(digest)
-            if a is None or a.selection.telegram_user_id != event.actor_id:
-                return False
-            if tx.attempt(a.selection.group_id) != a or self.clock() >= a.expires_at:
+            if a is None or tx.attempt(a.group_id) != a or self.clock() >= a.expires_at:
                 return False
             try:
-                current = self._current(tx, a.selection)
+                current = self._selection(tx, a.session_id)
             except ConnectionError as exc:
                 if exc.code in {
                     ConnectionCode.SESSION, ConnectionCode.CONTEXT, ConnectionCode.GROUP_REQUIRED,
                 }:
                     return False
                 raise
-            if not current.installer_entitled:
+            if not (
+                current.installer_entitled and owns(a, current)
+                and current.telegram_user_id == event.actor_id
+            ):
                 return False
-            if a.phase == AttemptPhase.CANDIDATE:
-                return a.chat_id == event.chat_id
-            if a.phase != AttemptPhase.ISSUED:
+            receipt = tx.start_receipt(event.namespace, event.update_id)
+            if receipt is not None:
+                return (
+                    receipt.attempt_id == a.id and receipt.chat_id == event.chat_id
+                    and a.phase == AttemptPhase.CANDIDATE
+                )
+            if a.phase not in {AttemptPhase.ISSUED, AttemptPhase.CANDIDATE}:
                 return False
-            tx.put_attempt(replace(
-                a, phase=AttemptPhase.CANDIDATE, candidate_id=uuid4(),
-                chat_id=event.chat_id, label=clean_label(event.label),
-            ))
+            if a.phase == AttemptPhase.CANDIDATE and a.chat_id != event.chat_id:
+                return False
+            if a.phase == AttemptPhase.ISSUED:
+                tx.put_attempt(replace(
+                    a, phase=AttemptPhase.CANDIDATE, candidate_id=uuid4(),
+                    chat_id=event.chat_id, label=clean_label(event.label),
+                ))
+            tx.put_start_receipt(
+                event.namespace, event.update_id, StartReceipt(a.id, event.chat_id),
+            )
             return True
         return self.personal.run(claim)
 
@@ -251,18 +282,20 @@ class TelegramConnectionService:
         def write(tx: PersonalTransaction) -> None:
             self._current(tx, s)
             a = tx.attempt(s.group_id)
-            if a and same_selection(a.selection, s):
+            if a and owns(a, s):
                 require(a.phase != AttemptPhase.PENDING, ConnectionCode.PENDING)
-                if a.phase in ACTIVE and a.selection.session_id == session_id:
+                if a.phase in ACTIVE and a.session_id == session_id:
                     tx.put_attempt(replace(a, phase=AttemptPhase.CANCELLED))
         self.personal.run(write)
         return self.state(session_id)
 
     def _check(self, chat_id: int, user_id: int, *, installer: bool) -> None:
         bot = self.telegram.bot(chat_id)
+        require(bot.known, ConnectionCode.DEPENDENCY)
         require(bot.present, ConnectionCode.BOT_MISSING)
         require(bot.bot_ready, ConnectionCode.RIGHTS)
         member = self.telegram.member(chat_id, user_id)
+        require(member.known, ConnectionCode.DEPENDENCY)
         require(member.present, ConnectionCode.NOT_MEMBER)
         if installer:
             require(member.administrator, ConnectionCode.NOT_ADMIN)
@@ -272,12 +305,12 @@ class TelegramConnectionService:
         def read(tx: PersonalTransaction) -> Attempt:
             current = self._current(tx, s)
             a = tx.attempt(s.group_id)
-            if not a or not same_selection(a.selection, current) or a.candidate_id != candidate_id:
+            if not a or not owns(a, current) or a.candidate_id != candidate_id:
                 raise ConnectionError(ConnectionCode.CANDIDATE_INVALID)
             if a.phase in {AttemptPhase.DONE, AttemptPhase.PENDING}:
                 return a
             require(current.installer_entitled, ConnectionCode.NOT_ENTITLED)
-            require(a.selection.session_id == session_id, ConnectionCode.CANDIDATE_INVALID)
+            require(a.session_id == session_id, ConnectionCode.CANDIDATE_INVALID)
             require(self.clock() < a.expires_at, ConnectionCode.EXPIRED)
             require(a.phase == AttemptPhase.CANDIDATE, ConnectionCode.CANDIDATE_INVALID)
             return a
@@ -287,6 +320,8 @@ class TelegramConnectionService:
         if a.chat_id is None:
             raise ConnectionError(ConnectionCode.CANDIDATE_INVALID)
         if a.phase != AttemptPhase.PENDING:
+            require(not self.personal.run(lambda tx: tx.has_pending_change(a.chat_id or 0)),
+                    ConnectionCode.PENDING)
             epoch = self.groups.epoch(a.chat_id)
             observed_at = self.clock()
             self._check(a.chat_id, s.telegram_user_id, installer=True)
@@ -300,6 +335,8 @@ class TelegramConnectionService:
                 require(old == a, ConnectionCode.CANDIDATE_INVALID)
                 require(self.clock() < a.expires_at, ConnectionCode.EXPIRED)
                 require(self.clock() < observed_at + EVIDENCE_TTL, ConnectionCode.EXPIRED)
+                require(a.chat_id is not None and not tx.has_pending_change(a.chat_id),
+                        ConnectionCode.PENDING)
                 pending = replace(
                     a, phase=AttemptPhase.PENDING, operation_id=operation_id,
                     epoch=epoch, observed_at=observed_at,
@@ -307,11 +344,22 @@ class TelegramConnectionService:
                 tx.put_attempt(pending)
                 return pending
             a = self.personal.run(authorize)
+        self._recover(a)
+        # Recheck fresh active session/enrollment and actual membership after
+        # both stores committed. A revoked session never receives evidence.
+        return self.verify(session_id)
+
+    def _recover(self, a: Attempt) -> None:
+        """Resolve exactly one previously authorized durable operation.
+
+        No user evidence is written here; the original session may have expired.
+        The PG port resolves an already committed operation before expiry checks.
+        """
         if a.chat_id is None or a.operation_id is None or a.epoch is None or a.observed_at is None:
             raise ConnectionError(ConnectionCode.DEPENDENCY)
         try:
             self.groups.bind(
-                s.group_id, a.chat_id, a.operation_id, a.epoch,
+                a.group_id, a.chat_id, a.operation_id, a.epoch,
                 min(a.expires_at, a.observed_at + EVIDENCE_TTL),
             )
         except ConnectionError as exc:
@@ -319,28 +367,45 @@ class TelegramConnectionService:
             # classified terminal conflicts may release the durable operation.
             if exc.code in {ConnectionCode.CHAT_CONFLICT, ConnectionCode.EXPIRED}:
                 def fail(tx: PersonalTransaction) -> None:
-                    if tx.attempt(s.group_id) == a:
+                    if tx.attempt(a.group_id) == a:
                         tx.put_attempt(replace(a, phase=AttemptPhase.FAILED))
                 self.personal.run(fail)
             raise
         def finish(tx: PersonalTransaction) -> None:
-            old = tx.attempt(s.group_id)
+            old = tx.attempt(a.group_id)
             if old and old.id == a.id and old.phase == AttemptPhase.DONE:
                 return
             require(old == a, ConnectionCode.DEPENDENCY)
             tx.put_attempt(replace(a, phase=AttemptPhase.DONE))
         self.personal.run(finish)
-        # Recheck fresh active session/enrollment and actual membership after
-        # both stores committed. A revoked session never receives evidence.
-        return self.verify(session_id)
 
     def verify(self, session_id: UUID) -> ConnectionView:
         s = self._get(session_id)
+        def pending(tx: PersonalTransaction) -> Attempt | None:
+            self._current(tx, s)
+            a = tx.attempt(s.group_id)
+            return a if a and a.phase == AttemptPhase.PENDING else None
+        a = self.personal.run(pending)
+        if a:
+            self._recover(a)
         binding = self.groups.binding(s.group_id)
         if binding is None:
             raise ConnectionError(ConnectionCode.LOST)
+        require(not self.personal.run(lambda tx: tx.has_pending_change(binding.chat_id)),
+                ConnectionCode.PENDING)
         observed_at = self.clock()
-        self._check(binding.chat_id, s.telegram_user_id, installer=False)
+        try:
+            self._check(binding.chat_id, s.telegram_user_id, installer=False)
+        except ConnectionError as exc:
+            # Even a failed verification must invalidate previously positive
+            # evidence. Member departure conservatively fences all group evidence.
+            installation = {
+                ConnectionCode.BOT_MISSING: Installation.REMOVED,
+                ConnectionCode.RIGHTS: Installation.INSUFFICIENT,
+                ConnectionCode.DEPENDENCY: Installation.LOST,
+            }.get(exc.code)
+            self.groups.invalidate(binding.chat_id, uuid4(), installation)
+            raise
         require(self.clock() < observed_at + EVIDENCE_TTL, ConnectionCode.EXPIRED)
         # CAS rechecks epoch even if installation was already active.
         current = self.groups.restore(binding, observed_at + EVIDENCE_TTL)
@@ -348,6 +413,7 @@ class TelegramConnectionService:
         def record(tx: PersonalTransaction) -> None:
             self._current(tx, s)
             require(self.clock() < observed_at + EVIDENCE_TTL, ConnectionCode.EXPIRED)
+            require(not tx.has_pending_change(current.chat_id), ConnectionCode.PENDING)
             tx.put_evidence(Evidence(
                 s.user_id, s.group_id, s.revision, current.revision, current.epoch,
                 observed_at, observed_at + EVIDENCE_TTL,
@@ -375,7 +441,9 @@ class TelegramConnectionService:
         receipt = self.personal.run(reserve)
         if receipt.applied:
             return
-        self.groups.invalidate(event.chat_id, receipt.operation_id, event.bot_changed)
+        self.groups.invalidate(
+            event.chat_id, receipt.operation_id, Installation.LOST if event.bot_changed else None,
+        )
         def done(tx: PersonalTransaction) -> None:
             current = tx.event(event.namespace, event.update_id)
             require(current is not None and current.operation_id == receipt.operation_id,

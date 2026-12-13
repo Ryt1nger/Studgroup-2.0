@@ -36,7 +36,9 @@ def upgrade() -> None:
             chat_id BIGINT NOT NULL
                 REFERENCES studgroup_product.telegram_chat_observations(chat_id)
                 ON DELETE RESTRICT,
-            bot_changed BOOLEAN NOT NULL
+            installation VARCHAR(32) CHECK (
+                installation IN ('active', 'removed', 'insufficient_permissions', 'connection_lost')
+            )
         )
     """)
     for table in (

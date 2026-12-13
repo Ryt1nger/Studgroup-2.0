@@ -63,7 +63,10 @@ class Selection:
 @dataclass(frozen=True)
 class Attempt:
     id: UUID
-    selection: Selection
+    user_id: UUID
+    session_id: UUID
+    group_id: UUID
+    selection_revision: int
     digest: bytes
     expires_at: datetime
     phase: AttemptPhase = AttemptPhase.ISSUED
@@ -104,6 +107,10 @@ class Member:
     can_manage_chat: bool = False
 
     @property
+    def known(self) -> bool:
+        return self.status in {"creator", "administrator", "member", "restricted", "left", "kicked"}
+
+    @property
     def present(self) -> bool:
         return self.status in {"creator", "administrator", "member"} or (
             self.status == "restricted" and self.is_member
@@ -140,6 +147,12 @@ class ChangeEvent:
     update_id: int
     chat_id: int
     bot_changed: bool
+
+
+@dataclass(frozen=True)
+class StartReceipt:
+    attempt_id: UUID
+    chat_id: int
 
 
 @dataclass(frozen=True)
