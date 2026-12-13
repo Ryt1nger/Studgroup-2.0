@@ -464,9 +464,21 @@ export function createRegistrationController(
       }
     },
     async poll() {
-      if (stopped || active || !confirmed || view.kind !== "completion") return;
+      if (stopped || active || !confirmed) return;
+      if (view.kind === "home") {
+        const prior = confirmed;
+        const request = start();
+        try {
+          await restore(prior, request);
+        } catch (error) {
+          failed(error, request, prior);
+        }
+        return;
+      }
+      if (view.kind !== "completion") return;
       const state = view.state;
       if (
+        state.kind === "ready" ||
         state.kind === "awaiting-bot" ||
         state.kind === "waiting-for-participant" ||
         (state.kind === "preparing" &&

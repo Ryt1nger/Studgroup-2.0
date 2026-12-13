@@ -36,6 +36,7 @@ export async function exerciseTelegramHost() {
       }
     },
   });
+  const launchCacheBeforeMount = sessionStorage.getItem("tapps/launchParams") !== null;
   let browserDisposals = 0;
   const platform = startTelegram(() => {
     browserDisposals += 1;
@@ -71,6 +72,7 @@ export async function exerciseTelegramHost() {
     kind: platform?.kind,
     proofAvailable,
     storageAudit,
+    launchCacheBeforeMount,
     calls,
     before,
     after: {

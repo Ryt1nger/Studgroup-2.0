@@ -22,4 +22,6 @@ test("Telegram SDK initializes and releases browser-visible resources", async ({
   });
   expect(result.calls).toContain("web_app_ready");
   console.log("SG_STORAGE_AUDIT", JSON.stringify(result.storageAudit));
+  expect(result.launchCacheBeforeMount).toBe(true);
+  expect(result.storageAudit.some((item) => item.key === "tapps/launchParams" || item.launchCache)).toBe(false);
 });
