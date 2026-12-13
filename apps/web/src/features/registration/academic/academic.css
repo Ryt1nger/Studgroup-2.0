@@ -109,3 +109,28 @@
 .academic-form button:disabled {
   opacity: 0.6;
 }
+
+.academic-note,
+.academic-document {
+  display: block;
+  color: var(--reg-muted);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.academic-note {
+  margin-block-start: 10px;
+}
+.academic-status {
+  margin-block-start: 12px;
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.academic-status p {
+  margin: 0;
+}
+.academic-form .reg-text-action {
+  min-block-size: 44px;
+}
