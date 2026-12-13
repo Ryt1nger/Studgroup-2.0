@@ -11,7 +11,6 @@ from studgroup_api.domain.registration import (
     AuthSession,
     RegistrationState,
 )
-
 from studgroup_api.domain.university_account import AccountState, AuthorizedContext, Operation
 
 if TYPE_CHECKING:
