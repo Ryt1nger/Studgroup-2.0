@@ -35,7 +35,8 @@ test("Registration UI completion install", async ({ page }, info) => {
   await expect(page.getByText("Бот добавлен")).toHaveCount(0);
   await capture(page, info, "02-checking.png");
   await scenario(page, "confirm-chat");
-  await expect(page.getByText("Выбранный чат")).toBeVisible();
+  const selectedChat = page.getByText("Выбранный чат", { exact: true });
+  await expect(selectedChat).toBeVisible();
   await capture(page, info, "10-confirm-chat.png");
   await page.getByRole("button", { name: "Подтвердить чат" }).click();
   await expect(fixture).toHaveAttribute("data-action", "confirm-chat");
@@ -175,9 +176,10 @@ test("Registration UI completion expired attempt", async ({ page }, info) => {
   const confirm = page.getByRole("button", { name: "Подтвердить чат" });
   await confirm.click();
   await scenario(page, "expired");
+  const selectedChat = page.getByText("Выбранный чат", { exact: true });
   await expect(page.getByText("Время подключения истекло")).toBeVisible();
   await expect(confirm).toHaveCount(0);
-  await expect(page.getByText("Выбранный чат")).toHaveCount(0);
+  await expect(selectedChat).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
   await capture(page, info, "11-expired.png");
   const restart = page.getByRole("button", { name: "Начать заново" });
@@ -191,7 +193,7 @@ test("Registration UI completion expired attempt", async ({ page }, info) => {
   await restart.click();
   await scenario(page, "install");
   await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
-  await expect(page.getByText("Выбранный чат")).toHaveCount(0);
+  await expect(selectedChat).toHaveCount(0);
 });
 
 test("Registration UI completion waiting", async ({ page }, info) => {
