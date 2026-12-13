@@ -19,7 +19,6 @@ from test_ydb_storage import synthetic_id
 from studgroup_api.application.bootstrap_worker import BootstrapWorker
 from studgroup_api.domain.bootstrap import (
     LEASE_SECONDS,
-    BootstrapFailure,
     PersonalResult,
     PublicResult,
 )
@@ -215,7 +214,8 @@ async def test_native_unknown_personal_receipt_commit(app, monkeypatch, committe
             assert queue.succeed(lease, result)
 
 
-async def test_worker_end_to_end_and_completed_reentry_revocation(app, monkeypatch):
+@pytest.mark.parametrize("committed", [False, True])
+async def test_worker_end_to_end_and_completed_reentry_revocation(app, monkeypatch, committed):
     uid, chat = synthetic_id(), -synthetic_id()
     async with client_for(app) as c:
         state = await enrolled(c, uid)
@@ -229,6 +229,12 @@ async def test_worker_end_to_end_and_completed_reentry_revocation(app, monkeypat
         status = (await c.get(PREP, headers=context(state))).json()
         assert status["shared"]["status"] == status["personal"]["status"] == "succeeded"
         assert status["can_complete"] is False
+        # A later student reuses the already successful shared receipt.
+        async with client_for(app) as later:
+            same = await enrolled(later, key=state["academic_group"]["group_code"])
+            joined = (await later.get(PREP, headers=context(same))).json()
+            assert joined["shared"] == status["shared"]
+            assert joined["personal"]["status"] == "not_started"
         # The worker must not elevate the first student. Only the independent
         # synthetic entitlement fixture (agent 06 boundary) can enable install.
         def entitlement(repo):
@@ -250,6 +256,25 @@ async def test_worker_end_to_end_and_completed_reentry_revocation(app, monkeypat
         check = (await c.get(PREP, headers=context(state))).json()
         assert check["can_complete"] and check["access_scope"] == "registration"
         assert (await c.get("/registration/state", headers=context(state))).json()["next_step"] == "preparation"
+        store = app.state.registration_store
+        original = store.commit
+        commits = 0
+
+        def uncertain(tx, deadline):
+            nonlocal commits
+            commits += 1
+            if commits == 1:
+                return original(tx, deadline)
+            if committed:
+                original(tx, deadline)
+            raise ydb.Undetermined("synthetic final completion acknowledgement lost")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "commit", uncertain)
+            check_error(await c.post(COMPLETE, json={}, headers=context(state)), 503, "dependency_unavailable")
+        assert commits == 2
+        recovered = (await c.get("/registration/state", headers=context(state))).json()
+        assert recovered["registration_complete"] is committed
         final = await c.post(COMPLETE, json={}, headers=context(state))
         assert final.status_code == 200, final.text
         completed = final.json()
@@ -275,19 +300,24 @@ async def test_worker_end_to_end_and_completed_reentry_revocation(app, monkeypat
             assert (await new.get("/registration/state", headers=context(resumed))).json()["registration_complete"] is True
 
 
-async def test_invalid_source_receipt_never_confirms_group(app):
-    class WrongGroup(SyntheticResults):
+@pytest.mark.parametrize("wrong_group", [False, True])
+async def test_invalid_source_receipt_never_confirms_group(app, wrong_group):
+    class InvalidResult(SyntheticResults):
         def personal(self, task):
-            raise BootstrapFailure("source_rejected", retryable=False)
+            return PersonalResult(
+                "synthetic-personal-v1", str(uuid4()), str(uuid4()),
+                uuid4() if wrong_group else task.group_id,
+                True, wrong_group, True,
+            )
 
     async with client_for(app) as c:
         state = await enrolled(c)
         await prepare_lk(c, state)
         priority(app, state)
-        worker = BootstrapWorker(PublicQueue(app.state.database), PersonalQueue(app.state.registration_store), WrongGroup())
+        worker = BootstrapWorker(PublicQueue(app.state.database), PersonalQueue(app.state.registration_store), InvalidResult())
         assert worker.run_once()
         check = (await c.get(PREP, headers=context(state))).json()
         assert check["personal"]["status"] == "failed"
-        assert check["personal"]["error_code"] == "source_rejected"
+        assert check["personal"]["error_code"] == "invalid_result"
         assert not check["can_complete"]
         assert (await c.get(LK_PATH, headers=context(state))).json()["verification_status"] == "not_verified"
