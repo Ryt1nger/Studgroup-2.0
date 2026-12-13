@@ -41,8 +41,8 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function oneOf<T extends string>(value: unknown, items: readonly T[]): value is T {
-  return typeof value === "string" && items.some((item) => item === value);
+function oneOf<T extends string>(v: unknown, items: readonly T[]): v is T {
+  return typeof v === "string" && items.some((item) => item === v);
 }
 
 function timestamp(value: unknown): value is string {
