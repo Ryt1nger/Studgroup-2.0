@@ -56,7 +56,7 @@ export function createRegistrationController(
       () => reset("Сессия истекла. Откройте приложение заново."),
       Date.parse(state.session_expires_at) - Date.now(),
     );
-    if (state.next_step === "academic_group") {
+    if (state.next_step !== "display_name") {
       draft = undefined;
       emit({ kind: "saved" });
     } else
@@ -186,7 +186,7 @@ export function createRegistrationController(
           request.signal,
         );
         if (!current(request) || !check(result, prior)) return;
-        if (result.next_step !== "academic_group" || !result.display_name) {
+        if (result.next_step === "display_name" || !result.display_name) {
           reset("Сервер не подтвердил сохранение. Откройте приложение заново.");
           return;
         }
