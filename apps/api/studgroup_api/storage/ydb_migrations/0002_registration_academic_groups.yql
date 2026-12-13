@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS registration_academic_groups (
+    user_id Utf8 NOT NULL,
+    academic_group_id Utf8,
+    institution_id Utf8,
+    normalized_group_code Utf8,
+    selection_version Uint64,
+    selected_at Timestamp,
+    PRIMARY KEY (user_id)
+);

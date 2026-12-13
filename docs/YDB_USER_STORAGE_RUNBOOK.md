@@ -8,9 +8,10 @@ infra confirms it was never applied on the permanent stand. Prior disposable
 test volumes containing that old revision must not be reused. No historical
 data is copied. Old StudGroup databases are not touched.
 
-Registration exclusively uses the official YDB SDK; SQLAlchemy/Alembic
-serve only the PostgreSQL product DB. No user/identity/session/profile
-table in PostgreSQL. The active OpenAPI is byte-identical.
+Personal registration data exclusively uses the official YDB SDK; SQLAlchemy/Alembic
+serve only the PostgreSQL product catalog. SG-BE-003 adds the private institution/group
+catalog, with personal selection and progress still only in YDB. No user/identity/session/profile
+table in PostgreSQL. The active OpenAPI includes the approved step 2 contract.
 Registration remains disabled except the explicit synthetic test gate.
 
 ## Local isolated startup
@@ -91,13 +92,15 @@ gate remains closed in staging/production even with both DBs healthy.
 ## Schema and rollback
 
 Versioned YQL is packaged under studgroup_api/storage/ydb_migrations.
-It creates seven row tables, no TTL or secondary indexes. Key columns
+v0001 creates seven row tables; v0002 adds one personal selection table, no TTL or secondary indexes. Key columns
 are NOT NULL; all other columns are nullable at storage level for row
 table compatibility, with strict adapter invariants for mandatory
 values. Only display_name and revoked_at may be missing in valid data.
 The schema runner validates exact column types, nullability, PK and
-indexes/TTL, then records v0001 and SHA-256 checksum. Re-run is
-idempotent; schema mismatch fails closed, no destructive recovery.
+indexes/TTL, then records each sequential immutable version and its SHA-256 checksum.
+It validates a contiguous ledger prefix and recovers only unrecorded empty DDL.
+Recorded missing tables and checksum drift fail closed; no destructive recovery.
+See [SG-BE-003 implementation](SG-BE-003_IMPLEMENTATION.md).
 Migration CLI is for isolated DBs and one operator at a time. Discovery can succeed before the local storage pools bind; the explicit local migration command retries only this specific startup refusal, with a fixed maximum of ten attempts, and never retries arbitrary DDL failures.
 Do not use old PostgreSQL registration code for rollback after transition;
 gate closed, restore a compatible YDB-aware build instead. No

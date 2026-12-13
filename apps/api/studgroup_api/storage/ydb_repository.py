@@ -2,20 +2,40 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import ydb
 
+from studgroup_api.domain.academic_group import normalize_group_code, valid_institution_id
 from studgroup_api.domain.registration import (
     MAX_TELEGRAM_ID,
     TEST_CONSENT_VERSION,
+    AcademicGroup,
+    AcademicGroupSelection,
     AuthSession,
+    RegistrationCode,
+    RegistrationError,
     RegistrationState,
     RegistrationStep,
     normalize_display_name,
 )
+from studgroup_api.domain.university_account import (
+    AccountState,
+    AuthorizedContext,
+    ConsentEvent,
+    ConsentSlot,
+    ConsentStatus,
+    Operation,
+    Purpose,
+    check_revision,
+    validate_owner,
+    view,
+)
 from studgroup_api.storage.ydb_schema import TABLES
+
+if TYPE_CHECKING:
+    from studgroup_api.application.university_account import Mutation
 
 Row = dict[str, Any]
 
@@ -85,7 +105,13 @@ class YdbRepository:
         for name, value in values.items():
             kind = spec.columns[name]
             optional = value is None
-            if optional and name not in {"display_name", "revoked_at"}:
+            if optional and (table, name) not in {
+                ("users", "display_name"), ("auth_sessions", "revoked_at"),
+                ("university_account_state", "verified_revision"),
+                ("university_account_state", "storage_consent_event_id"),
+                ("university_account_state", "access_consent_event_id"),
+                ("consent_records", "related_acceptance_id"),
+            }:
                 raise broken()
             param_type = getattr(ydb.PrimitiveType, kind)
             if optional:
@@ -113,7 +139,7 @@ class YdbRepository:
             raise broken()
         # Explicit absent-key read protects both optimistic conflict handling and
         # collision classification. INSERT never overwrites an existing key.
-        if self.one(table, values[spec.key]) is not None:
+        if self.select(table, {key: values[key] for key in spec.keys}):
             raise KeyConflict()
         decl, params = self.parameters(table, values)
         columns = ", ".join(values)
@@ -159,11 +185,24 @@ class YdbRepository:
             raise broken()
         name = user["display_name"]
         step = progress["next_step"]
+        selection = self._selection(user_id)
         if name is None:
-            if step != RegistrationStep.DISPLAY_NAME:
+            if step != RegistrationStep.DISPLAY_NAME or selection is not None:
                 raise broken()
         else:
-            if not isinstance(name, str) or step != RegistrationStep.ACADEMIC_GROUP:
+            if not isinstance(name, str):
+                raise broken()
+            if step == RegistrationStep.ACADEMIC_GROUP:
+                if selection is not None:
+                    raise broken()
+            elif step in (RegistrationStep.UNIVERSITY_ACCOUNT, RegistrationStep.BOT_CONNECTION):
+                if selection is None:
+                    raise broken()
+                if step == RegistrationStep.BOT_CONNECTION and not self.university_account_state(
+                    user_id, selection.group.institution_id,
+                ).saved:
+                    raise broken()
+            else:
                 raise broken()
             try:
                 valid = normalize_display_name(name) == name
@@ -172,6 +211,57 @@ class YdbRepository:
             if not valid:
                 raise broken()
         return user, progress
+
+    def _selection(self, user_id: UUID) -> AcademicGroupSelection | None:
+        row = self.one("registration_academic_groups", str(user_id))
+        if row is None:
+            return None
+        institution = row["institution_id"]
+        code = row["normalized_group_code"]
+        version = row["selection_version"]
+        if (
+            uuid_value(row["user_id"]) != user_id
+            or not isinstance(institution, str) or not valid_institution_id(institution)
+            or not isinstance(code, str) or type(version) is not int or version != 1
+        ):
+            raise broken()
+        try:
+            if normalize_group_code(code) != code:
+                raise broken()
+        except RegistrationError:
+            raise broken() from None
+        return AcademicGroupSelection(
+            AcademicGroup(uuid_value(row["academic_group_id"]), institution, code),
+            version, timestamp(row["selected_at"]),
+        )
+
+    def get_group_selection(self, user_id: UUID) -> AcademicGroupSelection | None:
+        self.identity(user_id)
+        return self._selection(user_id)
+
+    def confirm_group_selection(
+        self, user_id: UUID, group: AcademicGroup, now: datetime
+    ) -> AcademicGroupSelection:
+        _, progress = self.identity(user_id)
+        selected = self._selection(user_id)
+        if selected is not None:
+            if selected.group != group:
+                raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+            return selected
+        if progress["next_step"] != RegistrationStep.ACADEMIC_GROUP:
+            raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+        if not valid_institution_id(group.institution_id) or normalize_group_code(group.group_code) != group.group_code:
+            raise broken()
+        self.insert("registration_academic_groups", {
+            "user_id": str(user_id), "academic_group_id": str(group.id),
+            "institution_id": group.institution_id, "normalized_group_code": group.group_code,
+            "selection_version": 1, "selected_at": now,
+        })
+        self.update("registration_sessions", {
+            "user_id": str(user_id), "next_step": RegistrationStep.UNIVERSITY_ACCOUNT.value,
+            "updated_at": now,
+        })
+        return AcademicGroupSelection(group, 1, now)
 
     def auth(self, session_id: UUID) -> AuthSession:
         row = self.one("auth_sessions", str(session_id))
@@ -262,19 +352,179 @@ class YdbRepository:
 
     def state(self, auth: AuthSession) -> RegistrationState:
         user, progress = self.identity(auth.user_id)
+        selection = self._selection(auth.user_id)
+        step = RegistrationStep(progress["next_step"])
+        if step == RegistrationStep.BOT_CONNECTION and selection is not None:
+            lk = view(self.university_account_state(auth.user_id, selection.group.institution_id))
+            if lk.storage_consent_status != ConsentStatus.ACCEPTED or lk.access_consent_status != ConsentStatus.ACCEPTED:
+                step = RegistrationStep.UNIVERSITY_ACCOUNT
         return RegistrationState(
             auth.user_id, auth.id, user["display_name"],
-            RegistrationStep(progress["next_step"]), auth.expires_at,
+            step, auth.expires_at,
+            selection.group if selection is not None else None,
         )
 
     def save_name(self, user_id: UUID, name: str, now: datetime) -> None:
         user, progress = self.identity(user_id)
-        if user["display_name"] != name or progress["next_step"] != RegistrationStep.ACADEMIC_GROUP:
+        changed = user["display_name"] != name
+        if changed:
             self.update("users", {"id": str(user_id), "display_name": name, "updated_at": now})
+        if changed or progress["next_step"] == RegistrationStep.DISPLAY_NAME:
+            step = RegistrationStep(progress["next_step"])
+            if step == RegistrationStep.DISPLAY_NAME:
+                step = RegistrationStep.ACADEMIC_GROUP
             self.update("registration_sessions", {
-                "user_id": str(user_id), "next_step": RegistrationStep.ACADEMIC_GROUP.value,
-                "updated_at": now,
+                "user_id": str(user_id), "next_step": step.value, "updated_at": now,
             })
 
     def revoke_session(self, session_id: UUID, now: datetime) -> None:
         self.update("auth_sessions", {"id": str(session_id), "revoked_at": now})
+
+
+    def _lk_consent(self, row: Row, purpose: Purpose) -> ConsentSlot:
+        prefix = "storage" if purpose == Purpose.STORAGE else "access"
+        status = ConsentStatus(row[f"{prefix}_consent_status"])
+        event_id = row[f"{prefix}_consent_event_id"]
+        if event_id is None:
+            return ConsentSlot(status)
+        event = self.one("consent_records", str(uuid_value(event_id)))
+        if event is None or event["synthetic"] != 1:
+            raise broken()
+        return ConsentSlot(status, ConsentEvent(
+            uuid_value(event["event_id"]), uuid_value(event["user_id"]),
+            event["institution_id"], uuid_value(event["auth_session_id"]),
+            Purpose(event["purpose"]), event["document_version"], event["document_sha256"],
+            event["event_type"], timestamp(event["recorded_at"]),
+            uuid_value(event["operation_id"]),
+            None if event["related_acceptance_id"] is None else uuid_value(event["related_acceptance_id"]),
+            True,
+        ))
+
+    def university_account_state(self, user_id: UUID, institution_id: str) -> AccountState:
+        row = self.one("university_account_state", str(user_id))
+        secret = self.one("university_account_secrets", str(user_id))
+        if row is None:
+            if secret is not None:
+                raise broken()
+            return AccountState()
+        if (uuid_value(row["user_id"]) != user_id or row["institution_id"] != institution_id
+                or row["credentials_status"] not in {"saved", "not_saved"}):
+            raise broken()
+        timestamp(row["updated_at"])
+        state = AccountState(
+            row["revision"], row["credentials_status"] == "saved", row["verified_revision"],
+            self._lk_consent(row, Purpose.STORAGE), self._lk_consent(row, Purpose.ACCESS),
+        )
+        validate_owner(state, AuthorizedContext(user_id, institution_id, UUID(int=0)))
+        if state.saved != (secret is not None):
+            raise broken()
+        if secret is not None and (
+            uuid_value(secret["user_id"]) != user_id
+            or secret["institution_id"] != institution_id or secret["revision"] != state.revision
+            or secret["envelope_version"] != 1 or secret["algorithm"] != "AES-256-GCM"
+            or not isinstance(secret["nonce"], bytes) or len(secret["nonce"]) != 12
+            or not isinstance(secret["ciphertext"], bytes) or not 16 <= len(secret["ciphertext"]) <= 8192
+            or not isinstance(secret["wrapped_nonce"], bytes) or len(secret["wrapped_nonce"]) != 12
+            or not isinstance(secret["wrapped_dek"], bytes) or len(secret["wrapped_dek"]) != 48
+            or not secret["kek_id"] or not secret["kek_version"]
+        ):
+            raise broken()
+        return state
+
+    def university_account_operation(self, user_id: UUID, operation_id: UUID) -> Operation | None:
+        row = self.one("university_account_operations", f"{user_id}:{operation_id}")
+        if row is None:
+            return None
+        if (uuid_value(row["user_id"]) != user_id
+                or uuid_value(row["operation_id"]) != operation_id
+                or row["action"] not in {"save", "delete"}
+                or type(row["expected_revision"]) is not int
+                or type(row["applied_revision"]) is not int
+                or not 0 <= row["expected_revision"] <= row["applied_revision"] <= (1 << 53) - 1
+                or row["applied_revision"] - row["expected_revision"] not in {0, 1}
+                or (row["action"] == "save" and row["applied_revision"] == row["expected_revision"])):
+            raise broken()
+        timestamp(row["recorded_at"])
+        return Operation(operation_id, row["action"], row["expected_revision"], row["applied_revision"])
+
+    def _lk_delete(self, table: str, user_id: UUID) -> None:
+        if table not in {"university_account_state", "university_account_secrets"}:
+            raise broken()
+        decl, params = self.parameters(table, {"user_id": str(user_id)})
+        self.rows(f"{decl} DELETE FROM {table} WHERE user_id = $user_id;", params)
+
+    def apply_university_account(self, context: AuthorizedContext, mutation: "Mutation") -> None:
+        user_id = context.user_id
+        selection = self.get_group_selection(user_id)
+        if (selection is None or selection.group.id != context.group_id
+                or selection.version != context.selection_version
+                or selection.group.institution_id != context.institution_id):
+            raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+        prior = self.university_account_state(user_id, context.institution_id)
+        op = mutation.operation
+        check_revision(prior, op.expected_revision)
+        if self.university_account_operation(user_id, op.operation_id) is not None:
+            raise KeyConflict()
+        now = datetime.now(UTC)
+        self.insert("university_account_operations", {
+            "operation_key": f"{user_id}:{op.operation_id}", "user_id": str(user_id),
+            "operation_id": str(op.operation_id), "action": op.action,
+            "expected_revision": op.expected_revision, "applied_revision": op.applied_revision,
+            "recorded_at": now,
+        })
+        if mutation.progress_hint is None:
+            if op.action != "delete" or prior.saved or mutation.state != prior or mutation.events:
+                raise broken()
+            return
+        state = mutation.state
+        validate_owner(state, context)
+        if (state.revision != op.applied_revision or state.revision != prior.revision + 1
+                or state.verified_revision is not None
+                or state.saved != (mutation.envelope is not None)
+                or len(mutation.events) != 2
+                or {event.purpose for event in mutation.events} != {Purpose.STORAGE, Purpose.ACCESS}):
+            raise broken()
+        for event in mutation.events:
+            if (event.user_id != user_id or event.institution_id != context.institution_id
+                    or event.session_id != context.session_id or event.operation_id != op.operation_id
+                    or event.synthetic is not True
+                    or event.event_type != ("accepted" if state.saved else "withdrawn")):
+                raise broken()
+            self.insert("consent_records", {
+                "event_id": str(event.event_id), "user_id": str(event.user_id),
+                "institution_id": event.institution_id, "auth_session_id": str(event.session_id),
+                "purpose": event.purpose.value, "document_version": event.version,
+                "document_sha256": event.document_sha256, "event_type": event.event_type,
+                "recorded_at": event.recorded_at, "operation_id": str(event.operation_id),
+                "related_acceptance_id": None if event.related_acceptance_id is None else str(event.related_acceptance_id),
+                "synthetic": 1,
+            })
+        # Replace rows only within the same serializable transaction; no independent commit.
+        self._lk_delete("university_account_secrets", user_id)
+        self._lk_delete("university_account_state", user_id)
+        self.insert("university_account_state", {
+            "user_id": str(user_id), "institution_id": context.institution_id,
+            "revision": state.revision, "credentials_status": "saved" if state.saved else "not_saved",
+            "verified_revision": None, "storage_consent_status": state.storage.status.value,
+            "storage_consent_event_id": str(state.storage.acceptance.event_id) if state.storage.acceptance else None,
+            "access_consent_status": state.access.status.value,
+            "access_consent_event_id": str(state.access.acceptance.event_id) if state.access.acceptance else None,
+            "updated_at": now,
+        })
+        envelope = mutation.envelope
+        if envelope is not None:
+            self.insert("university_account_secrets", {
+                "user_id": str(user_id), "institution_id": context.institution_id,
+                "revision": state.revision, "envelope_version": envelope.version,
+                "algorithm": envelope.algorithm, "nonce": envelope.nonce, "ciphertext": envelope.ciphertext,
+                "kek_id": envelope.wrapped_key.key_id, "kek_version": envelope.wrapped_key.key_version,
+                "wrapped_nonce": envelope.wrapped_key.nonce, "wrapped_dek": envelope.wrapped_key.ciphertext,
+                "created_at": now, "updated_at": now,
+            })
+        status = view(state)
+        step = RegistrationStep.BOT_CONNECTION if (
+            state.saved and status.storage_consent_status == status.access_consent_status == ConsentStatus.ACCEPTED
+        ) else RegistrationStep.UNIVERSITY_ACCOUNT
+        self.update("registration_sessions", {
+            "user_id": str(user_id), "next_step": step.value, "updated_at": now,
+        })
