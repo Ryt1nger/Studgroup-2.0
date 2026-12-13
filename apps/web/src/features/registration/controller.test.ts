@@ -88,16 +88,14 @@ function setup() {
   const account = {
     state: vi.fn().mockResolvedValue(absent),
     documents: vi.fn().mockResolvedValue(documents),
-    begin: vi
-      .fn()
-      .mockReturnValue({
-        action: "save",
-        operation_id: "00000000-0000-4000-8000-000000000004",
-        expected_revision: 0,
-        userId: initial.user_id,
-        sessionId: initial.registration_session_id,
-        groupId: group.id,
-      }),
+    begin: vi.fn().mockReturnValue({
+      action: "save",
+      operation_id: "00000000-0000-4000-8000-000000000004",
+      expected_revision: 0,
+      userId: initial.user_id,
+      sessionId: initial.registration_session_id,
+      groupId: group.id,
+    }),
     save: vi.fn().mockResolvedValue(stored),
     remove: vi.fn(),
     recover: vi.fn(),

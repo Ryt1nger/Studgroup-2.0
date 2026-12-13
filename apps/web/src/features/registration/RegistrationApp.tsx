@@ -109,7 +109,8 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
                     owner: platform,
                     view: {
                       kind: "auth-error",
-                      message: "Нет данных запуска. Откройте приложение заново.",
+                      message:
+                        "Нет данных запуска. Откройте приложение заново.",
                       retryable: false,
                     },
                   });
