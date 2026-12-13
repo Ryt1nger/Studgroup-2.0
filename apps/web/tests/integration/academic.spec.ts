@@ -64,7 +64,9 @@ test("Registration UI: university account", async ({ page }, testInfo) => {
   await checks.nth(0).check();
   await expect(next).toBeEnabled();
   await next.click();
-  await expect(page.getByRole("button", { name: "Сохранение…" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Сохранение…" }),
+  ).toBeDisabled();
   await expect(page.getByRole("alert")).toContainText(
     "Не удалось сохранить данные",
   );
