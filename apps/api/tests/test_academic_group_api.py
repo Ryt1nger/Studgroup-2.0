@@ -337,10 +337,21 @@ async def test_pg_has_only_catalog_no_personal_columns(app):
             "SELECT table_name, column_name FROM information_schema.columns "
             "WHERE table_schema='studgroup_product'"
         )).all()
-        assert {row.table_name for row in columns} == {"institutions", "academic_groups"}
-        assert {row.column_name for row in columns if row.table_name == "academic_groups"} == {
-            "id", "institution_id", "normalized_group_code", "status", "created_at",
+        # Keep the original strict catalog/PII invariant; v3 extends it with
+        # exact shared-only Telegram metadata, never personal membership.
+        allowed = {
+            "institutions": {"id", "name", "is_enabled"},
+            "academic_groups": {"id", "institution_id", "normalized_group_code", "status", "created_at"},
+            "telegram_chat_observations": {"chat_id", "epoch"},
+            "telegram_group_connections": {
+                "group_id", "chat_id", "operation_id", "binding_revision", "installation", "verified_at",
+            },
+            "telegram_applied_events": {"operation_id", "chat_id", "installation"},
+            "telegram_binding_rejections": {"operation_id", "group_id", "chat_id", "reason"},
         }
+        assert {row.table_name for row in columns} == set(allowed)
+        for table, names in allowed.items():
+            assert {row.column_name for row in columns if row.table_name == table} == names
         assert not session.execute(text(
             "SELECT EXISTS (SELECT 1 FROM pg_namespace n, "
             "LATERAL aclexplode(n.nspacl) a WHERE n.nspname='studgroup_product' "
