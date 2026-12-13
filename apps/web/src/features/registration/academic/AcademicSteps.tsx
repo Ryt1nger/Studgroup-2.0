@@ -200,14 +200,16 @@ export function UniversityAccountStep({
         autoComplete="off"
         noValidate
       >
-        <button
-          type="button"
-          className="academic-back"
-          onClick={onBack}
-          disabled={submitting}
-        >
-          ← Назад
-        </button>
+        {(onBack || onLogout) && (
+          <button
+            className="academic-back"
+            type="button"
+            disabled={submitting}
+            onClick={onBack ?? onLogout}
+          >
+            {onBack ? "← Назад" : "Выйти"}
+          </button>
+        )}
         <StepHeading step={3}>{accountHint}</StepHeading>
         <div className="reg-field academic-field">
           <input
