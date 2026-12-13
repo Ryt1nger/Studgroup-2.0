@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import Protocol, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar
 from uuid import UUID
 
 from studgroup_api.domain.registration import (
@@ -11,6 +11,11 @@ from studgroup_api.domain.registration import (
     AuthSession,
     RegistrationState,
 )
+
+from studgroup_api.domain.university_account import AccountState, AuthorizedContext, Operation
+
+if TYPE_CHECKING:
+    from studgroup_api.application.university_account import Mutation
 
 T = TypeVar("T")
 
@@ -26,6 +31,9 @@ class RegistrationRepository(Protocol):
     def confirm_group_selection(
         self, user_id: UUID, group: AcademicGroup, now: datetime
     ) -> AcademicGroupSelection: ...
+    def university_account_state(self, user_id: UUID, institution_id: str) -> AccountState: ...
+    def university_account_operation(self, user_id: UUID, operation_id: UUID) -> Operation | None: ...
+    def apply_university_account(self, context: AuthorizedContext, mutation: "Mutation") -> None: ...
     def revoke_session(self, session_id: UUID, now: datetime) -> None: ...
 
 
