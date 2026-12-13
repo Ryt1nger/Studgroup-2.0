@@ -59,6 +59,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configure_logging()
         try:
             resolved_settings = settings if settings is not None else Settings()
+            lk_keyring = resolved_settings.registration_test_lk_keyring
+            cipher = (
+                EnvelopeCipher(SyntheticKeyProvider(
+                    lk_keyring.get_secret_value() if lk_keyring is not None else None,
+                    environment=resolved_settings.environment,
+                ))
+                if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled
+                else None
+            )
             database = Database(resolved_settings)
             try:
                 user_store = YdbStore(resolved_settings)
@@ -71,11 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.database = database
         app.state.registration_store = user_store
         app.state.settings = resolved_settings
-        app.state.university_account_cipher = (
-            EnvelopeCipher(SyntheticKeyProvider())
-            if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled
-            else None
-        )
+        app.state.university_account_cipher = cipher
         app.state.telegram_connection_factory = None
         key = resolved_settings.registration_test_signing_key
         if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled and key is not None:
