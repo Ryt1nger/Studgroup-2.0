@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../shared/api/client";
-import type { RegistrationState } from "./api";
+import { decodeState, type RegistrationState } from "./api";
 import {
   createRegistrationController,
   type RegistrationView,
@@ -10,6 +10,7 @@ const state = (): RegistrationState => ({
   user_id: "00000000-0000-4000-8000-000000000001",
   registration_session_id: "00000000-0000-4000-8000-000000000002",
   display_name: null,
+  academic_group: null,
   next_step: "display_name",
   registration_complete: false,
   access_scope: "registration",
@@ -148,5 +149,32 @@ it("failed logout never restores profile; explicit retry revokes only the same c
       retryable: false,
     }),
   );
+  controller.dispose();
+});
+
+it("decodes required nullable group and restores later progress without name reset", async () => {
+  const { initial, api, publish, controller } = setup();
+  const group = {
+    id: "00000000-0000-4000-8000-000000000003",
+    institution_id: "ranepa",
+    group_code: "DEMO-01.2",
+  };
+  const advanced = {
+    ...initial,
+    display_name: "Synthetic",
+    next_step: "university_account",
+    academic_group: group,
+  } satisfies RegistrationState;
+  expect(decodeState(initial).academic_group).toBeNull();
+  expect(decodeState(advanced)).toEqual(advanced);
+  expect(() => decodeState({ ...advanced, academic_group: null })).toThrow();
+  expect(() => decodeState({ ...initial, academic_group: group })).toThrow();
+  expect(() =>
+    decodeState({ ...initial, academic_group: undefined }),
+  ).toThrow();
+  api.authenticate.mockResolvedValue(advanced);
+  api.state.mockResolvedValue(advanced);
+  await controller.authenticate("synthetic-proof");
+  expect(publish).toHaveBeenLastCalledWith({ kind: "saved" });
   controller.dispose();
 });

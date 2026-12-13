@@ -1,0 +1,54 @@
+CREATE TABLE IF NOT EXISTS university_account_state (
+    user_id Utf8 NOT NULL,
+    institution_id Utf8,
+    revision Uint64,
+    credentials_status Utf8,
+    verified_revision Uint64,
+    storage_consent_status Utf8,
+    storage_consent_event_id Utf8,
+    access_consent_status Utf8,
+    access_consent_event_id Utf8,
+    updated_at Timestamp,
+    PRIMARY KEY (user_id)
+);
+CREATE TABLE IF NOT EXISTS university_account_secrets (
+    user_id Utf8 NOT NULL,
+    institution_id Utf8,
+    revision Uint64,
+    envelope_version Uint32,
+    algorithm Utf8,
+    nonce String,
+    ciphertext String,
+    kek_id Utf8,
+    kek_version Utf8,
+    wrapped_nonce String,
+    wrapped_dek String,
+    created_at Timestamp,
+    updated_at Timestamp,
+    PRIMARY KEY (user_id)
+);
+CREATE TABLE IF NOT EXISTS consent_records (
+    event_id Utf8 NOT NULL,
+    user_id Utf8,
+    institution_id Utf8,
+    auth_session_id Utf8,
+    purpose Utf8,
+    document_version Utf8,
+    document_sha256 Utf8,
+    event_type Utf8,
+    recorded_at Timestamp,
+    operation_id Utf8,
+    related_acceptance_id Utf8,
+    synthetic Uint32,
+    PRIMARY KEY (event_id)
+);
+CREATE TABLE IF NOT EXISTS university_account_operations (
+    operation_key Utf8 NOT NULL,
+    user_id Utf8,
+    operation_id Utf8,
+    action Utf8,
+    expected_revision Uint64,
+    applied_revision Uint64,
+    recorded_at Timestamp,
+    PRIMARY KEY (operation_key)
+);
