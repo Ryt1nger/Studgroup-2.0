@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from "react";
+import { createContext, useContext, useId, useRef, type ReactNode } from "react";
 import symbol from "./assets/studgroup-symbol.png";
 import wordmark from "./assets/studgroup-wordmark.png";
 import {
@@ -40,49 +40,49 @@ export function StudGroupLogo() {
   );
 }
 
-export function RegistrationFrame({
-  children,
-  footer,
-  intro = false,
-  stepKey,
-  direction,
-  phase,
-  interrupted = false,
-}: RegistrationFrameProps) {
-  const motion = useRegistrationIntro(intro, interrupted);
-  const playing = motion.phase !== "ready";
+type StageProps = Pick<RegistrationFrameProps, "stepKey" | "direction" | "phase" | "interrupted"> & { playing: boolean };
+const FrameContext = createContext<StageProps | null>(null);
+
+function RegistrationStage({ children, footer, playing, stepKey, direction, phase, interrupted }: StageProps & Pick<RegistrationFrameProps, "children" | "footer">) {
   return (
-    <div
-      className="reg-screen"
-      data-intro-phase={motion.phase}
-      data-motion-interrupted={motion.interrupted || undefined}
-      style={motionStyle}
-    >
-      <header className="reg-header">
-        <StudGroupLogo />
-      </header>
-      <main
-        className="reg-body"
-        inert={playing}
-        aria-hidden={playing || undefined}
-      >
-        <RegistrationStepTransition
-          stepKey={stepKey}
-          direction={direction}
-          phase={phase ?? (intro ? "idle" : "enter")}
-          interrupted={motion.interrupted || playing}
-        >
+    <>
+      <main className="reg-body" inert={playing} aria-hidden={playing || undefined}>
+        <RegistrationStepTransition stepKey={stepKey} direction={direction} phase={phase} interrupted={interrupted || playing}>
           {children}
         </RegistrationStepTransition>
       </main>
-      {footer && (
-        <footer
-          className="reg-footer"
-          inert={playing}
-          aria-hidden={playing || undefined}
-        >
-          {footer}
-        </footer>
+      {footer && <footer className="reg-footer" inert={playing} aria-hidden={playing || undefined}>{footer}</footer>}
+    </>
+  );
+}
+
+// A screen can be mounted standalone or contribute its own body/footer to
+// the persistent frame. Context is scoped to the explicit composition only.
+export function RegistrationFrame(props: RegistrationFrameProps) {
+  const parent = useContext(FrameContext);
+  if (parent) {
+    if (props.composed) throw new Error("Nested registration shell");
+    return <RegistrationStage {...parent} children={props.children} footer={props.footer} />;
+  }
+  return <RegistrationShell {...props} />;
+}
+
+function RegistrationShell({ children, footer, intro = false, stepKey, direction, phase, interrupted = false, composed = false }: RegistrationFrameProps) {
+  const motion = useRegistrationIntro(intro, interrupted);
+  const stage = {
+    playing: motion.phase !== "ready",
+    stepKey,
+    direction,
+    phase: phase ?? (intro ? "idle" : "enter"),
+    interrupted: motion.interrupted || interrupted,
+  };
+  return (
+    <div className="reg-screen" data-intro-phase={motion.phase} data-motion-interrupted={stage.interrupted || undefined} style={motionStyle}>
+      <header className="reg-header"><StudGroupLogo /></header>
+      {composed ? (
+        <FrameContext.Provider value={stage}>{children}</FrameContext.Provider>
+      ) : (
+        <RegistrationStage {...stage} footer={footer}>{children}</RegistrationStage>
       )}
     </div>
   );

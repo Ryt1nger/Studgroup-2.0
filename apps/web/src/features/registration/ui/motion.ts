@@ -29,6 +29,8 @@ export interface RegistrationStepTransitionProps {
 export interface RegistrationFrameProps {
   children: ReactNode;
   footer?: ReactNode;
+  /** One persistent shell for screens which supply their own frame slots. */
+  composed?: boolean;
   /** Only request on the first step; playback is once per mounted app instance. */
   intro?: boolean;
   stepKey?: string | number;

@@ -18,12 +18,14 @@ interface CommonProps {
 
 export interface AcademicGroupStepProps extends CommonProps {
   initialGroup: string;
+  onEdit?: (group: string) => void;
   error?: "invalid-group" | "unavailable";
   onSubmit: (group: string) => void;
 }
 
 export function AcademicGroupStep({
   initialGroup,
+  onEdit,
   submitting,
   frameProps,
   error,
@@ -88,6 +90,7 @@ export function AcademicGroupStep({
             onBlur={() => setTouched(true)}
             onChange={(event) => {
               setGroup(event.target.value);
+              onEdit?.(event.target.value);
               setEdited(true);
             }}
           />
@@ -116,6 +119,8 @@ export interface AcademicConsentCopy {
 
 export interface UniversityAccountStepProps extends CommonProps {
   consentCopy: AcademicConsentCopy;
+  initialLogin?: string;
+  onEditLogin?: (login: string) => void;
   error?: boolean;
   onDetails?: (kind: "dataProcessing" | "accountAccess") => void;
   onSubmit: (input: {
@@ -128,6 +133,8 @@ export interface UniversityAccountStepProps extends CommonProps {
 
 export function UniversityAccountStep({
   consentCopy,
+  initialLogin = "",
+  onEditLogin,
   submitting,
   frameProps,
   error,
@@ -137,7 +144,7 @@ export function UniversityAccountStep({
   onFeedback,
 }: UniversityAccountStepProps) {
   const id = useId();
-  const [login, setLogin] = useState("");
+  const [login, setLogin] = useState(initialLogin);
   const [password, setPassword] = useState("");
   const [visible, setVisible] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -204,7 +211,10 @@ export function UniversityAccountStep({
             spellCheck={false}
             value={login}
             disabled={submitting}
-            onChange={(event) => setLogin(event.target.value)}
+            onChange={(event) => {
+              setLogin(event.target.value);
+              onEditLogin?.(event.target.value);
+            }}
           />
         </div>
         <div className="reg-field academic-field">

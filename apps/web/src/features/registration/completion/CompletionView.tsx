@@ -445,7 +445,7 @@ export function CompletionView({
   };
   return (
     <RegistrationFrame {...motion} footer={footer}>
-      <section key={state.kind} className="completion-content reg-enter">
+      <section key={state.kind} className="completion-content">
         {body}
       </section>
     </RegistrationFrame>
