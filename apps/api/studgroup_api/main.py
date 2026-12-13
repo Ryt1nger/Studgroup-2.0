@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import Scope
 
+from studgroup_api.api.academic_group import router as academic_group_router
 from studgroup_api.api.errors import error_response, request_id
 from studgroup_api.api.registration import (
     REGISTRATION_PATHS,
@@ -78,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = StudGroupAPI(title="StudGroup API", version="0.1.0", lifespan=lifespan)
     app.include_router(router)
     app.include_router(registration_router)
+    app.include_router(academic_group_router)
 
     @app.exception_handler(RegistrationError)
     async def registration_failure(request: Request, exc: RegistrationError) -> JSONResponse:

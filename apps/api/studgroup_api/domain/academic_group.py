@@ -1,6 +1,7 @@
 """Canonical group keys; syntax alone never proves enrollment."""
 
 import re
+from dataclasses import dataclass
 from unicodedata import category, normalize
 
 from studgroup_api.domain.registration import RegistrationCode, RegistrationError
@@ -26,3 +27,9 @@ def normalize_group_code(value: str) -> str:
     if not 1 <= len(key) <= 64 or re.fullmatch(GROUP_PATTERN, key) is None:
         raise RegistrationError(RegistrationCode.GROUP_CODE_INVALID)
     return key
+
+
+@dataclass(frozen=True)
+class Institution:
+    id: str
+    name: str

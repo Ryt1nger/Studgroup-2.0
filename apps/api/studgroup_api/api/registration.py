@@ -29,6 +29,7 @@ CONTEXT_HEADER = "X-Registration-Session-ID"
 BODY_LIMIT = 32768
 REGISTRATION_PATHS = frozenset({
     "/auth/telegram", "/registration/state", "/registration/profile", "/auth/session",
+    "/registration/institutions", "/registration/academic-group",
 })
 
 ERRORS: dict[RegistrationCode, tuple[int, str]] = {

@@ -336,12 +336,15 @@ class YdbRepository:
 
     def save_name(self, user_id: UUID, name: str, now: datetime) -> None:
         user, progress = self.identity(user_id)
-        if user["display_name"] != name:
+        changed = user["display_name"] != name
+        if changed:
             self.update("users", {"id": str(user_id), "display_name": name, "updated_at": now})
-        if progress["next_step"] == RegistrationStep.DISPLAY_NAME:
+        if changed or progress["next_step"] == RegistrationStep.DISPLAY_NAME:
+            step = RegistrationStep(progress["next_step"])
+            if step == RegistrationStep.DISPLAY_NAME:
+                step = RegistrationStep.ACADEMIC_GROUP
             self.update("registration_sessions", {
-                "user_id": str(user_id), "next_step": RegistrationStep.ACADEMIC_GROUP.value,
-                "updated_at": now,
+                "user_id": str(user_id), "next_step": step.value, "updated_at": now,
             })
 
     def revoke_session(self, session_id: UUID, now: datetime) -> None:
