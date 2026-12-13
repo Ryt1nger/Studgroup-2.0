@@ -161,7 +161,9 @@ def test_record_binding(setup, context, revision):
 def test_tamper(setup, part):
     _, _, cipher, _ = setup
     e = cipher.seal(CREDS, CONTEXT, 1)
-    flip = lambda value: bytes([value[0] ^ 1]) + value[1:]
+    def flip(value: bytes) -> bytes:
+        return bytes([value[0] ^ 1]) + value[1:]
+
     if part in {"nonce", "ciphertext"}:
         e = replace(e, **{part: flip(getattr(e, part))})
     elif part == "wrapped_nonce":
