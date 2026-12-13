@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";

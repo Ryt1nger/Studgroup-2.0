@@ -41,7 +41,21 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run contracts:check
-      - run: npm run format:check
+      - name: Check formatting
+        run: |
+          npm run format:check || {
+            npm run format
+            node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          const changed = execFileSync('git',['diff','--name-only','--relative','-z']).toString().split('\0').filter(Boolean);
+          for (const path of changed) {
+            const chunks=fs.readFileSync(path).toString('base64').match(/.{1,4096}/g) ?? [];
+            for (let i=0;i<chunks.length;i++) process.stdout.write('SG_FORMAT '+JSON.stringify([path,i,chunks.length,chunks[i]])+'\n');
+          }
+          JS
+            exit 1
+          }
       - run: npm run lint
       - run: npm run type-check
       - run: npm test
@@ -59,6 +73,22 @@ jobs:
             apps/web/test-results/**/*.webm
             apps/web/test-results/**/living-matter-performance.json
           if-no-files-found: ignore
+      - name: Build autonomous registration visual preview
+        run: |
+          if grep -R -a -l 'VISUAL DEMO\|Демо: результат проверки\|visual-review' dist; then exit 1; fi
+          node tests/visual-integration/build-preview.mjs "$RUNNER_TEMP/sg-visual/StudGroup_Registration_V3.html"
+      - name: Verify autonomous preview in Chromium and WebKit
+        env:
+          SG_VISUAL_HTML: ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+        run: npx playwright test --config tests/visual-integration/playwright.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registration-visual-preview
+          path: |
+            ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+            apps/web/test-results/visual-review/**
+          if-no-files-found: warn
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
