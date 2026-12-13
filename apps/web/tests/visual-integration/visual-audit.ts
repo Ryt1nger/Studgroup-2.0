@@ -12,7 +12,9 @@ export async function assertSingleFrame(page: Page) {
     await expect(page.locator(selector)).toHaveCount(1);
   }
   await expect(page.locator(".reg-screen .reg-screen")).toHaveCount(0);
-  await expect(page.locator(".reg-step-motion .reg-step-motion")).toHaveCount(0);
+  await expect(page.locator(".reg-step-motion .reg-step-motion")).toHaveCount(
+    0,
+  );
 }
 
 /** Equal pixels are insufficient: prove the very same header node survives. */

@@ -49,5 +49,7 @@ if (blockers.length) {
   process.stderr.write(blockers.join("\n") + "\n");
   process.exitCode = 1;
 } else {
-  process.stdout.write("Path preflight passed. No merge or approval granted.\n");
+  process.stdout.write(
+    "Path preflight passed. No merge or approval granted.\n",
+  );
 }

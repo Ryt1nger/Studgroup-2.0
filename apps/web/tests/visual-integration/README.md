@@ -86,17 +86,17 @@ are ephemeral UI states, not server confirmations.
 Proposed review matrix based on current draft screen contracts (reconfirm
 names and order against the three accepted revisions):
 
-| Sequence | Actual screen/state to mount | Review action |
-| --- | --- | --- |
-| 1 | NameStep | Full intro, input/clear, submit, restore/back |
-| 2 | AcademicGroupStep | RANEPA, group, invalid/unavailable, back |
-| 3 | UniversityAccountStep | Local synthetic fields, password reveal, two demo-only labels, error/reentry |
-| 4a | CompletionView install | Instructions, open/check intent; never open Telegram |
-| 4b | CompletionView membership | Existing-group path; no install action |
-| 5 | CompletionView checking/check-error | Living Matter, retry, permissions/not-member/network examples |
-| 6 | CompletionView connected | Explicit review-only state selection |
-| 7 | CompletionView preparing | Explicit pending/running/done/error task states; no fake percentage |
-| 8 | CompletionView ready | Explicit review-only ready state, final check mark |
+| Sequence | Actual screen/state to mount        | Review action                                                                |
+| -------- | ----------------------------------- | ---------------------------------------------------------------------------- |
+| 1        | NameStep                            | Full intro, input/clear, submit, restore/back                                |
+| 2        | AcademicGroupStep                   | RANEPA, group, invalid/unavailable, back                                     |
+| 3        | UniversityAccountStep               | Local synthetic fields, password reveal, two demo-only labels, error/reentry |
+| 4a       | CompletionView install              | Instructions, open/check intent; never open Telegram                         |
+| 4b       | CompletionView membership           | Existing-group path; no install action                                       |
+| 5        | CompletionView checking/check-error | Living Matter, retry, permissions/not-member/network examples                |
+| 6        | CompletionView connected            | Explicit review-only state selection                                         |
+| 7        | CompletionView preparing            | Explicit pending/running/done/error task states; no fake percentage          |
+| 8        | CompletionView ready                | Explicit review-only ready state, final check mark                           |
 
 For each path, the host selects fixture states only after a visible
 test-harness action, never on a background timer that pretends to verify
