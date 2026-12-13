@@ -6,8 +6,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import ydb
-from test_academic_group_api import app, code
-from test_registration_api import check_error, client_for, context
+from test_academic_group_api import app as group_app
+from test_academic_group_api import code
+from test_registration_api import check_error, client_for, context, settings
 from test_university_account_api import PATH as LK_PATH
 from test_university_account_api import body_for, deletion, enrolled
 from test_ydb_storage import synthetic_id
@@ -21,8 +22,8 @@ from studgroup_api.domain.telegram_connection import (
 )
 from studgroup_api.main import create_app
 from studgroup_api.storage.telegram_connection_pg import PostgresTelegramGroups
-from test_registration_api import settings
 
+app = group_app
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 PATH = "/registration/telegram-connection"
 

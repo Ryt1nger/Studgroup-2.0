@@ -9,11 +9,16 @@ from sqlalchemy import text
 from sqlalchemy.engine import Result
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from sqlalchemy.sql import TextClause
+from sqlalchemy.sql.elements import TextClause
 
 from studgroup_api.application.telegram_connection import require
 from studgroup_api.application.telegram_connection_budget import check_budget, remaining_seconds
-from studgroup_api.domain.telegram_connection import Binding, ConnectionCode, ConnectionError, Installation
+from studgroup_api.domain.telegram_connection import (
+    Binding,
+    ConnectionCode,
+    ConnectionError,
+    Installation,
+)
 from studgroup_api.storage.database import Database
 
 

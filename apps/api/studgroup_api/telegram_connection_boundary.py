@@ -17,7 +17,11 @@ from studgroup_api.application.telegram_connection import (
 )
 from studgroup_api.domain.registration import AcademicGroupSelection, AuthSession
 from studgroup_api.domain.registration_store import RegistrationRepository
-from studgroup_api.domain.telegram_connection import ConnectionCode, ConnectionError, Selection
+from studgroup_api.domain.telegram_connection import (
+    ConnectionCode,
+    ConnectionError,
+    Selection,
+)
 from studgroup_api.domain.university_account import ConsentStatus, view
 from studgroup_api.storage.telegram_connection_ydb import (
     YdbTelegramPersonalStore,
