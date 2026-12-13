@@ -51,6 +51,8 @@ class SyntheticEnrollment:
     enrollment_verified: bool
     prerequisite_verified: bool
     installer_entitled: bool
+    # Hash of canonical non-secret versions covering enrollment, account and both consents.
+    # Must change on revoke/regrant or replacement, not merely when boolean values change.
     authorization_revision: str
 
 

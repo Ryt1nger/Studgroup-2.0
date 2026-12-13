@@ -1,8 +1,8 @@
 """Shared PG repository. No personal UUIDs, Telegram users, cookies or token digests."""
 from collections.abc import Callable, Iterator
-from typing import Any
 from contextlib import contextmanager
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text

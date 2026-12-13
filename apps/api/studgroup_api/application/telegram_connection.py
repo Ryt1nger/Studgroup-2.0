@@ -108,11 +108,12 @@ def same_selection(a: Selection, b: Selection) -> bool:
     )
 
 
+def same_owner(a: Attempt, s: Selection) -> bool:
+    return a.user_id == s.user_id and a.group_id == s.group_id and a.selection_revision == s.revision
+
+
 def owns(a: Attempt, s: Selection) -> bool:
-    return (
-        a.user_id == s.user_id and a.group_id == s.group_id and a.selection_revision == s.revision
-        and a.authorization_revision == s.authorization_revision
-    )
+    return same_owner(a, s) and a.authorization_revision == s.authorization_revision
 
 
 def clean_label(label: str | None) -> str | None:
@@ -248,7 +249,7 @@ class TelegramConnectionService:
                 raise ConnectionError(ConnectionCode.ALREADY_LINKED)
             if old and old.phase in ACTIVE and now < old.expires_at:
                 require(old.namespace == self.namespace, ConnectionCode.NOT_ENTITLED)
-                require(owns(old, s), ConnectionCode.NOT_ENTITLED)
+                require(same_owner(old, s), ConnectionCode.NOT_ENTITLED)
                 require(old.session_id == session_id, ConnectionCode.NOT_ENTITLED)
             require(tx.by_digest(digest) is None, ConnectionCode.DEPENDENCY)
             if old and old.phase in ACTIVE:
@@ -329,7 +330,7 @@ class TelegramConnectionService:
         def write(tx: PersonalTransaction) -> None:
             self._current(tx, s)
             a = tx.attempt(s.group_id)
-            if a and owns(a, s):
+            if a and same_owner(a, s):
                 require(a.phase != AttemptPhase.PENDING, ConnectionCode.PENDING)
                 if a.phase in ACTIVE and a.session_id == session_id and a.namespace == self.namespace:
                     tx.put_attempt(replace(a, phase=AttemptPhase.CANCELLED))

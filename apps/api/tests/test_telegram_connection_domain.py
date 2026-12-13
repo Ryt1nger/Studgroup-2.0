@@ -665,6 +665,8 @@ def test_regrant_does_not_restore_old_candidate() -> None:
     error(ConnectionCode.CANDIDATE_INVALID, lambda: f.svc.confirm(f.first.session_id, cid))
     assert not f.svc.start(f.event(f.tokens[-1], update=2))
     assert not f.groups.bindings
+    f.svc.issue(f.first.session_id)
+    assert f.svc.start(f.event(f.tokens[-1], update=3))
 
 
 @pytest.mark.parametrize("after", [False, True])
@@ -760,3 +762,24 @@ def test_budget_blocks_later_phases_and_caps_native_deadline(monkeypatch: pytest
     assert not calls
     with budget.request_budget():
         assert budget.phase_deadline() == 111.0
+
+
+
+def test_reissue_racing_confirmation_cannot_bind_old_candidate() -> None:
+    f = Scenario()
+    cid = f.candidate()
+    f.telegram.after_member = lambda: f.svc.issue(f.first.session_id)
+    error(ConnectionCode.CANDIDATE_INVALID, lambda: f.svc.confirm(f.first.session_id, cid))
+    assert not f.groups.bindings
+    assert f.svc.start(f.event(f.tokens[-1], chat=OTHER_CHAT, update=2))
+    assert f.svc.state(f.first.session_id).status == "candidate_ready"
+
+
+def test_reissue_during_authorized_binding_is_blocked() -> None:
+    f = Scenario()
+    cid = f.candidate()
+    f.groups.before_bind = lambda: error(
+        ConnectionCode.PENDING, lambda: f.svc.issue(f.first.session_id),
+    )
+    assert f.svc.confirm(f.first.session_id, cid).status == "verified"
+    assert f.groups.bind_count == 1
