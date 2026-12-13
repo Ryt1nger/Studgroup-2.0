@@ -205,7 +205,7 @@ export function CompletionView({
   onEnterApp,
 }: CompletionViewProps) {
   let body: ReactNode;
-  let footer: ReactNode;
+  let footer: ReactNode = undefined;
   switch (state.kind) {
     case "install":
       body = (
@@ -237,7 +237,9 @@ export function CompletionView({
           <p>Повторно добавлять бота не нужно. Подтвердите членство в чате.</p>
         </div>
       );
-      footer = <PrimaryAction onClick={onCheck}>Проверить членство</PrimaryAction>;
+      footer = (
+        <PrimaryAction onClick={onCheck}>Проверить членство</PrimaryAction>
+      );
       break;
     case "checking":
       body = (
@@ -273,7 +275,9 @@ export function CompletionView({
         <div className="completion-centered" role="status">
           <Matter confirmed />
           <h1>
-            {state.path === "install" ? "Бот добавлен" : "Членство подтверждено"}
+            {state.path === "install"
+              ? "Бот добавлен"
+              : "Членство подтверждено"}
           </h1>
           <p>
             {state.path === "install"
@@ -315,7 +319,9 @@ export function CompletionView({
           <p>Регистрация завершена. Добро пожаловать в StudGroup.</p>
         </div>
       );
-      footer = <PrimaryAction onClick={onEnterApp}>Открыть приложение</PrimaryAction>;
+      footer = (
+        <PrimaryAction onClick={onEnterApp}>Открыть приложение</PrimaryAction>
+      );
       break;
   }
 

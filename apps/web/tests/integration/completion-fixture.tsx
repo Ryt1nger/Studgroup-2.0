@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   CompletionView,
@@ -45,11 +45,26 @@ const scenarios: Record<string, CompletionState> = {
 };
 
 function Fixture() {
-  const scenario = new URLSearchParams(location.search).get("state") ?? "install";
+  const params = new URLSearchParams(location.search);
+  const scenario = params.get("state") ?? "install";
   const [action, setAction] = useState("");
   const [state, setState] = useState<CompletionState>(
-    scenarios[scenario] ?? { kind: "install" },
+    (Object.hasOwn(scenarios, scenario) && scenarios[scenario]) || {
+      kind: "install",
+    },
   );
+  // Browser tests deliver explicit synthetic snapshots, never a timer or API.
+  useEffect(() => {
+    const change = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      const name: unknown = event.detail;
+      if (typeof name !== "string" || !Object.hasOwn(scenarios, name)) return;
+      const next = scenarios[name];
+      if (next) setState(next);
+    };
+    window.addEventListener("completion-scenario", change);
+    return () => window.removeEventListener("completion-scenario", change);
+  }, []);
   return (
     <div data-testid="completion-fixture" data-action={action}>
       <CompletionView
