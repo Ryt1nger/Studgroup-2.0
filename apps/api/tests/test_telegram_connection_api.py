@@ -89,6 +89,9 @@ async def test_real_connection_targeted_revocation_and_same_chat_restore(app, mo
         assert result.json()["registration_complete"] is False
         assert result.json()["access_scope"] == "registration"
         assert result.headers["Cache-Control"] == "no-store"
+        progress = (await a.get("/registration/state", headers=context(first))).json()
+        assert progress["next_step"] == "bot_connection"
+        assert progress["registration_complete"] is False and progress["access_scope"] == "registration"
         assert (await b.post(PATH + "/verify", json={}, headers=context(later))).json()["status"] == "verified"
         check_error(await b.post(PATH + "/attempt", json={}, headers=context(later)), 409, "telegram_connection_already_linked")
         boundary = app.state.telegram_connection_boundary

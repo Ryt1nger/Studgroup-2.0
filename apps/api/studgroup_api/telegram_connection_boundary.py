@@ -35,7 +35,6 @@ from studgroup_api.storage.telegram_connection_ydb import (
 from studgroup_api.storage.ydb import YdbStore
 from studgroup_api.storage.ydb_repository import YdbRepository, telegram_id
 
-
 RequireActiveGroup = Callable[
     [RegistrationRepository, str | None, str | None], tuple[AuthSession, AcademicGroupSelection]
 ]

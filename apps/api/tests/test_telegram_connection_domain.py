@@ -833,3 +833,20 @@ def test_targeted_event_fences_inflight_positive() -> None:
     )
     error(ConnectionCode.PENDING, lambda: f.svc.verify(f.later.session_id))
     assert f.svc.state(f.first.session_id).status == "verified"
+
+
+
+def test_observation_stale_is_distinct_from_installation_expiry() -> None:
+    f = Scenario()
+    f.link()
+    f.clock.now += timedelta(minutes=5)
+    assert f.svc.state(f.first.session_id).status == "observation_stale"
+    assert f.svc.state(f.first.session_id).action == "verify"
+
+    g = Scenario()
+    cid = g.candidate()
+    g.groups.fail_bind_before = True
+    error(ConnectionCode.DEPENDENCY, lambda: g.svc.confirm(g.first.session_id, cid))
+    g.clock.now += timedelta(minutes=5)
+    error(ConnectionCode.OBSERVATION_STALE, lambda: g.svc.verify(g.first.session_id))
+    assert not g.groups.bindings
