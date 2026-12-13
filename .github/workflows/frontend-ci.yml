@@ -59,6 +59,22 @@ jobs:
             apps/web/test-results/**/*.webm
             apps/web/test-results/**/living-matter-performance.json
           if-no-files-found: ignore
+      - name: Build autonomous registration visual preview
+        run: |
+          if grep -R -a -l 'VISUAL DEMO\|Демо: результат проверки\|visual-review' dist; then exit 1; fi
+          node tests/visual-integration/build-preview.mjs "$RUNNER_TEMP/sg-visual/StudGroup_Registration_V3.html"
+      - name: Verify autonomous preview in Chromium and WebKit
+        env:
+          SG_VISUAL_HTML: ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+        run: npx playwright test --config tests/visual-integration/playwright.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registration-visual-preview
+          path: |
+            ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+            apps/web/test-results/visual-review/**
+          if-no-files-found: warn
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

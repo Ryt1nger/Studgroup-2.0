@@ -1,40 +1,184 @@
-import { useId, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  type ReactNode,
+} from "react";
+import symbol from "./assets/studgroup-symbol.png";
+import wordmark from "./assets/studgroup-wordmark.png";
+import {
+  motionStyle,
+  RegistrationStepTransition,
+  useRegistrationIntro,
+} from "./RegistrationMotion";
+import type {
+  RegistrationFrameProps,
+  RegistrationTextFieldProps,
+} from "./motion";
 import "./registration.css";
+
+export { RegistrationStepTransition } from "./RegistrationMotion";
+export type {
+  RegistrationFrameProps,
+  RegistrationTextFieldProps,
+  RegistrationStepTransitionProps,
+  MotionDirection,
+  MotionPhase,
+} from "./motion";
 
 export function StudGroupLogo() {
   return (
-    <div className="reg-logo" aria-label="StudGroup">
-      <svg viewBox="0 0 42 28" aria-hidden="true">
-        <path
-          d="M7 12 13 5Q17 0 23 0H41Q44 0 41 4L38 8H24Q21 8 18 11L14 15H8Q4 15 7 12Z"
-          fill="currentColor"
+    <div className="reg-logo" role="img" aria-label="StudGroup">
+      <div className="reg-symbol-wrap">
+        <img
+          className="reg-symbol-halo"
+          src={symbol}
+          alt=""
+          aria-hidden="true"
         />
-        <path
-          d="M35 16 29 23Q25 28 19 28H1Q-2 28 1 24L4 20H18Q21 20 24 17L28 13H34Q38 13 35 16Z"
-          fill="currentColor"
-        />
-      </svg>
-      <span>StudGroup</span>
+        <img className="reg-symbol" src={symbol} alt="" draggable={false} />
+      </div>
+      <div className="reg-word-window">
+        <img className="reg-word" src={wordmark} alt="" draggable={false} />
+      </div>
     </div>
   );
 }
 
-export function RegistrationFrame({
+type StageProps = Pick<
+  RegistrationFrameProps,
+  "stepKey" | "direction" | "phase" | "interrupted"
+> & { playing: boolean };
+const FrameContext = createContext<StageProps | null>(null);
+
+function RegistrationStage({
   children,
   footer,
-}: {
-  children: ReactNode;
-  footer?: ReactNode;
-}) {
+  playing,
+  stepKey,
+  direction,
+  phase,
+  interrupted,
+}: StageProps & Pick<RegistrationFrameProps, "children" | "footer">) {
+  const bodyRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    let frame = 0;
+    const revealFocused = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (
+          !(active instanceof HTMLElement) ||
+          !body.contains(active) ||
+          !active.matches("input, select, textarea, button")
+        )
+          return;
+        const field = active.getBoundingClientRect();
+        const visible = body.getBoundingClientRect();
+        if (field.bottom > visible.bottom - 8) {
+          body.scrollTop += field.bottom - visible.bottom + 8;
+        } else if (field.top < visible.top + 8) {
+          body.scrollTop += field.top - visible.top - 8;
+        }
+      });
+    };
+    const observer = new ResizeObserver(revealFocused);
+    observer.observe(body);
+    body.addEventListener("focusin", revealFocused);
+    window.visualViewport?.addEventListener("resize", revealFocused);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      body.removeEventListener("focusin", revealFocused);
+      window.visualViewport?.removeEventListener("resize", revealFocused);
+    };
+  }, []);
   return (
-    <div className="reg-screen">
+    <>
+      <main
+        ref={bodyRef}
+        className="reg-body"
+        inert={playing}
+        aria-hidden={playing || undefined}
+      >
+        <RegistrationStepTransition
+          stepKey={stepKey}
+          direction={direction}
+          phase={phase}
+          interrupted={interrupted || playing}
+        >
+          {children}
+        </RegistrationStepTransition>
+      </main>
+      {footer && (
+        <footer
+          className="reg-footer"
+          inert={playing}
+          aria-hidden={playing || undefined}
+        >
+          {footer}
+        </footer>
+      )}
+    </>
+  );
+}
+
+// A screen can be mounted standalone or contribute its own body/footer to
+// the persistent frame. Context is scoped to the explicit composition only.
+export function RegistrationFrame(props: RegistrationFrameProps) {
+  const parent = useContext(FrameContext);
+  if (parent) {
+    if (props.composed) throw new Error("Nested registration shell");
+    return (
+      <RegistrationStage
+        {...parent}
+        children={props.children}
+        footer={props.footer}
+      />
+    );
+  }
+  return <RegistrationShell {...props} />;
+}
+
+function RegistrationShell({
+  children,
+  footer,
+  intro = false,
+  stepKey,
+  direction,
+  phase,
+  interrupted = false,
+  composed = false,
+}: RegistrationFrameProps) {
+  const motion = useRegistrationIntro(intro, interrupted);
+  const stage = {
+    playing: motion.phase !== "ready",
+    stepKey,
+    direction,
+    phase: phase ?? (intro ? "idle" : "enter"),
+    interrupted: motion.interrupted || interrupted,
+  };
+  return (
+    <div
+      className="reg-screen"
+      data-intro-phase={motion.phase}
+      data-motion-interrupted={stage.interrupted || undefined}
+      style={motionStyle}
+    >
       <header className="reg-header">
         <StudGroupLogo />
       </header>
-      <main className="reg-body">
-        <div className="reg-content reg-enter">{children}</div>
-      </main>
-      {footer && <footer className="reg-footer">{footer}</footer>}
+      {composed ? (
+        <FrameContext.Provider value={stage}>{children}</FrameContext.Provider>
+      ) : (
+        <RegistrationStage {...stage} footer={footer}>
+          {children}
+        </RegistrationStage>
+      )}
     </div>
   );
 }
@@ -54,19 +198,19 @@ export function StepHeading({
   );
 }
 
-export function NameField({
+export function RegistrationTextField({
   value,
   onChange,
+  label,
+  placeholder,
   disabled,
   error,
   onFeedback,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  error?: string;
-  onFeedback?: () => void;
-}) {
+  clearable = true,
+  type = "text",
+  autoComplete,
+  enterKeyHint = "next",
+}: RegistrationTextFieldProps) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -75,31 +219,36 @@ export function NameField({
         <input
           ref={input}
           id={id}
-          aria-label="Имя"
+          type={type}
+          aria-label={label}
           aria-invalid={!!error}
           aria-describedby={error ? id + "-error" : undefined}
-          autoComplete="given-name"
-          enterKeyHint="go"
+          autoComplete={autoComplete}
+          enterKeyHint={enterKeyHint}
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          placeholder="Введите имя"
+          placeholder={placeholder}
           disabled={disabled}
         />
-        <button
-          type="button"
-          className="reg-clear"
-          aria-label="Очистить имя"
-          disabled={disabled}
-          onClick={() => {
-            onChange("");
-            onFeedback?.();
-            input.current?.focus();
-          }}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m8 8 8 8m0-8-8 8" />
-          </svg>
-        </button>
+        {clearable && value.length > 0 && (
+          <button
+            type="button"
+            className="reg-clear"
+            aria-label={
+              label === "Имя" ? "Очистить имя" : "Очистить поле: " + label
+            }
+            disabled={disabled}
+            onClick={() => {
+              onChange("");
+              onFeedback?.();
+              input.current?.focus();
+            }}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m8 8 8 8m0-8-8 8" />
+            </svg>
+          </button>
+        )}
       </div>
       {error && (
         <p id={id + "-error"} className="reg-error reg-enter" role="alert">
@@ -107,6 +256,28 @@ export function NameField({
         </p>
       )}
     </div>
+  );
+}
+
+export function NameField(
+  props: Omit<
+    RegistrationTextFieldProps,
+    | "label"
+    | "placeholder"
+    | "type"
+    | "autoComplete"
+    | "enterKeyHint"
+    | "clearable"
+  >,
+) {
+  return (
+    <RegistrationTextField
+      {...props}
+      label="Имя"
+      placeholder="Введите имя"
+      autoComplete="given-name"
+      enterKeyHint="go"
+    />
   );
 }
 
