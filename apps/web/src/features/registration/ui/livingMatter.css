@@ -1,0 +1,16 @@
+.living-matter {
+  background: white;
+  border-radius: 12px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(100%, 486px);
+  box-sizing: border-box;
+}
+.living-matter canvas {
+  width: 100%;
+  max-width: 470px;
+  aspect-ratio: 1;
+  display: block;
+}
