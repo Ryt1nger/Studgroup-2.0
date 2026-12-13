@@ -194,8 +194,10 @@ class YdbStore:
 
         self.run_native(record)
 
-    def migrate(self) -> None:
+    def migrate(self, *, through: int = VERSION) -> None:
         """Explicit, single-operator additive migration; never run on startup."""
+        if not 1 <= through <= VERSION:
+            raise RuntimeError("Unknown YDB migration target")
         self.connect(monotonic() + 30.0)
         if self.database is None:
             raise DependencyUnavailable()
@@ -212,13 +214,26 @@ class YdbStore:
             except Exception:
                 pass
         current = self.run_native(self.read_version)
+        if current > through:
+            raise RuntimeError("YDB downgrade is not supported")
         # A recorded version must already be complete. Never silently recreate
         # a missing table from a recorded migration (possible data loss).
         if current:
             self.verify_schema(monotonic() + 15.0, through=current)
-        for version in VERSIONS[current:]:
+        for version in VERSIONS[current:through]:
             for name in version.tables:
                 self.create_table(name)
             self.verify_schema(monotonic() + 15.0, through=version.version)
+            # Unrecorded DDL may exist after interruption but must contain no
+            # application data. Never re-stamp a lost history over existing rows.
+            def verify_empty(repo: YdbRepository) -> None:
+                for name in version.tables:
+                    if name != "schema_migrations" and repo.rows(f"SELECT * FROM {name} LIMIT 1;"):
+                        raise RuntimeError("Unrecorded YDB migration contains data")
+
+            self.run_native(verify_empty)
             self.record_version(version)
-        self.check()
+        if through == VERSION:
+            self.check()
+        elif self.run_native(self.read_version) != through:
+            raise RuntimeError("YDB migration target not recorded")

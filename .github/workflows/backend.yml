@@ -84,6 +84,7 @@ jobs:
                           credentials=ydb.AnonymousCredentials()) as driver:
               driver.wait(timeout=90, fail_fast=False)
           PY
+          python apps/api/tests/verify_ydb_upgrade.py
           python -m studgroup_api.migrate_ydb
           python -m studgroup_api.migrate_ydb
       - name: API, PostgreSQL and YDB tests

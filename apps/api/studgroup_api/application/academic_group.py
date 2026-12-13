@@ -4,7 +4,11 @@ from time import monotonic
 from typing import Protocol
 
 from studgroup_api.application.registration import RegistrationService, utc_now
-from studgroup_api.domain.academic_group import Institution, normalize_group_code, valid_institution_id
+from studgroup_api.domain.academic_group import (
+    Institution,
+    normalize_group_code,
+    valid_institution_id,
+)
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import (
     AcademicGroup,

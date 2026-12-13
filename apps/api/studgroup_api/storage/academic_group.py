@@ -8,7 +8,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from studgroup_api.domain.academic_group import Institution, normalize_group_code, valid_institution_id
+from studgroup_api.domain.academic_group import (
+    Institution,
+    normalize_group_code,
+    valid_institution_id,
+)
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import AcademicGroup, RegistrationCode, RegistrationError
 from studgroup_api.storage.academic_group_models import AcademicGroupRow, InstitutionRow

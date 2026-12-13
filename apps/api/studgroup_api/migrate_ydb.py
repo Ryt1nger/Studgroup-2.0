@@ -10,13 +10,13 @@ from studgroup_api.storage.ydb import YdbStore
 from studgroup_api.storage.ydb_schema import VERSION
 
 
-def migrate_isolated(store: YdbStore) -> None:
+def migrate_isolated(store: YdbStore, *, through: int = VERSION) -> None:
     # Discovery can complete before the local node binds its storage pools.
     # Only this specific known startup error is retried, outside the API.
     deadline = monotonic() + 45.0
     for attempt in range(10):
         try:
-            store.migrate()
+            store.migrate(through=through)
             return
         except ydb.BadRequest as exc:
             if (

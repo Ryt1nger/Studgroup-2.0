@@ -118,7 +118,7 @@ class YdbRepository:
             raise broken()
         # Explicit absent-key read protects both optimistic conflict handling and
         # collision classification. INSERT never overwrites an existing key.
-        if self.one(table, values[spec.key]) is not None:
+        if self.select(table, {key: values[key] for key in spec.keys}):
             raise KeyConflict()
         decl, params = self.parameters(table, values)
         columns = ", ".join(values)

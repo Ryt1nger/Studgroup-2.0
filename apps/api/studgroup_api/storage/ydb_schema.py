@@ -21,9 +21,15 @@ MANIFEST = (
 
 @dataclass(frozen=True)
 class TableSpec:
-    key: str
+    keys: tuple[str, ...]
     columns: dict[str, str]
     ddl: str
+
+    @property
+    def key(self) -> str:
+        if len(self.keys) != 1:
+            raise RuntimeError("Single-key operation on composite YDB key")
+        return self.keys[0]
 
 
 def load_schema(path: Path) -> tuple[str, dict[str, TableSpec]]:
@@ -40,23 +46,24 @@ def load_schema(path: Path) -> tuple[str, dict[str, TableSpec]]:
             raise RuntimeError("Invalid versioned YDB schema")
         name, body = match.groups()
         columns: dict[str, str] = {}
-        key = ""
         nonnull: set[str] = set()
-        for line in body.strip().split(","):
+        pk = re.search(r",\s*PRIMARY KEY \(([^()]+)\)\s*$", body)
+        if pk is None:
+            raise RuntimeError("Missing versioned YDB primary key")
+        keys = tuple(part.strip() for part in pk[1].split(","))
+        if any(re.fullmatch(r"[a-z_]+", key) is None for key in keys) or len(set(keys)) != len(keys):
+            raise RuntimeError("Invalid versioned YDB primary key")
+        for line in body[:pk.start()].strip().split(","):
             part = line.strip()
-            pk = re.fullmatch(r"PRIMARY KEY \(([a-z_]+)\)", part)
-            if pk:
-                key = pk[1]
-                continue
-            col = re.fullmatch(r"([a-z_]+) (Utf8|Uint32|Uint64|String|Timestamp)( NOT NULL)?", part)
+            col = re.fullmatch(r"([a-z_]+) (Utf8|Uint32|Uint64|Int64|Bool|String|Timestamp)( NOT NULL)?", part)
             if col is None or col[1] in columns:
                 raise RuntimeError("Invalid versioned YDB column")
             columns[col[1]] = col[2]
             if col[3]:
                 nonnull.add(col[1])
-        if name in tables or nonnull != {key} or key not in columns:
+        if name in tables or nonnull != set(keys) or not set(keys) <= columns.keys():
             raise RuntimeError("Invalid versioned YDB key")
-        tables[name] = TableSpec(key, columns, statement + ";")
+        tables[name] = TableSpec(keys, columns, statement + ";")
     return hashlib.sha256(raw).hexdigest(), tables
 
 
@@ -102,13 +109,13 @@ def describe_exact(session: Any, database: str, table: str, settings: Any) -> No
     spec = TABLES[table]
     entry = session.describe_table(f"{database}/{table}", settings)
     expected = {
-        name: str(getattr(ydb.PrimitiveType, kind) if name == spec.key else
+        name: str(getattr(ydb.PrimitiveType, kind) if name in spec.keys else
                   ydb.OptionalType(getattr(ydb.PrimitiveType, kind)))
         for name, kind in spec.columns.items()
     }
     actual = {column.name: str(column.type) for column in entry.columns}
     if (
-        list(entry.primary_key) != [spec.key]
+        tuple(entry.primary_key) != spec.keys
         or actual != expected
         or entry.indexes
         or getattr(entry, "ttl_settings", None) is not None
