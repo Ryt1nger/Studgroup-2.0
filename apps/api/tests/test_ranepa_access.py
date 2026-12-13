@@ -119,3 +119,34 @@ def test_normal_login_submits_once() -> None:
     page.get_by_role.return_value.click = AsyncMock()
     assert asyncio.run(login_cabinet(page, "synthetic", "synthetic")) == CabinetStatus.SESSION_VISIBLE
     page.get_by_role.return_value.click.assert_awaited_once()
+
+
+def test_public_search_passes_code_unchanged() -> None:
+    page = page_stub(PUBLIC_URL, "", "")
+    control = MagicMock()
+    control.first.wait_for = AsyncMock()
+    control.first.fill = AsyncMock()
+    control.first.press_sequentially = AsyncMock()
+    option = MagicMock()
+    option.is_visible = AsyncMock(return_value=True)
+    option.inner_text = AsyncMock(return_value=CODE + " / ЭМИТ")
+
+    async def choose(**kwargs: object) -> None:
+        page.url = SCHEDULE
+
+    option.click = AsyncMock(side_effect=choose)
+    options = MagicMock()
+    options.count = AsyncMock(return_value=1)
+    options.nth.return_value = option
+    body = MagicMock()
+    body.inner_text = AsyncMock(side_effect=["", "", "", f"Расписание: {CODE}"])
+    page.locator.side_effect = lambda selector: {
+        "body": body, "input.schedule-control-input": control, '[role="option"], li': options
+    }[selector]
+    page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
+    page.get_by_role.return_value.is_visible = AsyncMock(return_value=False)
+    result = asyncio.run(discover_public_group(page, CODE))
+    assert result.status == GroupStatus.FOUND
+    assert result.source_group_id == SOURCE_ID
+    control.first.press_sequentially.assert_awaited_once_with(CODE, timeout=5000)
+    option.click.assert_awaited_once()
