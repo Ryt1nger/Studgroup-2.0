@@ -35,15 +35,15 @@ export function RegistrationFrame({
   phase,
   interrupted = false,
 }: RegistrationFrameProps) {
-  const introPhase = useRegistrationIntro(intro, interrupted);
-  const playing = introPhase !== "ready";
+  const motion = useRegistrationIntro(intro, interrupted);
+  const playing = motion.phase !== "ready";
   return (
-    <div className="reg-screen" data-intro-phase={introPhase} data-motion-interrupted={interrupted || undefined} style={motionStyle}>
+    <div className="reg-screen" data-intro-phase={motion.phase} data-motion-interrupted={motion.interrupted || undefined} style={motionStyle}>
       <header className="reg-header">
         <StudGroupLogo />
       </header>
       <main className="reg-body" inert={playing}>
-        <RegistrationStepTransition stepKey={stepKey} direction={direction} phase={phase} interrupted={interrupted || playing}>
+        <RegistrationStepTransition stepKey={stepKey} direction={direction} phase={phase} interrupted={motion.interrupted || playing}>
           {children}
         </RegistrationStepTransition>
       </main>

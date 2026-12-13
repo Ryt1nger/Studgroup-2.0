@@ -22,6 +22,7 @@ export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
       : "ready",
   );
   const completed = useRef(phase === "ready");
+  const [snapped, setSnapped] = useState(false);
   useLayoutEffect(() => {
     if (!requested || completed.current) {
       if (requested) introClaimed = true;
@@ -29,6 +30,7 @@ export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
     }
     if (interrupted || (introClaimed && !claimedHere.current)) {
       completed.current = true;
+      setSnapped(true);
       setPhase("ready");
       return;
     }
@@ -39,56 +41,58 @@ export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
     const height = viewport?.height ?? window.innerHeight;
     const timers: number[] = [];
     let cancelled = false;
-    const clear = () => {
+    const cleanup = () => {
       cancelled = true;
       timers.forEach(window.clearTimeout);
+      reduced.removeEventListener("change", onReduced);
+      document.removeEventListener("visibilitychange", onVisibility);
+      viewport?.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", onResize);
     };
-    const finish = () => {
-      clear();
+    const finish = (snap: boolean) => {
+      if (cancelled) return;
+      cleanup();
       completed.current = true;
+      if (snap) setSnapped(true);
       setPhase("ready");
     };
     const onVisibility = () => {
-      if (document.hidden) finish();
+      if (document.hidden) finish(true);
     };
     const onResize = () => {
-      if ((viewport?.height ?? window.innerHeight) < height - 80) finish();
+      if ((viewport?.height ?? window.innerHeight) < height - 80) finish(true);
+    };
+    const onReduced = () => {
+      if (reduced.matches) finish(true);
     };
     if (reduced.matches || document.hidden || height < 400) {
-      finish();
-      return clear;
+      finish(true);
+      return cleanup;
     }
     // A single continuous DOM composition; timers control only visual phases.
     const schedule = (ms: number, next: IntroPhase) => {
       timers.push(window.setTimeout(() => {
-        if (!cancelled) {
-          if (next === "ready") completed.current = true;
-          setPhase(next);
-        }
+        if (cancelled) return;
+        if (next === "ready") finish(false);
+        else setPhase(next);
       }, ms));
     };
     schedule(registrationMotion.iconAt, "icon");
     schedule(registrationMotion.wordAt, "word");
     schedule(registrationMotion.dockAt, "dock");
     schedule(registrationMotion.readyAt, "ready");
-    const onReduced = () => {
-      if (reduced.matches) finish();
-    };
     reduced.addEventListener("change", onReduced);
     document.addEventListener("visibilitychange", onVisibility);
     viewport?.addEventListener("resize", onResize);
     window.addEventListener("resize", onResize);
-    return () => {
-      clear();
-      reduced.removeEventListener("change", onReduced);
-      document.removeEventListener("visibilitychange", onVisibility);
-      viewport?.removeEventListener("resize", onResize);
-      window.removeEventListener("resize", onResize);
-    };
+    return cleanup;
     // One schedule per mount. Phase updates must not restart the timeline.
     // The effect is re-run only for explicit interruption or request change.
   }, [requested, interrupted]);
-  return !requested || interrupted ? "ready" : phase;
+  return {
+    phase: !requested || interrupted ? "ready" as const : phase,
+    interrupted: interrupted || snapped,
+  };
 }
 
 export const motionStyle = {
