@@ -9,10 +9,16 @@ test("Registration UI: name, clear, validation, and confirmed view", async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(fixture);
+  await expect(page.locator(".reg-screen")).toHaveAttribute(
+    "data-intro-phase",
+    "ready",
+  );
   await expect(page.getByRole("heading", { name: "Шаг 1" })).toBeVisible();
   const input = page.getByRole("textbox", { name: "Имя" });
-  await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Введите имя");
+  await expect(page.getByRole("button", { name: "Продолжить" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Очистить имя" })).toHaveCount(
+    0,
+  );
   await input.fill("Тест");
   await page.getByRole("button", { name: "Очистить имя" }).click();
   await expect(input).toHaveValue("");

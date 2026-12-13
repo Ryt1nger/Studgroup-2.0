@@ -39,8 +39,10 @@ export function NameStep({
   };
   return (
     <RegistrationFrame
+      intro
+      stepKey={1}
       footer={
-        <PrimaryAction form={formId} busy={submitting}>
+        <PrimaryAction form={formId} busy={submitting} disabled={!name.trim()}>
           {submitting ? "Сохранение…" : "Продолжить"}
         </PrimaryAction>
       }
