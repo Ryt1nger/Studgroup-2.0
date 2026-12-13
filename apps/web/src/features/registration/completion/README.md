@@ -39,31 +39,34 @@ Only completion files and isolated tests belong to this branch.
 
 ## Initial preparation
 
-No preparation route or admission DTO exists in the pinned generated OpenAPI.
-Named PreparationRows are UI-only values for LK, group schedule, personal
-schedule, attendance, performance and admission. Reused status is only for
-server-confirmed already available data. The screen does not start collection,
-retry a background job, block on SDO/history, calculate a percentage or infer
-admission from rows. onRetryPreparation must re-read status only. The old
-four-slot tasks are retained exclusively for the accepted visual preview
-fixtures. The actual controller must use named rows mapped from Agent 04's
-published generated contract. Do not enter ready until the approved common
-server response grants full access. No preparation adapter or invented
-finalizer is supplied before that contract.
+Agent 04 published the interface at PR #21 checkpoint
+2708e41eb99e046fa596d50aa5ae1f3e79e25a82 and canonical OpenAPI JSON at
+c4486b1e3c4a13982134cdc8ddd899a1f2397789. The pinned base predates the new
+generated types. preparation.ts decodes that exact published wire response
+directly into a UI projection, not a duplicated DTO. POST complete delegates
+the full common-state decoder to Agent 01 (must be the newly generated one).
+No shared generated file or OpenAPI was modified in this branch. Retest
+against Agent 04's final accepted SHA before merge.
 
-## Agent 04 interface checkpoint
-
-PR #21 published docs/REGISTRATION_FINAL_BOOTSTRAP_INTERFACES.md at
-2708e41eb99e046fa596d50aa5ae1f3e79e25a82. It proposes GET preparation,
-POST complete and dynamic common RegistrationState. Canonical generated
-types/routes are not yet present in the pinned server base. Shared job maps
-to group schedule; the personal job is aggregate evidence for LK, personal
-schedule, attendance and performance. Before a successful personal receipt
-there is no independently authoritative per-dataset progress. A shared
-succeeded job is already available; never enqueue again from the UI.
-can_complete is not admission. After explicit complete, and on resume,
-ready requires current registration_complete=true AND access_scope=product.
-A durable completed next_step alone does not grant product access.
+- GET preparation returns shared and personal jobs, can_complete, blockers,
+  and current registration_complete/access_scope. Shared maps to group
+  schedule; personal is aggregate for LK, personal schedule, attendance and
+  performance. No independent progress is inferred. LK blocker and receipt
+  invalidation prevent misleading done rows. Shared success is already
+  available; the frontend never requests another shared collection.
+- POST complete sends strict empty JSON only after current can_complete.
+  It is finalization, not a job enqueue. The response is scoped and decoded
+  by the common controller. Re-read common state and preparation after any
+  uncertain result; never blind retry. ready is allowed only after current
+  registration_complete=true AND access_scope=product, with no blockers.
+- A durable completed next_step alone is not authorization. If blockers
+  include Telegram membership, LK, enrollment, or consents, the common
+  controller routes to the relevant recovery/previous stage. Do not retain
+  a ready screen after offline, stale evidence, or invalidated context.
+- The screen reads state only. It has no job trigger, scheduling, artificial
+  percent, progress timer, SDO or history gate. GET's server-side idempotent
+  reconciliation is owned by Agent 04, not a frontend collection request.
+  The four-slot tasks are retained only for accepted visual preview fixtures.
 
 ## Verification
 

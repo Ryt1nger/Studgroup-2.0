@@ -17,16 +17,24 @@ import {
   executeConnectionIntent,
   type ConnectionIntent,
 } from "../../src/features/registration/completion/model";
+import {
+  createPreparationApi,
+  preparationView,
+  type PreparationProjection,
+} from "../../src/features/registration/completion/preparation";
 import "../../src/shared/ui/tokens.css";
 import "../../src/shared/ui/base.css";
 
-const api = createCompletionApi(
-  createApiClient(new URL("/api/", location.href)),
-  {
-    groupId: "00000000-0000-4000-8000-000000000001",
-    sessionId: "00000000-0000-4000-8000-000000000002",
-  },
-);
+const client = createApiClient(new URL("/api/", location.href));
+const context = {
+  groupId: "00000000-0000-4000-8000-000000000001",
+  sessionId: "00000000-0000-4000-8000-000000000002",
+  userId: "00000000-0000-4000-8000-000000000004",
+};
+const api = createCompletionApi(client, context);
+// The production common-state decoder belongs to Agent 01; the test
+// harness verifies the wire context in the actual preparation adapter.
+const preparationApi = createPreparationApi(client, context, (value) => value);
 
 function Fixture() {
   const snapshot = useRef<ConnectionState | undefined>(undefined);
@@ -94,6 +102,64 @@ function Fixture() {
   );
 }
 
+function PreparationFixture() {
+  const snapshot = useRef<PreparationProjection | undefined>(undefined);
+  const active = useRef<AbortController | undefined>(undefined);
+  const [view, setView] = useState<CompletionState>({
+    kind: "recovery",
+    busy: true,
+  });
+  const read = useCallback(async (complete = false) => {
+    if (active.current) return;
+    const request = new AbortController();
+    active.current = request;
+    const previous = snapshot.current;
+    snapshot.current = undefined;
+    setView({ kind: "recovery", busy: true });
+    try {
+      if (complete && previous) {
+        await preparationApi.complete(previous, request.signal);
+      }
+      const result = await preparationApi.read(request.signal);
+      if (active.current !== request || request.signal.aborted) return;
+      snapshot.current = result;
+      setView(preparationView(result));
+    } catch (error) {
+      if (active.current !== request || request.signal.aborted) return;
+      setView(connectionFailure(error));
+    } finally {
+      if (active.current === request) active.current = undefined;
+    }
+  }, []);
+  useEffect(() => {
+    void read();
+    return () => {
+      active.current?.abort();
+      active.current = undefined;
+    };
+  }, [read]);
+  return (
+    <CompletionView
+      state={view}
+      onOpenTelegram={() => undefined}
+      onCheck={() => void read()}
+      onConfirmChat={() => undefined}
+      onCancelChat={() => undefined}
+      onRestartConnection={() => undefined}
+      onRefreshConnection={() => void read()}
+      onContinue={() => void read(true)}
+      onRetryPreparation={() => void read()}
+      onEnterApp={() => undefined}
+    />
+  );
+}
+
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing test root");
-createRoot(root).render(<Fixture />);
+createRoot(root).render(
+  new URLSearchParams(location.search).has("preparation") ? (
+    <PreparationFixture />
+  ) : (
+    <Fixture />
+  ),
+);

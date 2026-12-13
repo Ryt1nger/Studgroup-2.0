@@ -84,6 +84,7 @@ export type CompletionState =
   | {
       kind: "preparing";
       rows: PreparationRows;
+      canComplete?: boolean;
       refreshing?: boolean;
       failed?: boolean;
     }
@@ -577,8 +578,11 @@ export function CompletionView({
       );
       if ("rows" in state) {
         footer = (
-          <PrimaryAction onClick={onRetryPreparation} busy={state.refreshing}>
-            Проверить статус
+          <PrimaryAction
+            onClick={state.canComplete ? onContinue : onRetryPreparation}
+            busy={state.refreshing}
+          >
+            {state.canComplete ? "Завершить регистрацию" : "Проверить статус"}
           </PrimaryAction>
         );
       } else if (state.failed) {

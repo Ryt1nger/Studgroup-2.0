@@ -4,7 +4,10 @@ import type { ConnectionState } from "../../src/features/registration/completion
 test.use({
   viewport: { width: 390, height: 844 },
   video: "on",
-  reducedMotion: "reduce",
+});
+
+test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
 const route = "/tests/integration/completion-api.html";
@@ -229,4 +232,61 @@ test("Registration UI completion expiry", async ({ page }, info) => {
   await expect(page.getByRole("alert")).toContainText("устарело");
   const restart = page.getByRole("button", { name: "Начать заново" });
   await expect(restart).toHaveCount(0);
+});
+
+test("Registration UI completion preparation", async ({ page }, info) => {
+  const job = {
+    status: "running",
+    stage: "collecting",
+    attempts: 1,
+    error_code: null,
+  };
+  const done = { ...job, status: "succeeded", stage: "done" };
+  let prepared = false;
+  let admitted = false;
+  let completeCalls = 0;
+  await page.route("**/api/registration/preparation", async (r) => {
+    expect(r.request().method()).toBe("GET");
+    await r.fulfill({
+      json: {
+        shared: done,
+        personal: prepared ? done : job,
+        registration_complete: admitted,
+        access_scope: admitted ? "product" : "registration",
+        can_complete: prepared,
+        blockers: prepared ? [] : ["personal_data_pending"],
+      },
+    });
+  });
+  await page.route("**/api/registration/complete", async (r) => {
+    expect(r.request().method()).toBe("POST");
+    expect(r.request().postDataJSON()).toEqual({});
+    completeCalls++;
+    admitted = true;
+    await r.fulfill({
+      json: {
+        registration_session_id: sessionId,
+        user_id: "00000000-0000-4000-8000-000000000004",
+        academic_group: { id: groupId },
+        registration_complete: true,
+        access_scope: "product",
+        next_step: "completed",
+      },
+    });
+  });
+  await page.goto(route + "?preparation");
+  await expect(page.getByText("Общее расписание")).toBeVisible();
+  await expect(page.getByText("Индивидуальное расписание")).toBeVisible();
+  await expect(page.getByText("Посещаемость")).toBeVisible();
+  await expect(page.getByText("Успеваемость")).toBeVisible();
+  await expect(page.getByText("Всё готово")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("06-preparation.png") });
+  prepared = true;
+  await page.getByRole("button", { name: "Проверить статус" }).click();
+  await expect(page.getByText("Всё готово")).toHaveCount(0);
+  expect(completeCalls).toBe(0);
+  await page.getByRole("button", { name: "Завершить регистрацию" }).click();
+  await expect(page.getByText("Всё готово")).toBeVisible();
+  expect(completeCalls).toBe(1);
+  await page.screenshot({ path: info.outputPath("07-admitted.png") });
 });
