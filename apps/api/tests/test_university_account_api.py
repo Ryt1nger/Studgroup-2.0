@@ -5,7 +5,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import ydb
-from test_academic_group_api import app, choose, code, named
+from test_academic_group_api import app as app
+from test_academic_group_api import choose, code, named
 from test_registration_api import check_error, client_for, context
 from test_ydb_storage import synthetic_id
 
