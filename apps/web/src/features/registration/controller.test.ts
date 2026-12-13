@@ -101,26 +101,72 @@ function setup() {
     recover: vi.fn(),
     invalidate: vi.fn(),
   };
-  const catalog={institutions:[{id:"ranepa",name:"РАНХиГС"}]};
-  const academic={
-    loadGroup:vi.fn(async ({state:registration}:{state:RegistrationState})=>({registration,catalog:await groupApi.institutions()})),
-    saveGroup:groupApi.save,
-    loadAccount:vi.fn(async ({state:registration}:{state:RegistrationState})=>({registration,account:await accountApi.state(),documents})),
-    beginAccount:accountApi.begin,
-    saveAccount:accountApi.save,
-    removeAccount:accountApi.remove,
-    recoverAccount:accountApi.recover,
-    invalidate:vi.fn(),
+  const catalog = { institutions: [{ id: "ranepa", name: "РАНХиГС" }] };
+  const academic = {
+    loadGroup: vi.fn(
+      async ({ state: registration }: { state: RegistrationState }) => ({
+        registration,
+        catalog: await groupApi.institutions(),
+      }),
+    ),
+    saveGroup: groupApi.save,
+    loadAccount: vi.fn(
+      async ({ state: registration }: { state: RegistrationState }) => ({
+        registration,
+        account: await accountApi.state(),
+        documents,
+      }),
+    ),
+    beginAccount: accountApi.begin,
+    saveAccount: accountApi.save,
+    removeAccount: accountApi.remove,
+    recoverAccount: accountApi.recover,
+    invalidate: vi.fn(),
   };
-  const transport=vi.fn<typeof fetch>().mockImplementation(async()=>new Response(JSON.stringify({
-    shared:{status:"queued",stage:"waiting",attempts:0,error_code:null},
-    personal:{status:"queued",stage:"waiting",attempts:0,error_code:null},
-    registration_complete:false,access_scope:"registration",can_complete:false,
-    blockers:["university_verification_required","academic_enrollment_required"],
-  })));
-  const client=createApiClient(new URL("https://studgroup.test/api/"),transport,()=>true);
-  return {initial,api,publish,academic,groupApi,account:accountApi,transport,controller:createRegistrationController(api,publish,{academic,client})};
-
+  const transport = vi.fn<typeof fetch>().mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify({
+          shared: {
+            status: "queued",
+            stage: "waiting",
+            attempts: 0,
+            error_code: null,
+          },
+          personal: {
+            status: "queued",
+            stage: "waiting",
+            attempts: 0,
+            error_code: null,
+          },
+          registration_complete: false,
+          access_scope: "registration",
+          can_complete: false,
+          blockers: [
+            "university_verification_required",
+            "academic_enrollment_required",
+          ],
+        }),
+      ),
+  );
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  return {
+    initial,
+    api,
+    publish,
+    academic,
+    groupApi,
+    account: accountApi,
+    transport,
+    controller: createRegistrationController(api, publish, {
+      academic,
+      client,
+    }),
+  };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -286,7 +332,10 @@ it("loads server catalog and persists only the server-selected group", async () 
     expect.objectContaining({ kind: "group", initialGroup: " DEMO-01.2 " }),
   );
   academic.saveGroup.mockResolvedValue(universityState(initial));
-  await controller.saveGroup({institution_id:"ranepa",group_code:" DEMO-01.2 "});
+  await controller.saveGroup({
+    institution_id: "ranepa",
+    group_code: " DEMO-01.2 ",
+  });
   expect(academic.saveGroup).toHaveBeenCalledWith(
     expect.objectContaining({ state: first }),
     { institution_id: "ranepa", group_code: " DEMO-01.2 " },
@@ -304,62 +353,131 @@ it("closed catalog never exposes a hardcoded selection", async () => {
   groupApi.institutions.mockResolvedValue({ institutions: [] });
   await controller.authenticate("synthetic");
   expect(publish).toHaveBeenLastCalledWith(
-    expect.objectContaining({ kind: "group", catalog:{institutions:[]} }),
+    expect.objectContaining({ kind: "group", catalog: { institutions: [] } }),
   );
   controller.dispose();
 });
 
-it("does not grant access after saved credentials; reads canonical preparation",async()=>{
-  const {initial,api,account,publish,controller}=setup();
-  const first=universityState(initial);
-  const next={...first,next_step:"bot_connection"} satisfies RegistrationState;
+it("does not grant access after saved credentials; reads canonical preparation", async () => {
+  const { initial, api, account, publish, controller } = setup();
+  const first = universityState(initial);
+  const next = {
+    ...first,
+    next_step: "bot_connection",
+  } satisfies RegistrationState;
   api.authenticate.mockResolvedValue(first);
   api.state.mockResolvedValue(first);
   await controller.authenticate("synthetic");
-  account.save.mockResolvedValueOnce({account:stored,registration:next,revisionChanged:true});
-  await controller.saveAccount({login:"synthetic-login",password:"synthetic-secret",consents:[]});
+  account.save.mockResolvedValueOnce({
+    account: stored,
+    registration: next,
+    revisionChanged: true,
+  });
+  await controller.saveAccount({
+    login: "synthetic-login",
+    password: "synthetic-secret",
+    consents: [],
+  });
   expect(account.save).toHaveBeenCalledTimes(1);
-  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({kind:"completion",state:expect.objectContaining({kind:"preparing",canComplete:false})}));
-  expect(publish.mock.calls.some(([view])=>JSON.stringify(view).includes("synthetic-secret"))).toBe(false);
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      kind: "completion",
+      state: expect.objectContaining({ kind: "preparing", canComplete: false }),
+    }),
+  );
+  expect(
+    publish.mock.calls.some(([view]) =>
+      JSON.stringify(view).includes("synthetic-secret"),
+    ),
+  ).toBe(false);
   controller.dispose();
 });
-it("ambiguous LK write re-reads state without replay",async()=>{
-  const {initial,api,account,publish,controller}=setup();
-  const first=universityState(initial);
+it("ambiguous LK write re-reads state without replay", async () => {
+  const { initial, api, account, publish, controller } = setup();
+  const first = universityState(initial);
   api.authenticate.mockResolvedValue(first);
   api.state.mockResolvedValue(first);
   account.save.mockRejectedValueOnce(new ApiFailure("network"));
-  account.recover.mockResolvedValue({account:absent,registration:first,revisionChanged:false});
+  account.recover.mockResolvedValue({
+    account: absent,
+    registration: first,
+    revisionChanged: false,
+  });
   await controller.authenticate("synthetic");
-  await controller.saveAccount({login:"synthetic-login",password:"synthetic-secret",consents:[]});
+  await controller.saveAccount({
+    login: "synthetic-login",
+    password: "synthetic-secret",
+    consents: [],
+  });
   expect(account.save).toHaveBeenCalledTimes(1);
   expect(account.recover).toHaveBeenCalledTimes(1);
-  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({kind:"account",issue:expect.objectContaining({action:"recover"}),submitting:false}));
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      kind: "account",
+      issue: expect.objectContaining({ action: "recover" }),
+      submitting: false,
+    }),
+  );
   await controller.resume();
   expect(account.save).toHaveBeenCalledTimes(1);
   controller.dispose();
 });
-it("durable completion without current product admission never opens home",async()=>{
-  const {initial,api,publish,controller}=setup();
-  const completed={...universityState(initial),next_step:"completed",registration_complete:true} satisfies RegistrationState;
+it("durable completion without current product admission never opens home", async () => {
+  const { initial, api, publish, controller } = setup();
+  const completed = {
+    ...universityState(initial),
+    next_step: "completed",
+    registration_complete: true,
+  } satisfies RegistrationState;
   api.authenticate.mockResolvedValue(completed);
   api.state.mockResolvedValue(completed);
   await controller.authenticate("synthetic");
-  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({kind:"completion",state:expect.objectContaining({kind:"preparing"})}));
-  expect(publish.mock.calls.some(([view])=>view.kind==="home")).toBe(false);
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      kind: "completion",
+      state: expect.objectContaining({ kind: "preparing" }),
+    }),
+  );
+  expect(publish.mock.calls.some(([view]) => view.kind === "home")).toBe(false);
   controller.dispose();
 });
-it("fresh proof restores home only with matching current preparation admission",async()=>{
-  const {initial,api,publish,transport,controller}=setup();
-  const completed={...universityState(initial),next_step:"completed",registration_complete:true,access_scope:"product"} satisfies RegistrationState;
-  const job={status:"succeeded",stage:"done",attempts:1,error_code:null};
-  transport.mockResolvedValueOnce(new Response(JSON.stringify({shared:job,personal:job,registration_complete:true,access_scope:"product",can_complete:true,blockers:[]})));
+it("fresh proof restores home only with matching current preparation admission", async () => {
+  const { initial, api, publish, transport, controller } = setup();
+  const completed = {
+    ...universityState(initial),
+    next_step: "completed",
+    registration_complete: true,
+    access_scope: "product",
+  } satisfies RegistrationState;
+  const job = {
+    status: "succeeded",
+    stage: "done",
+    attempts: 1,
+    error_code: null,
+  };
+  transport.mockResolvedValueOnce(
+    new Response(
+      JSON.stringify({
+        shared: job,
+        personal: job,
+        registration_complete: true,
+        access_scope: "product",
+        can_complete: true,
+        blockers: [],
+      }),
+    ),
+  );
   api.authenticate.mockResolvedValue(completed);
   api.state.mockResolvedValue(completed);
   await controller.authenticate("synthetic");
-  expect(publish).toHaveBeenLastCalledWith({kind:"home"});
-  api.state.mockResolvedValue({...completed,access_scope:"registration"});
+  expect(publish).toHaveBeenLastCalledWith({ kind: "home" });
+  api.state.mockResolvedValue({ ...completed, access_scope: "registration" });
   await controller.resume();
-  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({kind:"completion",state:expect.objectContaining({kind:"preparing"})}));
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      kind: "completion",
+      state: expect.objectContaining({ kind: "preparing" }),
+    }),
+  );
   controller.dispose();
 });

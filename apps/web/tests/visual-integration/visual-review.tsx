@@ -3,7 +3,10 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { NameStep } from "../../src/features/registration/NameStep";
 import type { RegistrationState } from "../../src/features/registration/api";
-import type { ConsentDocuments, UniversityAccount } from "../../src/features/registration/academic/universityAccountApi";
+import type {
+  ConsentDocuments,
+  UniversityAccount,
+} from "../../src/features/registration/academic/universityAccountApi";
 import type { AcademicIssue } from "../../src/features/registration/academic/integration";
 import {
   AcademicGroupStep,
@@ -23,12 +26,32 @@ import "../../src/shared/ui/tokens.css";
 import "../../src/shared/ui/base.css";
 import "./visual-review.css";
 
-const documents:ConsentDocuments={documents:[
-  {purpose:"university_account_storage",version:"demo-only",document_sha256:"a".repeat(64),text:"Демо: согласие на обработку тестовых данных",synthetic:true},
-  {purpose:"university_account_access",version:"demo-only",document_sha256:"b".repeat(64),text:"Демо: разрешение доступа к тестовому ЛК",synthetic:true},
-]};
-const account:UniversityAccount={revision:0,credentials_status:"not_saved",verification_status:"not_verified",storage_consent_status:"required",access_consent_status:"required"};
-const catalog={institutions:[{id:"ranepa",name:"РАНХиГС"}]};
+const documents: ConsentDocuments = {
+  documents: [
+    {
+      purpose: "university_account_storage",
+      version: "demo-only",
+      document_sha256: "a".repeat(64),
+      text: "Демо: согласие на обработку тестовых данных",
+      synthetic: true,
+    },
+    {
+      purpose: "university_account_access",
+      version: "demo-only",
+      document_sha256: "b".repeat(64),
+      text: "Демо: разрешение доступа к тестовому ЛК",
+      synthetic: true,
+    },
+  ],
+};
+const account: UniversityAccount = {
+  revision: 0,
+  credentials_status: "not_saved",
+  verification_status: "not_verified",
+  storage_consent_status: "required",
+  access_consent_status: "required",
+};
+const catalog = { institutions: [{ id: "ranepa", name: "РАНХиГС" }] };
 const chatTitle = "Учебная группа • ДЕМО";
 type Step = "name" | "group" | "account" | "completion";
 type Path = "first" | "later" | "waiting";
@@ -113,14 +136,22 @@ function Review() {
       kind: "preparing",
       tasks: ["done", "running", "pending", "pending"],
     });
-  const registration:RegistrationState={
-    user_id:"00000000-0000-4000-8000-000000000001",
-    registration_session_id:"00000000-0000-4000-8000-000000000002",
-    display_name:name||"Демо",
-    next_step:step==="account"?"university_account":"academic_group",
-    academic_group:step==="account"?{id:"00000000-0000-4000-8000-000000000003",institution_id:"ranepa",group_code:group}:null,
-    registration_complete:false,access_scope:"registration",
-    session_expires_at:new Date(Date.now()+3600000).toISOString(),
+  const registration: RegistrationState = {
+    user_id: "00000000-0000-4000-8000-000000000001",
+    registration_session_id: "00000000-0000-4000-8000-000000000002",
+    display_name: name || "Демо",
+    next_step: step === "account" ? "university_account" : "academic_group",
+    academic_group:
+      step === "account"
+        ? {
+            id: "00000000-0000-4000-8000-000000000003",
+            institution_id: "ranepa",
+            group_code: group,
+          }
+        : null,
+    registration_complete: false,
+    access_scope: "registration",
+    session_expires_at: new Date(Date.now() + 3600000).toISOString(),
   };
   const kind = step === "completion" ? completion.kind : step;
   const interrupted = kind === "check-error" || kind === "attempt-expired";
@@ -162,26 +193,67 @@ function Review() {
             />
           ) : step === "group" ? (
             <AcademicGroupStep
-              registration={registration} catalog={catalog} initialGroup={group} onEdit={setGroup} submitting={false}
-              issue={groupError} onResolve={()=>setGroupError(undefined)} onContinueSaved={()=>go("account")}
-              onBack={()=>go("name",true)}
-              onSubmit={(value)=>{
+              registration={registration}
+              catalog={catalog}
+              initialGroup={group}
+              onEdit={setGroup}
+              submitting={false}
+              issue={groupError}
+              onResolve={() => setGroupError(undefined)}
+              onContinueSaved={() => go("account")}
+              onBack={() => go("name", true)}
+              onSubmit={(value) => {
                 setGroup(value.group_code);
-                if(fail("group")){setGroupError({message:"Демо: не удалось проверить группу.",action:"edit",field:"group"});return;}
-                setGroupError(undefined);go("account");
-              }}/>
+                if (fail("group")) {
+                  setGroupError({
+                    message: "Демо: не удалось проверить группу.",
+                    action: "edit",
+                    field: "group",
+                  });
+                  return;
+                }
+                setGroupError(undefined);
+                go("account");
+              }}
+            />
           ) : step === "account" ? (
-            <UniversityAccountStep registration={registration} account={account} documents={documents} submitting={false}
-              issue={accountError?{message:"Демо: не удалось сохранить данные. Введите пароль ещё раз.",action:"edit"}:undefined}
-              onResolve={()=>setAccountError(false)} onContinueSaved={()=>go("completion")} onRemove={()=>setNotice("Демо: реквизиты отсутствуют.")}
-              onBack={()=>go("group",true)}
-              onSubmit={()=>{
-                if(fail("account")){setAccountError(true);return;}
+            <UniversityAccountStep
+              registration={registration}
+              account={account}
+              documents={documents}
+              submitting={false}
+              issue={
+                accountError
+                  ? {
+                      message:
+                        "Демо: не удалось сохранить данные. Введите пароль ещё раз.",
+                      action: "edit",
+                    }
+                  : undefined
+              }
+              onResolve={() => setAccountError(false)}
+              onContinueSaved={() => go("completion")}
+              onRemove={() => setNotice("Демо: реквизиты отсутствуют.")}
+              onBack={() => go("group", true)}
+              onSubmit={() => {
+                if (fail("account")) {
+                  setAccountError(true);
+                  return;
+                }
                 setAccountError(false);
-                setNotice("Демо: реквизиты сохранены только в рамках показа; ЛК не подтверждён.");
-                changeCompletion(path==="first"?{kind:"install"}:path==="later"?{kind:"membership"}:{kind:"waiting-for-participant"});
+                setNotice(
+                  "Демо: реквизиты сохранены только в рамках показа; ЛК не подтверждён.",
+                );
+                changeCompletion(
+                  path === "first"
+                    ? { kind: "install" }
+                    : path === "later"
+                      ? { kind: "membership" }
+                      : { kind: "waiting-for-participant" },
+                );
                 go("completion");
-              }}/>
+              }}
+            />
           ) : (
             <CompletionView
               state={completion}
@@ -308,7 +380,10 @@ function Review() {
                   });
                   return;
                 }
-                if (("tasks" in completion && completion.tasks.every((task) => task === "done"))) {
+                if (
+                  "tasks" in completion &&
+                  completion.tasks.every((task) => task === "done")
+                ) {
                   changeCompletion({ kind: "ready" });
                   return;
                 }
@@ -318,7 +393,8 @@ function Review() {
                 });
               }}
             >
-              {("tasks" in completion && completion.tasks.every((task) => task === "done"))
+              {"tasks" in completion &&
+              completion.tasks.every((task) => task === "done")
                 ? "Демо: подтвердить готовность"
                 : "Демо: завершить задачи"}
             </button>

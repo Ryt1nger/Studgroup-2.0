@@ -320,7 +320,9 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
   );
   await page.getByRole("button", { name: "Продолжить" }).click();
   expect((await saveResponse).status()).toBe(200);
-  await expect(page.getByRole("heading", { name: "Подготовка приложения" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Подготовка приложения" }),
+  ).toBeVisible();
   await expect(
     page.getByText("Подключение к ЛК", { exact: true }),
   ).toBeVisible();
@@ -346,19 +348,25 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
       "PUT /api/registration/university-account",
     ]),
   );
-  const storageAudit=await page.evaluate(()=>{
-    const keys=Object.keys(sessionStorage).sort();
-    return {local:localStorage.length,keys,launchCache:keys.filter(key=>{
-      const value=sessionStorage.getItem(key)??"";
-      return /tgWebAppData|auth_date|auth%5Fdate/i.test(value);
-    })};
+  const storageAudit = await page.evaluate(() => {
+    const keys = Object.keys(sessionStorage).sort();
+    return {
+      local: localStorage.length,
+      keys,
+      launchCache: keys.filter((key) => {
+        const value = sessionStorage.getItem(key) ?? "";
+        return /tgWebAppData|auth_date|auth%5Fdate/i.test(value);
+      }),
+    };
   });
-  console.log("SG_STORAGE_AUDIT",JSON.stringify(storageAudit));
+  console.log("SG_STORAGE_AUDIT", JSON.stringify(storageAudit));
   expect(storageAudit.local).toBe(0);
   expect(storageAudit.keys).toEqual([]);
   const reopened = await context.newPage();
   await launch(reopened, proof(user));
-  await expect(reopened.getByRole("heading", { name: "Подготовка приложения" })).toBeVisible();
+  await expect(
+    reopened.getByRole("heading", { name: "Подготовка приложения" }),
+  ).toBeVisible();
   expect(storedGroup).toMatch(/^SYNTH-/);
   await expect(
     reopened.getByLabel("Пароль ЛК/СДО", { exact: true }),
@@ -367,112 +375,185 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
     reopened.getByRole("button", { name: "Открыть приложение" }),
   ).toHaveCount(0);
   // This account is still pending trusted synthetic source results. No admission.
-  await expect(reopened.getByRole("button", { name: "Открыть приложение" })).toHaveCount(0);
+  await expect(
+    reopened.getByRole("button", { name: "Открыть приложение" }),
+  ).toHaveCount(0);
   await logo?.dispose();
 });
 
-test("native final: first and later student complete through real gateway and reenter",async({page,browser},info)=>{
+test("native final: first and later student complete through real gateway and reenter", async ({
+  page,
+  browser,
+}, info) => {
   test.setTimeout(150000);
-  const first=Number(process.env.SG_NATIVE_FIRST);
-  const later=Number(process.env.SG_NATIVE_LATER);
-  const groupCode=process.env.SG_NATIVE_GROUP;
-  if(!Number.isSafeInteger(first)||!Number.isSafeInteger(later)||!groupCode?.startsWith("E2E-"))throw Error("Native synthetic fixture required");
-  const callsA:string[]=[];
-  const callsB:string[]=[];
-  const captureCalls=(page:Page,calls:string[])=>page.on("request",request=>{
-    const url=new URL(request.url());
-    if(url.pathname.startsWith("/api/"))calls.push(request.method()+" "+url.pathname);
-  });
-  const button=(page:Page,name:string)=>page.getByRole("button",{name,exact:true});
-  async function fill(page:Page,uid:number,name:string){
-    await launch(page,proof(uid));
-    const logo=await page.locator(".reg-logo").elementHandle();
-    await page.getByRole("textbox",{name:"Имя"}).fill(name);
-    await button(page,"Продолжить").click();
-    await page.getByRole("textbox",{name:"Код группы"}).fill(groupCode!);
-    await button(page,"Продолжить").click();
-    await page.getByLabel("Логин ЛК/СДО",{exact:true}).fill("synthetic-e2e-login");
-    await page.getByLabel("Пароль ЛК/СДО",{exact:true}).fill("synthetic-e2e-password");
-    const checks=page.getByRole("checkbox");
+  const first = Number(process.env.SG_NATIVE_FIRST);
+  const later = Number(process.env.SG_NATIVE_LATER);
+  const groupCode = process.env.SG_NATIVE_GROUP;
+  if (
+    !Number.isSafeInteger(first) ||
+    !Number.isSafeInteger(later) ||
+    !groupCode?.startsWith("E2E-")
+  )
+    throw Error("Native synthetic fixture required");
+  const callsA: string[] = [];
+  const callsB: string[] = [];
+  const captureCalls = (page: Page, calls: string[]) =>
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/"))
+        calls.push(request.method() + " " + url.pathname);
+    });
+  const button = (page: Page, name: string) =>
+    page.getByRole("button", { name, exact: true });
+  async function fill(page: Page, uid: number, name: string) {
+    await launch(page, proof(uid));
+    const logo = await page.locator(".reg-logo").elementHandle();
+    await page.getByRole("textbox", { name: "Имя" }).fill(name);
+    await button(page, "Продолжить").click();
+    await page.getByRole("textbox", { name: "Код группы" }).fill(groupCode!);
+    await button(page, "Продолжить").click();
+    await page
+      .getByLabel("Логин ЛК/СДО", { exact: true })
+      .fill("synthetic-e2e-login");
+    await page
+      .getByLabel("Пароль ЛК/СДО", { exact: true })
+      .fill("synthetic-e2e-password");
+    const checks = page.getByRole("checkbox");
     await checks.nth(0).check();
-    await expect(button(page,"Продолжить")).toBeDisabled();
+    await expect(button(page, "Продолжить")).toBeDisabled();
     await checks.nth(1).check();
-    await button(page,"Продолжить").click();
-    return async()=>{
-      expect(await logo?.evaluate(node=>node.isConnected&&document.querySelector(".reg-logo")===node)).toBe(true);
+    await button(page, "Продолжить").click();
+    return async () => {
+      expect(
+        await logo?.evaluate(
+          (node) =>
+            node.isConnected && document.querySelector(".reg-logo") === node,
+        ),
+      ).toBe(true);
       await expect(page.locator(".reg-screen")).toHaveCount(1);
     };
   }
-  captureCalls(page,callsA);
-  const sameA=await fill(page,first,"Первый тестовый студент");
-  await expect(button(page,"Начать подключение")).toBeVisible({timeout:30000});
+  captureCalls(page, callsA);
+  const sameA = await fill(page, first, "Первый тестовый студент");
+  await expect(button(page, "Начать подключение")).toBeVisible({
+    timeout: 30000,
+  });
   await sameA();
-  await page.screenshot({path:info.outputPath("first-install.png")});
+  await page.screenshot({ path: info.outputPath("first-install.png") });
   // Separate browser context prevents accidental cross-tab cookie replacement.
-  const second=await browser.newContext({baseURL:"https://studgroup.test:8443",ignoreHTTPSErrors:true,viewport:{width:390,height:844},recordVideo:{dir:info.outputPath("later-video")}});
+  const second = await browser.newContext({
+    baseURL: "https://studgroup.test:8443",
+    ignoreHTTPSErrors: true,
+    viewport: { width: 390, height: 844 },
+    recordVideo: { dir: info.outputPath("later-video") },
+  });
   try {
-    const other=await second.newPage();
-    captureCalls(other,callsB);
-    const sameB=await fill(other,later,"Следующий тестовый студент");
-    await expect(other.getByText("Дождитесь подключения бота",{exact:false})).toBeVisible({timeout:30000});
+    const other = await second.newPage();
+    captureCalls(other, callsB);
+    const sameB = await fill(other, later, "Следующий тестовый студент");
+    await expect(
+      other.getByText("Дождитесь подключения бота", { exact: false }),
+    ).toBeVisible({ timeout: 30000 });
     await sameB();
-    await other.screenshot({path:info.outputPath("later-wait.png")});
+    await other.screenshot({ path: info.outputPath("later-wait.png") });
     // Real issue/observe/confirm. Internal fixture emits an authentic synthetic
     // StartEvent through the existing boundary, not a fake HTTP response.
-    await button(page,"Начать подключение").click();
-    await expect(button(page,"Подтвердить чат")).toBeVisible({timeout:30000});
-    await expect(page.getByText("Учебная группа • TEST",{exact:true})).toBeVisible();
-    await page.screenshot({path:info.outputPath("first-confirm.png")});
-    await button(page,"Подтвердить чат").click();
-    await expect(page.getByText("Бот добавлен",{exact:true})).toBeVisible();
+    await button(page, "Начать подключение").click();
+    await expect(button(page, "Подтвердить чат")).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(
+      page.getByText("Учебная группа • TEST", { exact: true }),
+    ).toBeVisible();
+    await page.screenshot({ path: info.outputPath("first-confirm.png") });
+    await button(page, "Подтвердить чат").click();
+    await expect(page.getByText("Бот добавлен", { exact: true })).toBeVisible();
     await sameA();
-    await button(page,"Продолжить").click();
-    await expect(button(page,"Завершить регистрацию")).toBeVisible({timeout:30000});
-    await page.screenshot({path:info.outputPath("first-preparation.png")});
-    await expect(button(page,"Открыть приложение")).toHaveCount(0);
-    const completion=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/registration/complete"&&response.request().method()==="POST");
-    await button(page,"Завершить регистрацию").click();
-    const response=await completion;
+    await button(page, "Продолжить").click();
+    await expect(button(page, "Завершить регистрацию")).toBeVisible({
+      timeout: 30000,
+    });
+    await page.screenshot({ path: info.outputPath("first-preparation.png") });
+    await expect(button(page, "Открыть приложение")).toHaveCount(0);
+    const completion = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/registration/complete" &&
+        response.request().method() === "POST",
+    );
+    await button(page, "Завершить регистрацию").click();
+    const response = await completion;
     expect(response.status()).toBe(200);
-    expect(await response.json()).toMatchObject({registration_complete:true,access_scope:"product",next_step:"completed"});
-    await expect(page.getByRole("heading",{name:"Всё готово"})).toBeVisible();
-    await page.screenshot({path:info.outputPath("first-ready.png")});
-    await button(page,"Открыть приложение").click();
-    await expect(page.getByRole("heading",{name:"Главная"})).toBeVisible();
+    expect(await response.json()).toMatchObject({
+      registration_complete: true,
+      access_scope: "product",
+      next_step: "completed",
+    });
+    await expect(
+      page.getByRole("heading", { name: "Всё готово" }),
+    ).toBeVisible();
+    await page.screenshot({ path: info.outputPath("first-ready.png") });
+    await button(page, "Открыть приложение").click();
+    await expect(page.getByRole("heading", { name: "Главная" })).toBeVisible();
     await sameA();
-    await page.screenshot({path:info.outputPath("first-home.png")});
+    await page.screenshot({ path: info.outputPath("first-home.png") });
     // Existing group: no second bot install; verify current membership.
-    await expect(button(other,"Проверить членство")).toBeVisible({timeout:30000});
-    await expect(button(other,"Начать подключение")).toHaveCount(0);
-    await button(other,"Проверить членство").click();
-    await expect(other.getByText("Членство подтверждено",{exact:true})).toBeVisible();
-    await button(other,"Продолжить").click();
-    await expect(button(other,"Завершить регистрацию")).toBeVisible({timeout:30000});
-    await other.screenshot({path:info.outputPath("later-preparation.png")});
-    const secondComplete=other.waitForResponse(response=>new URL(response.url()).pathname==="/api/registration/complete"&&response.request().method()==="POST");
-    await button(other,"Завершить регистрацию").click();
-    const secondResponse=await secondComplete;
+    await expect(button(other, "Проверить членство")).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(button(other, "Начать подключение")).toHaveCount(0);
+    await button(other, "Проверить членство").click();
+    await expect(
+      other.getByText("Членство подтверждено", { exact: true }),
+    ).toBeVisible();
+    await button(other, "Продолжить").click();
+    await expect(button(other, "Завершить регистрацию")).toBeVisible({
+      timeout: 30000,
+    });
+    await other.screenshot({ path: info.outputPath("later-preparation.png") });
+    const secondComplete = other.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/registration/complete" &&
+        response.request().method() === "POST",
+    );
+    await button(other, "Завершить регистрацию").click();
+    const secondResponse = await secondComplete;
     expect(secondResponse.status()).toBe(200);
-    expect(await secondResponse.json()).toMatchObject({registration_complete:true,access_scope:"product",next_step:"completed"});
-    await expect(other.getByRole("heading",{name:"Всё готово"})).toBeVisible();
-    await other.screenshot({path:info.outputPath("later-ready.png")});
-    await button(other,"Открыть приложение").click();
-    await expect(other.getByRole("heading",{name:"Главная"})).toBeVisible();
+    expect(await secondResponse.json()).toMatchObject({
+      registration_complete: true,
+      access_scope: "product",
+      next_step: "completed",
+    });
+    await expect(
+      other.getByRole("heading", { name: "Всё готово" }),
+    ).toBeVisible();
+    await other.screenshot({ path: info.outputPath("later-ready.png") });
+    await button(other, "Открыть приложение").click();
+    await expect(other.getByRole("heading", { name: "Главная" })).toBeVisible();
     await sameB();
-    expect(callsA.filter(call=>call==="POST /api/registration/telegram-connection/attempt")).toHaveLength(1);
-    expect(callsB).not.toContain("POST /api/registration/telegram-connection/attempt");
-    expect(callsB).toContain("POST /api/registration/telegram-connection/verify");
+    expect(
+      callsA.filter(
+        (call) => call === "POST /api/registration/telegram-connection/attempt",
+      ),
+    ).toHaveLength(1);
+    expect(callsB).not.toContain(
+      "POST /api/registration/telegram-connection/attempt",
+    );
+    expect(callsB).toContain(
+      "POST /api/registration/telegram-connection/verify",
+    );
     // Fresh signed proof after logout returns directly to admitted home.
-    await button(page,"Выйти").click();
+    await button(page, "Выйти").click();
     await expect(page.getByRole("alert")).toContainText("Вы вышли");
-    await launch(page,proof(first));
-    await expect(page.getByRole("heading",{name:"Главная"})).toBeVisible();
+    await launch(page, proof(first));
+    await expect(page.getByRole("heading", { name: "Главная" })).toBeVisible();
     await expect(page.getByRole("textbox")).toHaveCount(0);
-    await page.screenshot({path:info.outputPath("first-reentry.png")});
-    await button(other,"Выйти").click();
-    await launch(other,proof(later));
-    await expect(other.getByRole("heading",{name:"Главная"})).toBeVisible();
+    await page.screenshot({ path: info.outputPath("first-reentry.png") });
+    await button(other, "Выйти").click();
+    await launch(other, proof(later));
+    await expect(other.getByRole("heading", { name: "Главная" })).toBeVisible();
     await expect(other.getByRole("textbox")).toHaveCount(0);
-    await other.screenshot({path:info.outputPath("later-reentry.png")});
-  }finally{await second.close();}
+    await other.screenshot({ path: info.outputPath("later-reentry.png") });
+  } finally {
+    await second.close();
+  }
 });

@@ -85,7 +85,11 @@ function StatusStep({
     >
       <div className="academic-form">
         {!props.loading && action !== "reauthenticate" && (
-          <Back onBack={props.onBack} submitting={props.submitting} backLabel={props.backLabel} />
+          <Back
+            onBack={props.onBack}
+            submitting={props.submitting}
+            backLabel={props.backLabel}
+          />
         )}
         <StepHeading step={step}>{loadingText}</StepHeading>
         {props.loading ? (
@@ -323,7 +327,9 @@ function AccountForm({
 }) {
   const id = useId();
   const canContinue =
-    (registration.next_step === "bot_connection" || registration.next_step === "preparation" || registration.next_step === "completed") &&
+    (registration.next_step === "bot_connection" ||
+      registration.next_step === "preparation" ||
+      registration.next_step === "completed") &&
     account.credentials_status === "saved" &&
     account.storage_consent_status === "accepted" &&
     account.access_consent_status === "accepted";

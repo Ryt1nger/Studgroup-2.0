@@ -1,455 +1,747 @@
 import { ApiFailure, type createApiClient } from "../../shared/api/client";
-import { decodeState, type createRegistrationApi, type RegistrationState } from "./api";
+import {
+  decodeState,
+  type createRegistrationApi,
+  type RegistrationState,
+} from "./api";
 import type { IdentityViewState } from "./IdentityView";
-import { accountIssue, groupIssue, type AcademicIssue, type createAcademicIntegration } from "./academic/integration";
+import {
+  accountIssue,
+  groupIssue,
+  type AcademicIssue,
+  type createAcademicIntegration,
+} from "./academic/integration";
 import type { AcademicGroupInput, InstitutionCatalog } from "./academic/api";
-import type { AccountOperation, ConsentDocuments, SaveAccount, UniversityAccount } from "./academic/universityAccountApi";
+import type {
+  AccountOperation,
+  ConsentDocuments,
+  SaveAccount,
+  UniversityAccount,
+} from "./academic/universityAccountApi";
 import { createCompletionApi, type ConnectionState } from "./completion/api";
-import { connectionFailure, connectionView, executeConnectionIntent, type ConnectionIntent } from "./completion/model";
-import { createPreparationApi, preparationView, type PreparationProjection } from "./completion/preparation";
+import {
+  connectionFailure,
+  connectionView,
+  executeConnectionIntent,
+  type ConnectionIntent,
+} from "./completion/model";
+import {
+  createPreparationApi,
+  preparationView,
+  type PreparationProjection,
+} from "./completion/preparation";
 import type { CompletionState } from "./completion/CompletionView";
 
 type Api = ReturnType<typeof createRegistrationApi>;
 type Academic = ReturnType<typeof createAcademicIntegration>;
-type AccountInput = Pick<SaveAccount,"login"|"password"|"consents">;
+type AccountInput = Pick<SaveAccount, "login" | "password" | "consents">;
 export type RegistrationView =
-  | Exclude<IdentityViewState,{kind:"saved"}>
-  | {kind:"consent"}
-  | {kind:"group"; registration:RegistrationState; contextKey:number; catalog?:InstitutionCatalog; initialGroup:string; submitting:boolean; issue?:AcademicIssue}
-  | {kind:"account"; registration:RegistrationState; contextKey:number; account?:UniversityAccount; documents?:ConsentDocuments; submitting:boolean; issue?:AcademicIssue}
-  | {kind:"completion"; state:CompletionState; busy?:boolean}
-  | {kind:"home"};
+  | Exclude<IdentityViewState, { kind: "saved" }>
+  | { kind: "consent" }
+  | {
+      kind: "group";
+      registration: RegistrationState;
+      contextKey: number;
+      catalog?: InstitutionCatalog;
+      initialGroup: string;
+      submitting: boolean;
+      issue?: AcademicIssue;
+    }
+  | {
+      kind: "account";
+      registration: RegistrationState;
+      contextKey: number;
+      account?: UniversityAccount;
+      documents?: ConsentDocuments;
+      submitting: boolean;
+      issue?: AcademicIssue;
+    }
+  | { kind: "completion"; state: CompletionState; busy?: boolean }
+  | { kind: "home" };
 
 // This is the single session/controller owner. All feature adapters are
 // scoped operations. The durable server state and current admission decision
 // are authoritative. No credentials or session data in browser storage.
 export function createRegistrationController(
-  api:Api,
-  publish:(view:RegistrationView)=>void,
-  {academic,client}:{academic:Academic;client:ReturnType<typeof createApiClient>},
+  api: Api,
+  publish: (view: RegistrationView) => void,
+  {
+    academic,
+    client,
+  }: { academic: Academic; client: ReturnType<typeof createApiClient> },
 ) {
-  let confirmed:RegistrationState|undefined;
-  let active:AbortController|undefined;
-  let draft:string|undefined;
-  let groupDraft="";
-  let accountOperation:AccountOperation|undefined;
-  let accountSnapshot:UniversityAccount|undefined;
-  let connection:ConnectionState|undefined;
-  let preparation:PreparationProjection|undefined;
-  let logoutContext:string|undefined;
-  let epoch=0;
-  let formKey=0;
-  let accepted=false;
-  let stopped=false;
-  let entered=false;
-  let expiry:ReturnType<typeof setTimeout>|undefined;
-  let view:RegistrationView={kind:"consent"};
+  let confirmed: RegistrationState | undefined;
+  let active: AbortController | undefined;
+  let draft: string | undefined;
+  let groupDraft = "";
+  let accountOperation: AccountOperation | undefined;
+  let accountSnapshot: UniversityAccount | undefined;
+  let connection: ConnectionState | undefined;
+  let preparation: PreparationProjection | undefined;
+  let logoutContext: string | undefined;
+  let epoch = 0;
+  let formKey = 0;
+  let accepted = false;
+  let stopped = false;
+  let entered = false;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  let view: RegistrationView = { kind: "consent" };
 
-  const emit=(next:RegistrationView)=>{
-    if(stopped)return;
-    view=next;
+  const emit = (next: RegistrationView) => {
+    if (stopped) return;
+    view = next;
     publish(next);
   };
-  const invalidate=()=>{
+  const invalidate = () => {
     active?.abort();
-    active=undefined;
+    active = undefined;
     academic.invalidate();
-    connection=undefined;
-    preparation=undefined;
+    connection = undefined;
+    preparation = undefined;
   };
-  const clearPrivate=()=>{
-    confirmed=undefined;
-    draft=undefined;
-    groupDraft="";
-    accountOperation=undefined;
-    accountSnapshot=undefined;
-    entered=false;
+  const clearPrivate = () => {
+    confirmed = undefined;
+    draft = undefined;
+    groupDraft = "";
+    accountOperation = undefined;
+    accountSnapshot = undefined;
+    entered = false;
   };
-  const reset=(message:string)=>{
+  const reset = (message: string) => {
     invalidate();
     clearTimeout(expiry);
     epoch++;
     clearPrivate();
-    accepted=false;
-    logoutContext=undefined;
-    emit({kind:"auth-error",message,retryable:false});
+    accepted = false;
+    logoutContext = undefined;
+    emit({ kind: "auth-error", message, retryable: false });
   };
-  const start=()=>{
+  const start = () => {
     invalidate();
-    const request=new AbortController();
-    active=request;
+    const request = new AbortController();
+    active = request;
     return request;
   };
-  const current=(request:AbortController)=>!stopped && active===request && !request.signal.aborted;
-  const check=(result:RegistrationState,expected:RegistrationState)=>{
-    if(result.user_id!==expected.user_id ||
-       result.registration_session_id!==expected.registration_session_id ||
-       (expected.academic_group && (result.academic_group?.id!==expected.academic_group.id ||
-       result.academic_group.group_code!==expected.academic_group.group_code ||
-       result.academic_group.institution_id!==expected.academic_group.institution_id))) {
+  const current = (request: AbortController) =>
+    !stopped && active === request && !request.signal.aborted;
+  const check = (result: RegistrationState, expected: RegistrationState) => {
+    if (
+      result.user_id !== expected.user_id ||
+      result.registration_session_id !== expected.registration_session_id ||
+      (expected.academic_group &&
+        (result.academic_group?.id !== expected.academic_group.id ||
+          result.academic_group.group_code !==
+            expected.academic_group.group_code ||
+          result.academic_group.institution_id !==
+            expected.academic_group.institution_id))
+    ) {
       reset("Контекст сессии изменился. Откройте приложение заново.");
       return false;
     }
     return true;
   };
-  const adopt=(state:RegistrationState)=>{
-    const remaining=Date.parse(state.session_expires_at)-Date.now();
-    if(!Number.isFinite(remaining)||remaining<=0){
+  const adopt = (state: RegistrationState) => {
+    const remaining = Date.parse(state.session_expires_at) - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0) {
       reset("Сессия истекла. Откройте приложение заново.");
       return false;
     }
-    confirmed=state;
+    confirmed = state;
     clearTimeout(expiry);
-    expiry=setTimeout(()=>reset("Сессия истекла. Откройте приложение заново."),remaining);
-    if(state.access_scope!=="product")entered=false;
+    expiry = setTimeout(
+      () => reset("Сессия истекла. Откройте приложение заново."),
+      remaining,
+    );
+    if (state.access_scope !== "product") entered = false;
     return true;
   };
-  const message=(error:unknown)=>{
-    if(error instanceof ApiFailure){
-      if(error.kind==="offline"||error.kind==="network")return "Нет подключения. Проверьте сеть и повторите.";
-      if(error.status===422)return "Проверьте имя и повторите.";
-      if(error.status===503)return "Сервис временно недоступен. Повторите позже.";
+  const message = (error: unknown) => {
+    if (error instanceof ApiFailure) {
+      if (error.kind === "offline" || error.kind === "network")
+        return "Нет подключения. Проверьте сеть и повторите.";
+      if (error.status === 422) return "Проверьте имя и повторите.";
+      if (error.status === 503)
+        return "Сервис временно недоступен. Повторите позже.";
     }
     return "Не удалось выполнить запрос. Повторите позже.";
   };
-  const sessionFailure=(error:unknown)=>error instanceof ApiFailure &&
-    (error.status===401 || error.kind==="invalid-response" ||
-     (error.status===409 && (!error.serverError?.code || error.serverError.code==="session_context_mismatch")));
-  const failed=(error:unknown,request:AbortController,prior?:RegistrationState)=>{
-    if(!current(request))return;
-    active=undefined;
-    connection=undefined;
-    preparation=undefined;
-    if(sessionFailure(error)){
+  const sessionFailure = (error: unknown) =>
+    error instanceof ApiFailure &&
+    (error.status === 401 ||
+      error.kind === "invalid-response" ||
+      (error.status === 409 &&
+        (!error.serverError?.code ||
+          error.serverError.code === "session_context_mismatch")));
+  const failed = (
+    error: unknown,
+    request: AbortController,
+    prior?: RegistrationState,
+  ) => {
+    if (!current(request)) return;
+    active = undefined;
+    connection = undefined;
+    preparation = undefined;
+    if (sessionFailure(error)) {
       reset("Сессия недействительна. Откройте приложение заново.");
       return;
     }
-    if(logoutContext){
-      emit({kind:"auth-error",message:"Не удалось выйти. "+message(error),retryable:true});
-    }else if(prior && view.kind==="name" && adopt(prior)){
-      emit({kind:"name",contextKey:epoch,initialName:draft??prior.display_name??"",submitting:false,error:message(error)});
-    }else{
-      emit({kind:"auth-error",message:message(error),retryable:!!prior});
+    if (logoutContext) {
+      emit({
+        kind: "auth-error",
+        message: "Не удалось выйти. " + message(error),
+        retryable: true,
+      });
+    } else if (prior && view.kind === "name" && adopt(prior)) {
+      emit({
+        kind: "name",
+        contextKey: epoch,
+        initialName: draft ?? prior.display_name ?? "",
+        submitting: false,
+        error: message(error),
+      });
+    } else {
+      emit({ kind: "auth-error", message: message(error), retryable: !!prior });
     }
   };
-  const context=(state:RegistrationState)=>{
-    if(!state.academic_group)throw new ApiFailure("invalid-response");
-    return {sessionId:state.registration_session_id,userId:state.user_id,groupId:state.academic_group.id};
+  const context = (state: RegistrationState) => {
+    if (!state.academic_group) throw new ApiFailure("invalid-response");
+    return {
+      sessionId: state.registration_session_id,
+      userId: state.user_id,
+      groupId: state.academic_group.id,
+    };
   };
-  const publishCompletion=(state:CompletionState)=>{
-    active=undefined;
-    emit({kind:"completion",state});
+  const publishCompletion = (state: CompletionState) => {
+    active = undefined;
+    emit({ kind: "completion", state });
   };
-  const lkBlocked=(p:PreparationProjection)=>p.blockers.some(code=>code==="university_consent_required"||code==="university_verification_required"||code==="academic_enrollment_required"||code==="personal_evidence_changed");
+  const lkBlocked = (p: PreparationProjection) =>
+    p.blockers.some(
+      (code) =>
+        code === "university_consent_required" ||
+        code === "university_verification_required" ||
+        code === "academic_enrollment_required" ||
+        code === "personal_evidence_changed",
+    );
 
-  async function renderAccount(state:RegistrationState,request:AbortController,issue?:AcademicIssue) {
-    const scope={state,signal:request.signal};
-    if(accountOperation){
-      const recovered=await academic.recoverAccount(scope,accountOperation);
-      if(!current(request)||!check(recovered.registration,state))return;
-      state=recovered.registration;
-      if(!adopt(state))return;
-      accountOperation=undefined;
-      accountSnapshot=recovered.account;
-      if(state.next_step!=="university_account" && recovered.account.credentials_status==="saved" &&
-         recovered.account.storage_consent_status==="accepted" && recovered.account.access_consent_status==="accepted"){
-        await render(state,request);
+  async function renderAccount(
+    state: RegistrationState,
+    request: AbortController,
+    issue?: AcademicIssue,
+  ) {
+    const scope = { state, signal: request.signal };
+    if (accountOperation) {
+      const recovered = await academic.recoverAccount(scope, accountOperation);
+      if (!current(request) || !check(recovered.registration, state)) return;
+      state = recovered.registration;
+      if (!adopt(state)) return;
+      accountOperation = undefined;
+      accountSnapshot = recovered.account;
+      if (
+        state.next_step !== "university_account" &&
+        recovered.account.credentials_status === "saved" &&
+        recovered.account.storage_consent_status === "accepted" &&
+        recovered.account.access_consent_status === "accepted"
+      ) {
+        await render(state, request);
         return;
       }
     }
-    const result=await academic.loadAccount({state,signal:request.signal});
-    if(!current(request)||!check(result.registration,state)||!adopt(result.registration))return;
-    accountSnapshot=result.account;
-    active=undefined;
-    emit({kind:"account",registration:result.registration,contextKey:++formKey,account:result.account,documents:result.documents,submitting:false,issue});
+    const result = await academic.loadAccount({
+      state,
+      signal: request.signal,
+    });
+    if (
+      !current(request) ||
+      !check(result.registration, state) ||
+      !adopt(result.registration)
+    )
+      return;
+    accountSnapshot = result.account;
+    active = undefined;
+    emit({
+      kind: "account",
+      registration: result.registration,
+      contextKey: ++formKey,
+      account: result.account,
+      documents: result.documents,
+      submitting: false,
+      issue,
+    });
   }
 
-  async function render(state:RegistrationState,request:AbortController,issue?:AcademicIssue,forceAccount=false) {
-    if(!current(request)||!adopt(state))return;
-    if(state.next_step==="display_name"){
-      active=undefined;
-      emit({kind:"name",contextKey:epoch,initialName:draft??state.display_name??"",submitting:false});
+  async function render(
+    state: RegistrationState,
+    request: AbortController,
+    issue?: AcademicIssue,
+    forceAccount = false,
+  ) {
+    if (!current(request) || !adopt(state)) return;
+    if (state.next_step === "display_name") {
+      active = undefined;
+      emit({
+        kind: "name",
+        contextKey: epoch,
+        initialName: draft ?? state.display_name ?? "",
+        submitting: false,
+      });
       return;
     }
-    draft=undefined;
-    if(state.next_step==="academic_group"){
-      const result=await academic.loadGroup({state,signal:request.signal});
-      if(!current(request)||!check(result.registration,state))return;
-      if(result.registration.next_step!=="academic_group"){
-        await render(result.registration,request);
+    draft = undefined;
+    if (state.next_step === "academic_group") {
+      const result = await academic.loadGroup({
+        state,
+        signal: request.signal,
+      });
+      if (!current(request) || !check(result.registration, state)) return;
+      if (result.registration.next_step !== "academic_group") {
+        await render(result.registration, request);
         return;
       }
-      if(!adopt(result.registration))return;
-      active=undefined;
-      emit({kind:"group",registration:result.registration,contextKey:++formKey,catalog:result.catalog,initialGroup:groupDraft,submitting:false,issue});
+      if (!adopt(result.registration)) return;
+      active = undefined;
+      emit({
+        kind: "group",
+        registration: result.registration,
+        contextKey: ++formKey,
+        catalog: result.catalog,
+        initialGroup: groupDraft,
+        submitting: false,
+        issue,
+      });
       return;
     }
-    groupDraft="";
-    if(accountOperation||state.next_step==="university_account"||forceAccount){
-      await renderAccount(state,request,issue);
+    groupDraft = "";
+    if (
+      accountOperation ||
+      state.next_step === "university_account" ||
+      forceAccount
+    ) {
+      await renderAccount(state, request, issue);
       return;
     }
-    const scope=context(state);
-    const p=await createPreparationApi(client,scope,decodeState).read(request.signal);
-    if(!current(request))return;
-    preparation=p;
+    const scope = context(state);
+    const p = await createPreparationApi(client, scope, decodeState).read(
+      request.signal,
+    );
+    if (!current(request)) return;
+    preparation = p;
     // Both independent reads must grant product access before rendering ready
     // or home; a durable completed marker alone is not authorization.
-    if(state.registration_complete && state.access_scope==="product" && p.admitted && p.blockers.length===0){
-      if(entered){
-        active=undefined;
-        emit({kind:"home"});
-      }else publishCompletion({kind:"ready"});
+    if (
+      state.registration_complete &&
+      state.access_scope === "product" &&
+      p.admitted &&
+      p.blockers.length === 0
+    ) {
+      if (entered) {
+        active = undefined;
+        emit({ kind: "home" });
+      } else publishCompletion({ kind: "ready" });
       return;
     }
-    entered=false;
-    if(p.blockers.includes("university_consent_required")){
-      await renderAccount(state,request,issue);
+    entered = false;
+    if (p.blockers.includes("university_consent_required")) {
+      await renderAccount(state, request, issue);
       return;
     }
     // Personal receipt must precede Telegram prerequisites. Waiting here is
     // actual server job state, not an artificial completion or percent.
-    if(lkBlocked(p)){
-      publishCompletion(preparationView({...p,admitted:false,canComplete:false}));
+    if (lkBlocked(p)) {
+      publishCompletion(
+        preparationView({ ...p, admitted: false, canComplete: false }),
+      );
       return;
     }
-    if(state.next_step==="bot_connection" || p.blockers.includes("telegram_membership_required")){
-      try{
-        const result=await executeConnectionIntent(createCompletionApi(client,scope),undefined,"refresh",request.signal);
-        if(!current(request))return;
-        connection=result;
-        if(result.status==="verified" && result.action==="none"){
+    if (
+      state.next_step === "bot_connection" ||
+      p.blockers.includes("telegram_membership_required")
+    ) {
+      try {
+        const result = await executeConnectionIntent(
+          createCompletionApi(client, scope),
+          undefined,
+          "refresh",
+          request.signal,
+        );
+        if (!current(request)) return;
+        connection = result;
+        if (result.status === "verified" && result.action === "none") {
           publishCompletion(connectionView(result));
-        }else publishCompletion(connectionView(result));
-      }catch(error){
-        if(!current(request))return;
-        if(sessionFailure(error))failed(error,request,state);
+        } else publishCompletion(connectionView(result));
+      } catch (error) {
+        if (!current(request)) return;
+        if (sessionFailure(error)) failed(error, request, state);
         else publishCompletion(connectionFailure(error));
       }
       return;
     }
-    publishCompletion(preparationView({...p,admitted:false}));
+    publishCompletion(preparationView({ ...p, admitted: false }));
   }
 
-  async function restore(prior:RegistrationState,request:AbortController,issue?:AcademicIssue,forceAccount=false) {
-    const result=await api.state(prior.registration_session_id,request.signal);
-    if(!current(request)||!check(result,prior))return;
-    await render(result,request,issue,forceAccount);
+  async function restore(
+    prior: RegistrationState,
+    request: AbortController,
+    issue?: AcademicIssue,
+    forceAccount = false,
+  ) {
+    const result = await api.state(
+      prior.registration_session_id,
+      request.signal,
+    );
+    if (!current(request) || !check(result, prior)) return;
+    await render(result, request, issue, forceAccount);
   }
-  async function recoverWrite(prior:RegistrationState,request:AbortController,error:unknown,kind:"group"|"account",old:RegistrationView) {
-    if(!current(request))return;
-    const issue=kind==="group"?groupIssue(error,true):accountIssue(error,true);
-    if(!issue)return;
-    if(issue.action==="reauthenticate"||sessionFailure(error)){
+  async function recoverWrite(
+    prior: RegistrationState,
+    request: AbortController,
+    error: unknown,
+    kind: "group" | "account",
+    old: RegistrationView,
+  ) {
+    if (!current(request)) return;
+    const issue =
+      kind === "group" ? groupIssue(error, true) : accountIssue(error, true);
+    if (!issue) return;
+    if (issue.action === "reauthenticate" || sessionFailure(error)) {
       reset("Сессия недействительна. Откройте приложение заново.");
       return;
     }
-    if(kind==="group"&&old.kind==="group"&&issue.action==="edit"){
-      active=undefined;
-      emit({...old,initialGroup:groupDraft,submitting:false,issue});
+    if (kind === "group" && old.kind === "group" && issue.action === "edit") {
+      active = undefined;
+      emit({ ...old, initialGroup: groupDraft, submitting: false, issue });
       return;
     }
-    emit({kind:"loading"});
-    try{await restore(prior,request,issue,kind==="account");}
-    catch(recoveryError){failed(recoveryError,request,prior);}
+    emit({ kind: "loading" });
+    try {
+      await restore(prior, request, issue, kind === "account");
+    } catch (recoveryError) {
+      failed(recoveryError, request, prior);
+    }
   }
 
-  const controller={
-    async authenticate(proof:string){
-      if(stopped||view.kind!=="consent")return;
+  const controller = {
+    async authenticate(proof: string) {
+      if (stopped || view.kind !== "consent") return;
       clearPrivate();
-      accepted=true;
-      const request=start();
-      emit({kind:"loading"});
-      try{
-        const state=await api.authenticate({init_data:proof,test_consent:{accepted:true,version:"identity-profile-test-v1"}},request.signal);
-        if(!current(request))return;
-        const restored=await api.state(state.registration_session_id,request.signal);
-        if(!current(request)||!check(restored,state))return;
+      accepted = true;
+      const request = start();
+      emit({ kind: "loading" });
+      try {
+        const state = await api.authenticate(
+          {
+            init_data: proof,
+            test_consent: {
+              accepted: true,
+              version: "identity-profile-test-v1",
+            },
+          },
+          request.signal,
+        );
+        if (!current(request)) return;
+        const restored = await api.state(
+          state.registration_session_id,
+          request.signal,
+        );
+        if (!current(request) || !check(restored, state)) return;
         // A returning user gets home only after a fresh proof + live decision.
-        entered=restored.registration_complete&&restored.access_scope==="product";
-        await render(restored,request);
-      }catch(error){
-        if(!current(request))return;
-        if(confirmed)failed(error,request,confirmed);
-        else reset(message(error)+" Откройте приложение заново.");
+        entered =
+          restored.registration_complete && restored.access_scope === "product";
+        await render(restored, request);
+      } catch (error) {
+        if (!current(request)) return;
+        if (confirmed) failed(error, request, confirmed);
+        else reset(message(error) + " Откройте приложение заново.");
       }
     },
-    async resume(){
-      if(stopped||logoutContext||!accepted||!confirmed)return;
-      const prior=confirmed;
-      const request=start();
-      emit({kind:"loading"});
-      try{await restore(prior,request);}
-      catch(error){failed(error,request,prior);}
+    async resume() {
+      if (stopped || logoutContext || !accepted || !confirmed) return;
+      const prior = confirmed;
+      const request = start();
+      emit({ kind: "loading" });
+      try {
+        await restore(prior, request);
+      } catch (error) {
+        failed(error, request, prior);
+      }
     },
-    async poll(){
-      if(stopped||active||!confirmed||view.kind!=="completion")return;
-      const state=view.state;
-      if(state.kind==="awaiting-bot"||state.kind==="waiting-for-participant"||
-         (state.kind==="preparing"&&"rows" in state&&!state.canComplete&&!state.failed)){
+    async poll() {
+      if (stopped || active || !confirmed || view.kind !== "completion") return;
+      const state = view.state;
+      if (
+        state.kind === "awaiting-bot" ||
+        state.kind === "waiting-for-participant" ||
+        (state.kind === "preparing" &&
+          "rows" in state &&
+          !state.canComplete &&
+          !state.failed)
+      ) {
         // Read-only reconciliation; never issue or repeat a mutation.
-        const prior=confirmed;
-        const request=start();
-        try{await restore(prior,request);}
-        catch(error){failed(error,request,prior);}
+        const prior = confirmed;
+        const request = start();
+        try {
+          await restore(prior, request);
+        } catch (error) {
+          failed(error, request, prior);
+        }
       }
     },
-    editName(name:string){
-      if(!stopped&&confirmed&&view.kind==="name"&&!view.submitting)draft=name;
+    editName(name: string) {
+      if (!stopped && confirmed && view.kind === "name" && !view.submitting)
+        draft = name;
     },
-    async save(name:string){
-      if(stopped||active||!confirmed||view.kind!=="name")return;
-      const prior=confirmed;
-      draft=name;
-      const request=start();
-      emit({...view,submitting:true,error:undefined});
-      try{
-        const result=await api.save(prior.registration_session_id,{display_name:name},request.signal);
-        if(!current(request)||!check(result,prior))return;
-        if(result.next_step==="display_name"||!result.display_name)throw new ApiFailure("invalid-response");
-        emit({kind:"loading"});
-        await render(result,request);
-      }catch(error){failed(error,request,prior);}
+    async save(name: string) {
+      if (stopped || active || !confirmed || view.kind !== "name") return;
+      const prior = confirmed;
+      draft = name;
+      const request = start();
+      emit({ ...view, submitting: true, error: undefined });
+      try {
+        const result = await api.save(
+          prior.registration_session_id,
+          { display_name: name },
+          request.signal,
+        );
+        if (!current(request) || !check(result, prior)) return;
+        if (result.next_step === "display_name" || !result.display_name)
+          throw new ApiFailure("invalid-response");
+        emit({ kind: "loading" });
+        await render(result, request);
+      } catch (error) {
+        failed(error, request, prior);
+      }
     },
-    editGroup(group:string){
-      if(!stopped&&confirmed&&view.kind==="group"&&!view.submitting)groupDraft=group;
+    editGroup(group: string) {
+      if (!stopped && confirmed && view.kind === "group" && !view.submitting)
+        groupDraft = group;
     },
-    async saveGroup(input:AcademicGroupInput){
-      if(stopped||active||!confirmed||view.kind!=="group"||confirmed.next_step!=="academic_group")return;
-      const prior=confirmed;
-      const old=view;
-      groupDraft=input.group_code;
-      const request=start();
-      emit({...old,submitting:true,issue:undefined});
-      try{
-        const result=await academic.saveGroup({state:prior,signal:request.signal},input);
-        if(!current(request)||!check(result,prior))return;
-        emit({kind:"loading"});
-        await render(result,request);
-      }catch(error){await recoverWrite(prior,request,error,"group",old);}
+    async saveGroup(input: AcademicGroupInput) {
+      if (
+        stopped ||
+        active ||
+        !confirmed ||
+        view.kind !== "group" ||
+        confirmed.next_step !== "academic_group"
+      )
+        return;
+      const prior = confirmed;
+      const old = view;
+      groupDraft = input.group_code;
+      const request = start();
+      emit({ ...old, submitting: true, issue: undefined });
+      try {
+        const result = await academic.saveGroup(
+          { state: prior, signal: request.signal },
+          input,
+        );
+        if (!current(request) || !check(result, prior)) return;
+        emit({ kind: "loading" });
+        await render(result, request);
+      } catch (error) {
+        await recoverWrite(prior, request, error, "group", old);
+      }
     },
-    async saveAccount(input:AccountInput){
-      if(stopped||active||!confirmed||view.kind!=="account"||!accountSnapshot)return;
-      const prior=confirmed;
-      const old=view;
-      const request=start();
-      const scope={state:prior,signal:request.signal};
-      emit({...old,submitting:true,issue:undefined});
-      try{
-        const operation=academic.beginAccount(scope,"save",accountSnapshot);
-        accountOperation=operation;
-        const recovered=await academic.saveAccount(scope,operation,input);
-        if(!current(request)||!check(recovered.registration,prior))return;
-        accountOperation=undefined;
-        accountSnapshot=recovered.account;
-        emit({kind:"loading"});
-        await render(recovered.registration,request);
-      }catch(error){await recoverWrite(prior,request,error,"account",old);}
+    async saveAccount(input: AccountInput) {
+      if (
+        stopped ||
+        active ||
+        !confirmed ||
+        view.kind !== "account" ||
+        !accountSnapshot
+      )
+        return;
+      const prior = confirmed;
+      const old = view;
+      const request = start();
+      const scope = { state: prior, signal: request.signal };
+      emit({ ...old, submitting: true, issue: undefined });
+      try {
+        const operation = academic.beginAccount(scope, "save", accountSnapshot);
+        accountOperation = operation;
+        const recovered = await academic.saveAccount(scope, operation, input);
+        if (!current(request) || !check(recovered.registration, prior)) return;
+        accountOperation = undefined;
+        accountSnapshot = recovered.account;
+        emit({ kind: "loading" });
+        await render(recovered.registration, request);
+      } catch (error) {
+        await recoverWrite(prior, request, error, "account", old);
+      }
     },
-    async removeAccount(){
-      if(stopped||active||!confirmed||view.kind!=="account"||!accountSnapshot)return;
-      const prior=confirmed;
-      const old=view;
-      const request=start();
-      const scope={state:prior,signal:request.signal};
-      emit({...old,submitting:true,issue:undefined});
-      try{
-        const operation=academic.beginAccount(scope,"delete",accountSnapshot);
-        accountOperation=operation;
-        const recovered=await academic.removeAccount(scope,operation);
-        if(!current(request)||!check(recovered.registration,prior))return;
-        accountOperation=undefined;
-        accountSnapshot=recovered.account;
-        await render(recovered.registration,request,undefined,true);
-      }catch(error){await recoverWrite(prior,request,error,"account",old);}
+    async removeAccount() {
+      if (
+        stopped ||
+        active ||
+        !confirmed ||
+        view.kind !== "account" ||
+        !accountSnapshot
+      )
+        return;
+      const prior = confirmed;
+      const old = view;
+      const request = start();
+      const scope = { state: prior, signal: request.signal };
+      emit({ ...old, submitting: true, issue: undefined });
+      try {
+        const operation = academic.beginAccount(
+          scope,
+          "delete",
+          accountSnapshot,
+        );
+        accountOperation = operation;
+        const recovered = await academic.removeAccount(scope, operation);
+        if (!current(request) || !check(recovered.registration, prior)) return;
+        accountOperation = undefined;
+        accountSnapshot = recovered.account;
+        await render(recovered.registration, request, undefined, true);
+      } catch (error) {
+        await recoverWrite(prior, request, error, "account", old);
+      }
     },
-    async resolve(action:AcademicIssue["action"]){
-      if(action==="reauthenticate"){reset("Сессия недействительна. Откройте приложение заново.");return;}
-      if(action!=="edit")await controller.resume();
+    async resolve(action: AcademicIssue["action"]) {
+      if (action === "reauthenticate") {
+        reset("Сессия недействительна. Откройте приложение заново.");
+        return;
+      }
+      if (action !== "edit") await controller.resume();
     },
-    async connectionIntent(intent:ConnectionIntent){
-      if(stopped||active||!confirmed||view.kind!=="completion")return;
-      const prior=confirmed;
-      const snapshot=connection;
+    async connectionIntent(intent: ConnectionIntent) {
+      if (stopped || active || !confirmed || view.kind !== "completion") return;
+      const prior = confirmed;
+      const snapshot = connection;
       // A retry after a failed read always starts from canonical state.
-      if(intent==="refresh"||!snapshot){await controller.resume();return;}
-      const request=start();
-      emit({kind:"completion",state:{kind:"checking",path:snapshot.mode==="install"?"install":"membership"},busy:true});
-      try{
-        const result=await executeConnectionIntent(createCompletionApi(client,context(prior)),snapshot,intent,request.signal);
-        if(!current(request))return;
-        const restored=await api.state(prior.registration_session_id,request.signal);
-        if(!current(request)||!check(restored,prior)||!adopt(restored))return;
-        if(restored.next_step==="university_account"||restored.access_scope==="product"){
-          await render(restored,request);
+      if (intent === "refresh" || !snapshot) {
+        await controller.resume();
+        return;
+      }
+      const request = start();
+      emit({
+        kind: "completion",
+        state: {
+          kind: "checking",
+          path: snapshot.mode === "install" ? "install" : "membership",
+        },
+        busy: true,
+      });
+      try {
+        const result = await executeConnectionIntent(
+          createCompletionApi(client, context(prior)),
+          snapshot,
+          intent,
+          request.signal,
+        );
+        if (!current(request)) return;
+        const restored = await api.state(
+          prior.registration_session_id,
+          request.signal,
+        );
+        if (!current(request) || !check(restored, prior) || !adopt(restored))
+          return;
+        if (
+          restored.next_step === "university_account" ||
+          restored.access_scope === "product"
+        ) {
+          await render(restored, request);
           return;
         }
-        connection=result;
-        publishCompletion(connectionView(result,intent==="confirm"&&result.status==="verified"));
-      }catch(error){
-        if(!current(request))return;
-        if(sessionFailure(error)){failed(error,request,prior);return;}
-        connection=undefined;
-        preparation=undefined;
-        const failure=connectionFailure(error);
-        if(failure.kind==="blocked"&&failure.reason!=="session"){
-          try{await restore(prior,request);}
-          catch(recoveryError){failed(recoveryError,request,prior);}
-        }else publishCompletion(failure);
+        connection = result;
+        publishCompletion(
+          connectionView(
+            result,
+            intent === "confirm" && result.status === "verified",
+          ),
+        );
+      } catch (error) {
+        if (!current(request)) return;
+        if (sessionFailure(error)) {
+          failed(error, request, prior);
+          return;
+        }
+        connection = undefined;
+        preparation = undefined;
+        const failure = connectionFailure(error);
+        if (failure.kind === "blocked" && failure.reason !== "session") {
+          try {
+            await restore(prior, request);
+          } catch (recoveryError) {
+            failed(recoveryError, request, prior);
+          }
+        } else publishCompletion(failure);
       }
     },
-    async continueCompletion(){
-      if(stopped||active||!confirmed||view.kind!=="completion")return;
-      const prior=confirmed;
-      const p=preparation;
-      if(view.state.kind!=="preparing"||!p?.canComplete||p.admitted){await controller.resume();return;}
-      const request=start();
-      emit({kind:"loading"});
-      try{
-        const result=await createPreparationApi(client,context(prior),decodeState).complete(p,request.signal);
-        if(!current(request)||!check(result,prior))return;
-        await restore(result,request);
-      }catch(error){
-        if(!current(request))return;
-        if(sessionFailure(error)){failed(error,request,prior);return;}
+    async continueCompletion() {
+      if (stopped || active || !confirmed || view.kind !== "completion") return;
+      const prior = confirmed;
+      const p = preparation;
+      if (view.state.kind !== "preparing" || !p?.canComplete || p.admitted) {
+        await controller.resume();
+        return;
+      }
+      const request = start();
+      emit({ kind: "loading" });
+      try {
+        const result = await createPreparationApi(
+          client,
+          context(prior),
+          decodeState,
+        ).complete(p, request.signal);
+        if (!current(request) || !check(result, prior)) return;
+        await restore(result, request);
+      } catch (error) {
+        if (!current(request)) return;
+        if (sessionFailure(error)) {
+          failed(error, request, prior);
+          return;
+        }
         // Uncertain final commit: read canonical state, never repeat POST.
-        try{await restore(prior,request);}
-        catch(recoveryError){failed(recoveryError,request,prior);}
+        try {
+          await restore(prior, request);
+        } catch (recoveryError) {
+          failed(recoveryError, request, prior);
+        }
       }
     },
-    async enterApp(){
-      if(stopped||active||!confirmed||view.kind!=="completion"||view.state.kind!=="ready")return;
-      entered=true;
+    async enterApp() {
+      if (
+        stopped ||
+        active ||
+        !confirmed ||
+        view.kind !== "completion" ||
+        view.state.kind !== "ready"
+      )
+        return;
+      entered = true;
       await controller.resume();
     },
-    async logout(){
-      if(stopped)return;
-      const contextId=logoutContext??confirmed?.registration_session_id;
-      if(!contextId)return;
-      logoutContext=contextId;
+    async logout() {
+      if (stopped) return;
+      const contextId = logoutContext ?? confirmed?.registration_session_id;
+      if (!contextId) return;
+      logoutContext = contextId;
       clearPrivate();
-      accepted=false;
+      accepted = false;
       clearTimeout(expiry);
-      const request=start();
-      emit({kind:"loading"});
-      try{
-        await api.logout(contextId,request.signal);
-        if(!current(request))return;
+      const request = start();
+      emit({ kind: "loading" });
+      try {
+        await api.logout(contextId, request.signal);
+        if (!current(request)) return;
         reset("Вы вышли. Откройте приложение заново.");
-      }catch(error){failed(error,request);}
+      } catch (error) {
+        failed(error, request);
+      }
     },
-    async retry(){
-      if(logoutContext)await controller.logout();
+    async retry() {
+      if (logoutContext) await controller.logout();
       else await controller.resume();
     },
-    dispose(){
-      stopped=true;
+    dispose() {
+      stopped = true;
       invalidate();
       clearTimeout(expiry);
       clearPrivate();
-      logoutContext=undefined;
-      accepted=false;
+      logoutContext = undefined;
+      accepted = false;
     },
   };
   return controller;

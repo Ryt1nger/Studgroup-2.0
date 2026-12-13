@@ -75,7 +75,9 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     const resume = () => {
       if (!document.hidden) void instance.resume();
     };
-    const poll = window.setInterval(() => { if (!document.hidden) void instance.poll(); }, 5000);
+    const poll = window.setInterval(() => {
+      if (!document.hidden) void instance.poll();
+    }, 5000);
     window.addEventListener("online", resume);
     window.addEventListener("focus", resume);
     window.addEventListener("pageshow", resume);
@@ -132,16 +134,83 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       );
       break;
     case "group":
-      screen=<AcademicGroupStep registration={view.registration} contextKey={view.contextKey} catalog={view.catalog} initialGroup={view.initialGroup} submitting={view.submitting} issue={view.issue} onEdit={(group)=>controller.current?.editGroup(group)} onSubmit={(input)=>void controller.current?.saveGroup(input)} onBack={logout} backLabel="Выйти" onResolve={(action)=>void controller.current?.resolve(action)} onContinueSaved={retry} onFeedback={feedback}/>;
+      screen = (
+        <AcademicGroupStep
+          registration={view.registration}
+          contextKey={view.contextKey}
+          catalog={view.catalog}
+          initialGroup={view.initialGroup}
+          submitting={view.submitting}
+          issue={view.issue}
+          onEdit={(group) => controller.current?.editGroup(group)}
+          onSubmit={(input) => void controller.current?.saveGroup(input)}
+          onBack={logout}
+          backLabel="Выйти"
+          onResolve={(action) => void controller.current?.resolve(action)}
+          onContinueSaved={retry}
+          onFeedback={feedback}
+        />
+      );
       break;
     case "account":
-      screen=<UniversityAccountStep registration={view.registration} contextKey={view.contextKey} documents={view.documents} account={view.account} submitting={view.submitting} issue={view.issue} onSubmit={(input)=>void controller.current?.saveAccount(input)} onRemove={()=>void controller.current?.removeAccount()} onBack={logout} backLabel="Выйти" onResolve={(action)=>void controller.current?.resolve(action)} onContinueSaved={retry} onFeedback={feedback}/>;
+      screen = (
+        <UniversityAccountStep
+          registration={view.registration}
+          contextKey={view.contextKey}
+          documents={view.documents}
+          account={view.account}
+          submitting={view.submitting}
+          issue={view.issue}
+          onSubmit={(input) => void controller.current?.saveAccount(input)}
+          onRemove={() => void controller.current?.removeAccount()}
+          onBack={logout}
+          backLabel="Выйти"
+          onResolve={(action) => void controller.current?.resolve(action)}
+          onContinueSaved={retry}
+          onFeedback={feedback}
+        />
+      );
       break;
     case "completion":
-      screen=<CompletionView state={view.state} onOpenTelegram={()=>void controller.current?.connectionIntent("open")} onCheck={()=>void controller.current?.connectionIntent("check")} onConfirmChat={()=>void controller.current?.connectionIntent("confirm")} onCancelChat={()=>void controller.current?.connectionIntent("cancel")} onRestartConnection={()=>void controller.current?.connectionIntent("restart")} onRefreshConnection={()=>void controller.current?.connectionIntent("refresh")} onContinue={()=>void controller.current?.continueCompletion()} onRetryPreparation={retry} onEnterApp={()=>void controller.current?.enterApp()}/>;
+      screen = (
+        <CompletionView
+          state={view.state}
+          onOpenTelegram={() =>
+            void controller.current?.connectionIntent("open")
+          }
+          onCheck={() => void controller.current?.connectionIntent("check")}
+          onConfirmChat={() =>
+            void controller.current?.connectionIntent("confirm")
+          }
+          onCancelChat={() =>
+            void controller.current?.connectionIntent("cancel")
+          }
+          onRestartConnection={() =>
+            void controller.current?.connectionIntent("restart")
+          }
+          onRefreshConnection={() =>
+            void controller.current?.connectionIntent("refresh")
+          }
+          onContinue={() => void controller.current?.continueCompletion()}
+          onRetryPreparation={retry}
+          onEnterApp={() => void controller.current?.enterApp()}
+        />
+      );
       break;
     case "home":
-      screen=<RegistrationFrame footer={<PrimaryAction onClick={logout}>Выйти</PrimaryAction>}><div className="reg-heading"><h1>Главная</h1><p>StudGroup</p><p>Тестовая регистрация завершена. Доступ подтверждён сервером.</p><p>Учебные данные и реальные сборщики пока не подключены.</p></div><TextAction onClick={retry}>Проверить доступ</TextAction></RegistrationFrame>;
+      screen = (
+        <RegistrationFrame
+          footer={<PrimaryAction onClick={logout}>Выйти</PrimaryAction>}
+        >
+          <div className="reg-heading">
+            <h1>Главная</h1>
+            <p>StudGroup</p>
+            <p>Тестовая регистрация завершена. Доступ подтверждён сервером.</p>
+            <p>Учебные данные и реальные сборщики пока не подключены.</p>
+          </div>
+          <TextAction onClick={retry}>Проверить доступ</TextAction>
+        </RegistrationFrame>
+      );
       break;
     default:
       screen = (
