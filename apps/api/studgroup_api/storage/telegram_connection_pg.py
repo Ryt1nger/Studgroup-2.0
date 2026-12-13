@@ -1,14 +1,18 @@
 """Shared PG repository. No personal UUIDs, Telegram users, cookies or token digests."""
 from collections.abc import Callable, Iterator
+from typing import Any
 from contextlib import contextmanager
 from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.engine import Result
+from sqlalchemy.sql import TextClause
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from studgroup_api.application.telegram_connection import require
+from studgroup_api.application.telegram_connection_budget import check_budget, remaining_seconds
 from studgroup_api.domain.telegram_connection import Binding, ConnectionCode, ConnectionError, Installation
 from studgroup_api.storage.database import Database
 
@@ -21,15 +25,32 @@ class PostgresTelegramGroups:
     @contextmanager
     def _transaction(self) -> Iterator[Session]:
         try:
+            check_budget()
             with self.database.transaction() as session:
                 yield session
+                check_budget()
+            check_budget()
         except SQLAlchemyError:
             # Includes ambiguous commit. Never classify arbitrary SQL failures as
             # terminal conflicts or report an unconfirmed mutation as success.
             raise ConnectionError(ConnectionCode.DEPENDENCY) from None
 
+    def _execute(
+        self, session: Session, statement: TextClause, params: dict[str, Any],
+    ) -> Result[Any]:
+        check_budget()
+        milliseconds = int(remaining_seconds() * 1000)
+        require(milliseconds > 0, ConnectionCode.DEPENDENCY)
+        # Bound each SQL statement and lock wait by the remaining request budget.
+        session.execute(text("SELECT set_config('statement_timeout', :ms, true), "
+                             "set_config('lock_timeout', :ms, true)"), {"ms": str(milliseconds)})
+        check_budget()
+        result = session.execute(statement, params)
+        check_budget()
+        return result
+
     def _read(self, session: Session, group_id: UUID) -> Binding | None:
-        row = session.execute(text("""
+        row = self._execute(session, text("""
             SELECT c.group_id, c.chat_id, c.operation_id, c.binding_revision,
                    c.installation, o.epoch, g.status
             FROM studgroup_product.telegram_group_connections c
@@ -54,11 +75,11 @@ class PostgresTelegramGroups:
 
     def _lock_chat(self, session: Session, chat_id: int) -> int:
         require(-(1 << 52) < chat_id < 0, ConnectionCode.CHAT_CONFLICT)
-        session.execute(text("""
+        self._execute(session, text("""
             INSERT INTO studgroup_product.telegram_chat_observations (chat_id)
             VALUES (:chat_id) ON CONFLICT (chat_id) DO NOTHING
         """), {"chat_id": chat_id})
-        value = session.execute(text("""
+        value = self._execute(session, text("""
             SELECT epoch FROM studgroup_product.telegram_chat_observations
             WHERE chat_id = :chat_id FOR UPDATE
         """), {"chat_id": chat_id}).scalar_one()
@@ -66,7 +87,7 @@ class PostgresTelegramGroups:
         return int(value)
 
     def _lock_group(self, session: Session, group_id: UUID) -> str:
-        value = session.execute(text("""
+        value = self._execute(session, text("""
             SELECT status FROM studgroup_product.academic_groups
             WHERE id = :group_id FOR UPDATE
         """), {"group_id": group_id}).scalar_one_or_none()
@@ -81,7 +102,7 @@ class PostgresTelegramGroups:
 
     def epoch(self, chat_id: int) -> int:
         with self._transaction() as session:
-            value = session.execute(text("""
+            value = self._execute(session, text("""
                 SELECT epoch FROM studgroup_product.telegram_chat_observations
                 WHERE chat_id = :chat_id
             """), {"chat_id": chat_id}).scalar_one_or_none()
@@ -106,12 +127,12 @@ class PostgresTelegramGroups:
             require(group_status == "pending_chat_connection", ConnectionCode.CHAT_CONFLICT)
             require(self.clock() < valid_until, ConnectionCode.EXPIRED)
             require(current_epoch == epoch, ConnectionCode.CHAT_CONFLICT)
-            conflict = session.execute(text("""
+            conflict = self._execute(session, text("""
                 SELECT 1 FROM studgroup_product.telegram_group_connections
                 WHERE chat_id = :chat_id OR operation_id = :operation_id
             """), {"chat_id": chat_id, "operation_id": operation_id}).first()
             require(conflict is None, ConnectionCode.CHAT_CONFLICT)
-            session.execute(text("""
+            self._execute(session, text("""
                 INSERT INTO studgroup_product.telegram_group_connections
                     (group_id, chat_id, operation_id, binding_revision, installation, verified_at)
                 VALUES (:group_id, :chat_id, :operation_id, 1, 'active', :now)
@@ -119,7 +140,7 @@ class PostgresTelegramGroups:
                 "group_id": group_id, "chat_id": chat_id, "operation_id": operation_id,
                 "now": self.clock(),
             })
-            session.execute(text("""
+            self._execute(session, text("""
                 UPDATE studgroup_product.academic_groups SET status = 'active' WHERE id = :group_id
             """), {"group_id": group_id})
             return Binding(group_id, chat_id, operation_id, 1, current_epoch, Installation.ACTIVE)
@@ -131,11 +152,11 @@ class PostgresTelegramGroups:
             current = self._read(session, binding.group_id)
             require(current == binding and epoch == binding.epoch, ConnectionCode.PENDING)
             require(self.clock() < valid_until, ConnectionCode.EXPIRED)
-            session.execute(text("""
+            self._execute(session, text("""
                 UPDATE studgroup_product.telegram_group_connections
                 SET installation = 'active', verified_at = :now WHERE group_id = :group_id
             """), {"now": self.clock(), "group_id": binding.group_id})
-            session.execute(text("""
+            self._execute(session, text("""
                 UPDATE studgroup_product.academic_groups SET status = 'active' WHERE id = :group_id
             """), {"group_id": binding.group_id})
             return Binding(
@@ -149,7 +170,7 @@ class PostgresTelegramGroups:
         require(installation != Installation.ACTIVE, ConnectionCode.DEPENDENCY)
         with self._transaction() as session:
             self._lock_chat(session, chat_id)
-            old = session.execute(text("""
+            old = self._execute(session, text("""
                 SELECT chat_id, installation FROM studgroup_product.telegram_applied_events
                 WHERE operation_id = :operation_id
             """), {"operation_id": operation_id}).mappings().one_or_none()
@@ -158,26 +179,26 @@ class PostgresTelegramGroups:
                 require(old["chat_id"] == chat_id and old["installation"] == value,
                         ConnectionCode.DEPENDENCY)
                 return
-            group_id = session.execute(text("""
+            group_id = self._execute(session, text("""
                 SELECT group_id FROM studgroup_product.telegram_group_connections
                 WHERE chat_id = :chat_id
             """), {"chat_id": chat_id}).scalar_one_or_none()
             if group_id is not None:
                 self._lock_group(session, UUID(str(group_id)))
                 if installation is not None:
-                    session.execute(text("""
+                    self._execute(session, text("""
                         UPDATE studgroup_product.telegram_group_connections
                         SET installation = :installation WHERE group_id = :group_id
                     """), {"installation": value, "group_id": group_id})
-                    session.execute(text("""
+                    self._execute(session, text("""
                         UPDATE studgroup_product.academic_groups SET status = 'connection_lost'
                         WHERE id = :group_id
                     """), {"group_id": group_id})
-            session.execute(text("""
+            self._execute(session, text("""
                 UPDATE studgroup_product.telegram_chat_observations SET epoch = epoch + 1
                 WHERE chat_id = :chat_id
             """), {"chat_id": chat_id})
-            session.execute(text("""
+            self._execute(session, text("""
                 INSERT INTO studgroup_product.telegram_applied_events
                     (operation_id, chat_id, installation)
                 VALUES (:operation_id, :chat_id, :installation)

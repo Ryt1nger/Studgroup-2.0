@@ -51,6 +51,7 @@ class SyntheticEnrollment:
     enrollment_verified: bool
     prerequisite_verified: bool
     installer_entitled: bool
+    authorization_revision: str
 
 
 EnrollmentProvider = Callable[[YdbRepository, UUID, UUID, int], SyntheticEnrollment]
@@ -59,7 +60,7 @@ EnrollmentProvider = Callable[[YdbRepository, UUID, UUID, int], SyntheticEnrollm
 def deny_enrollment(
     repo: YdbRepository, user_id: UUID, group_id: UUID, version: int,
 ) -> SyntheticEnrollment:
-    return SyntheticEnrollment(False, False, False)
+    return SyntheticEnrollment(False, False, False, "")
 
 
 class SyntheticConnectionBoundary:
@@ -92,14 +93,15 @@ class SyntheticConnectionBoundary:
         return Selection(
             auth.user_id, auth.id, telegram_id(user["telegram_user_id"]), group.group.id,
             group.version, auth.expires_at, proof.enrollment_verified,
-            proof.installer_entitled, proof.prerequisite_verified,
+            proof.installer_entitled, proof.prerequisite_verified, proof.authorization_revision,
         )
 
     def _service(
         self, resolver: Callable[[YdbRepository, UUID], Selection],
     ) -> TelegramConnectionService:
         return TelegramConnectionService(
-            YdbTelegramPersonalStore(self.store, resolver), self.groups, self.telegram,
+            YdbTelegramPersonalStore(self.store, resolver, self._resolve_original),
+            self.groups, self.telegram,
             self.clock, synthetic_enabled=self.enabled, namespace=self.namespace,
             token_factory=self.token_factory,
         )
@@ -120,14 +122,19 @@ class SyntheticConnectionBoundary:
             return current
         return self._service(bound), selection.session_id
 
+    def _resolve_original(self, repo: YdbRepository, session_id: UUID) -> Selection:
+        # Internal-only: the session ID comes from a persisted attempt, never
+        # from a public context header as a credential. Reuse shared auth/selection.
+        if repo.one("auth_sessions", str(session_id)) is None:
+            raise ConnectionError(ConnectionCode.SESSION)
+        auth = repo.auth(session_id)
+        require(auth.scope == "registration" and auth.revoked_at is None
+                and self.clock() < auth.expires_at, ConnectionCode.SESSION)
+        group = self.get_group_selection(repo, auth.user_id)
+        if group is None:
+            raise ConnectionError(ConnectionCode.GROUP_REQUIRED)
+        return self._selection(repo, auth, group)
+
     def for_synthetic_events(self) -> TelegramConnectionService:
         require(self.enabled, ConnectionCode.DEPENDENCY)
-        # Internal-only: the event path derives session_id from a stored attempt,
-        # not a request DTO. No HTTP router invokes this resolver.
-        def resolve(repo: YdbRepository, session_id: UUID) -> Selection:
-            auth = repo.auth(session_id)
-            group = self.get_group_selection(repo, auth.user_id)
-            if group is None:
-                raise ConnectionError(ConnectionCode.GROUP_REQUIRED)
-            return self._selection(repo, auth, group)
-        return self._service(resolve)
+        return self._service(self._resolve_original)

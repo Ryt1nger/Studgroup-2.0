@@ -19,6 +19,7 @@ from studgroup_api.api.registration import (
     success,
 )
 from studgroup_api.application.telegram_connection import TelegramConnectionService
+from studgroup_api.application.telegram_connection_budget import bounded
 from studgroup_api.domain.telegram_connection import (
     ConnectionCode,
     ConnectionError,
@@ -136,6 +137,7 @@ def failure(request: Request, exc: ConnectionError) -> JSONResponse:
     responses={200: success(), **responses(401, 403, 409, 422, 503, 500)},
     openapi_extra=context_schema(True),
 )
+@bounded
 def state(request: Request) -> ConnectionStateResponse | JSONResponse:
     try:
         svc, sid = resolve(request)
@@ -150,6 +152,7 @@ def state(request: Request) -> ConnectionStateResponse | JSONResponse:
     responses={200: success(), **responses(401, 403, 409, 413, 415, 422, 503, 500)},
     openapi_extra=context_schema(True),
 )
+@bounded
 def issue(request: Request, body: EmptyRequest) -> AttemptIssuedResponse | JSONResponse:
     try:
         svc, sid = resolve(request)
@@ -164,6 +167,7 @@ def issue(request: Request, body: EmptyRequest) -> AttemptIssuedResponse | JSONR
     responses={200: success(), **responses(401, 403, 409, 413, 415, 422, 503, 500)},
     openapi_extra=context_schema(True),
 )
+@bounded
 def confirm(request: Request, body: ConfirmRequest) -> ConnectionStateResponse | JSONResponse:
     try:
         svc, sid = resolve(request)
@@ -178,6 +182,7 @@ def confirm(request: Request, body: ConfirmRequest) -> ConnectionStateResponse |
     responses={200: success(), **responses(401, 403, 409, 413, 415, 422, 503, 500)},
     openapi_extra=context_schema(True),
 )
+@bounded
 def verify(request: Request, body: EmptyRequest) -> ConnectionStateResponse | JSONResponse:
     try:
         svc, sid = resolve(request)
@@ -192,6 +197,7 @@ def verify(request: Request, body: EmptyRequest) -> ConnectionStateResponse | JS
     responses={200: success(), **responses(401, 403, 409, 422, 503, 500)},
     openapi_extra=context_schema(True),
 )
+@bounded
 def cancel(request: Request) -> ConnectionStateResponse | JSONResponse:
     try:
         svc, sid = resolve(request)

@@ -58,6 +58,7 @@ class Selection:
     enrollment_verified: bool
     installer_entitled: bool
     prerequisite_verified: bool
+    authorization_revision: str
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,7 @@ class Attempt:
     session_id: UUID
     group_id: UUID
     selection_revision: int
+    authorization_revision: str
     namespace: str
     digest: bytes
     expires_at: datetime
@@ -96,6 +98,7 @@ class Evidence:
     selection_revision: int
     binding_revision: int
     epoch: int
+    authorization_revision: str
     checked_at: datetime
     expires_at: datetime
     permissions_policy_version: str = "telegram-registration-v1"

@@ -81,6 +81,9 @@ class Personal:
             raise ConnectionError(ConnectionCode.SESSION)
         return s
 
+    def original_selection(self, session_id: UUID) -> Selection:
+        return self.selection(session_id)
+
     def attempt(self, group_id: UUID) -> Attempt | None:
         aid = self.guards.get(group_id)
         return None if aid is None else self.attempts[aid]
@@ -255,7 +258,7 @@ class Scenario:
     def student(self, group: UUID, tg_id: int, *, installer: bool = False) -> Selection:
         s = Selection(
             uuid4(), uuid4(), tg_id, group, 1, self.clock() + timedelta(hours=1),
-            True, installer, True,
+            True, installer, True, "1" * 64,
         )
         self.personal.selections[s.session_id] = s
         return s
@@ -486,9 +489,7 @@ def test_pg_unknown_commit_recovers_exact_operation(after: bool) -> None:
     error(ConnectionCode.DEPENDENCY, lambda: f.svc.confirm(f.first.session_id, cid))
     a = f.personal.attempt(f.group)
     assert a is not None and a.phase == AttemptPhase.PENDING
-    error(ConnectionCode.PENDING, lambda: f.svc.issue(f.first.session_id)) if not after else (
-        error(ConnectionCode.ALREADY_LINKED, lambda: f.svc.issue(f.first.session_id))
-    )
+    error(ConnectionCode.PENDING, lambda: f.svc.issue(f.first.session_id))
     assert f.svc.verify(f.later.session_id).status == "verified"
     assert f.groups.bind_count == 1
     assert f.personal.evidence(f.first.user_id, f.group) is None

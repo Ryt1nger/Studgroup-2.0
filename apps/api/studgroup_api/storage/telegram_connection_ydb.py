@@ -10,7 +10,12 @@ from uuid import UUID
 
 import ydb
 
-from studgroup_api.application.telegram_connection import PersonalTransaction, require
+from studgroup_api.application.telegram_connection import (
+    AUTHORIZATION_PATTERN,
+    PersonalTransaction,
+    require,
+)
+from studgroup_api.application.telegram_connection_budget import check_budget, phase_deadline
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.telegram_connection import (
     Attempt,
@@ -48,6 +53,7 @@ PENDING = "telegram_pending_change_events"
 TYPES = {
     "attempt_id": "Utf8", "user_id": "Utf8", "auth_session_id": "Utf8",
     "group_id": "Utf8", "selection_revision": "Uint64", "token_digest": "String",
+    "authorization_revision": "Utf8",
     "expires_at": "Timestamp", "phase": "Utf8", "candidate_id": "Utf8",
     "candidate_chat_id": "Int64", "candidate_label": "Utf8", "operation_id": "Utf8",
     "observation_epoch": "Uint64", "observed_at": "Timestamp", "binding_revision": "Uint64",
@@ -99,12 +105,17 @@ def uuid_text(value: UUID | None) -> str | None:
 class YdbTelegramTransaction:
     def __init__(
         self, repo: YdbRepository, resolve_selection: Callable[[YdbRepository, UUID], Selection],
+        resolve_original: Callable[[YdbRepository, UUID], Selection],
     ) -> None:
         self.repo = repo
         self.resolve_selection = resolve_selection
+        self.resolve_original = resolve_original
 
     def selection(self, session_id: UUID) -> Selection:
         return self.resolve_selection(self.repo, session_id)
+
+    def original_selection(self, session_id: UUID) -> Selection:
+        return self.resolve_original(self.repo, session_id)
 
     def _params(self, values: Row) -> tuple[str, dict[str, tuple[Any, Any]]]:
         declarations = []
@@ -164,6 +175,7 @@ class YdbTelegramTransaction:
                 id=uuid_value(row["attempt_id"]), user_id=uuid_value(row["user_id"]),
                 session_id=uuid_value(row["auth_session_id"]), group_id=uuid_value(row["group_id"]),
                 selection_revision=number(row["selection_revision"]),
+                authorization_revision=string(row["authorization_revision"]),
                 namespace=string(row["bot_namespace"]), digest=digest(row["token_digest"]),
                 expires_at=timestamp(row["expires_at"]), phase=AttemptPhase(row["phase"]),
                 candidate_id=optional_uuid(row["candidate_id"]),
@@ -177,7 +189,8 @@ class YdbTelegramTransaction:
             )
         except (ValueError, KeyError, TypeError):
             raise ConnectionError(ConnectionCode.DEPENDENCY) from None
-        require(a.id == attempt_id and a.selection_revision > 0 and bool(a.namespace),
+        require(a.id == attempt_id and a.selection_revision > 0 and bool(a.namespace)
+                and bool(AUTHORIZATION_PATTERN.fullmatch(a.authorization_revision)),
                 ConnectionCode.DEPENDENCY)
         require((a.candidate_id is None) == (a.chat_id is None), ConnectionCode.DEPENDENCY)
         if a.phase in {AttemptPhase.CANDIDATE, AttemptPhase.PENDING, AttemptPhase.DONE}:
@@ -208,6 +221,7 @@ class YdbTelegramTransaction:
             "attempt_id": str(attempt.id), "user_id": str(attempt.user_id),
             "auth_session_id": str(attempt.session_id), "group_id": str(attempt.group_id),
             "selection_revision": attempt.selection_revision, "bot_namespace": attempt.namespace,
+            "authorization_revision": attempt.authorization_revision,
             "token_digest": attempt.digest,
             "expires_at": attempt.expires_at, "phase": attempt.phase.value,
             "candidate_id": uuid_text(attempt.candidate_id), "candidate_chat_id": attempt.chat_id,
@@ -232,7 +246,9 @@ class YdbTelegramTransaction:
         require(current == previous and previous.user_id == attempt.user_id
                 and previous.session_id == attempt.session_id and previous.group_id == attempt.group_id
                 and previous.selection_revision == attempt.selection_revision
-                and previous.namespace == attempt.namespace and previous.digest == attempt.digest and previous.expires_at == attempt.expires_at,
+                and previous.authorization_revision == attempt.authorization_revision
+                and previous.namespace == attempt.namespace and previous.digest == attempt.digest
+                and previous.expires_at == attempt.expires_at,
                 ConnectionCode.DEPENDENCY)
         allowed = {
             AttemptPhase.ISSUED: {AttemptPhase.CANDIDATE, AttemptPhase.CANCELLED},
@@ -251,11 +267,13 @@ class YdbTelegramTransaction:
         e = Evidence(
             uuid_value(row["user_id"]), uuid_value(row["group_id"]),
             number(row["selection_revision"]), number(row["binding_revision"]),
-            number(row["observation_epoch"]), timestamp(row["checked_at"]),
+            number(row["observation_epoch"]), string(row["authorization_revision"]),
+            timestamp(row["checked_at"]),
             timestamp(row["expires_at"]), string(row["permissions_policy_version"]),
         )
         require(e.user_id == user_id and e.group_id == group_id and e.checked_at < e.expires_at
-                and e.permissions_policy_version == "telegram-registration-v1",
+                and e.permissions_policy_version == "telegram-registration-v1"
+                and bool(AUTHORIZATION_PATTERN.fullmatch(e.authorization_revision)),
                 ConnectionCode.DEPENDENCY)
         return e
 
@@ -263,6 +281,7 @@ class YdbTelegramTransaction:
         values = {
             "user_id": str(evidence.user_id), "group_id": str(evidence.group_id),
             "selection_revision": evidence.selection_revision,
+            "authorization_revision": evidence.authorization_revision,
             "binding_revision": evidence.binding_revision, "observation_epoch": evidence.epoch,
             "checked_at": evidence.checked_at, "expires_at": evidence.expires_at,
             "permissions_policy_version": evidence.permissions_policy_version,
@@ -355,7 +374,9 @@ def validated_native(store: YdbStore, callback: Callable[[YdbRepository], T]) ->
         require(len(rows) == 1 and rows[0]["version"] == 4, ConnectionCode.DEPENDENCY)
         return callback(repo)
     try:
-        return store.run_native(validated)
+        result = store.run_native(validated, deadline=phase_deadline())
+        check_budget()
+        return result
     except DependencyUnavailable:
         raise ConnectionError(ConnectionCode.DEPENDENCY) from None
 
@@ -363,11 +384,14 @@ def validated_native(store: YdbStore, callback: Callable[[YdbRepository], T]) ->
 class YdbTelegramPersonalStore:
     def __init__(
         self, store: YdbStore, resolve_selection: Callable[[YdbRepository, UUID], Selection],
+        resolve_original: Callable[[YdbRepository, UUID], Selection],
     ) -> None:
         self.store = store
         self.resolve_selection = resolve_selection
+        self.resolve_original = resolve_original
 
     def run(self, fn: Callable[[PersonalTransaction], T]) -> T:
         return validated_native(
-            self.store, lambda repo: fn(YdbTelegramTransaction(repo, self.resolve_selection)),
+            self.store,
+            lambda repo: fn(YdbTelegramTransaction(repo, self.resolve_selection, self.resolve_original)),
         )
