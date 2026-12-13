@@ -10,7 +10,7 @@ from studgroup_api.domain.health import DependencyUnavailable
 
 LOGGER = logging.getLogger("studgroup")
 
-FailureEvent = Literal["http.server_error", "api.startup_failed", "api.shutdown_failed"]
+FailureEvent = Literal["http.server_error", "api.startup_failed", "api.shutdown_failed", "worker.bootstrap_dependency"]
 
 
 def configure_logging() -> None:

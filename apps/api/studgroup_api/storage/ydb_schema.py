@@ -18,6 +18,7 @@ MANIFEST = (
     (2, "0002_registration_academic_groups.yql", "090dd56df544721e5d089c34c6a6d1c82f432cc10e817c6496a6f81db052923d"),
     (3, "0003_university_account_storage.yql", "4f95d1b31e0c1136f2f19d7a5afb7a840e9dfe673ba1531c8ae2bb93b3e152f8"),
     (4, "0004_telegram_connection.yql", "f057250efb9a53a7c2966818f722e9eec4b48f88da532a503751c23475a16ec3"),
+    (5, "0005_registration_bootstrap.yql", "90c180fa9437a5ededafedbac5e547d6fd90ea1f81712be04bf996f2fa956a5d"),
 )
 
 

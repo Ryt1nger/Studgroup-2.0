@@ -56,14 +56,19 @@ export function decodeState(value: unknown): RegistrationState {
     (value.next_step !== "display_name" &&
       value.next_step !== "academic_group" &&
       value.next_step !== "university_account" &&
-      value.next_step !== "bot_connection") ||
+      value.next_step !== "bot_connection" &&
+      value.next_step !== "preparation" &&
+      value.next_step !== "completed") ||
     (value.next_step !== "display_name" && value.display_name === null) ||
     !("academic_group" in value) ||
     (value.next_step === "display_name" && value.display_name !== null) ||
     !("registration_complete" in value) ||
-    value.registration_complete !== false ||
+    typeof value.registration_complete !== "boolean" ||
+    value.registration_complete !== (value.next_step === "completed") ||
     !("access_scope" in value) ||
-    value.access_scope !== "registration" ||
+    (value.access_scope !== "registration" &&
+      value.access_scope !== "product") ||
+    (value.access_scope === "product" && !value.registration_complete) ||
     !("session_expires_at" in value) ||
     typeof value.session_expires_at !== "string" ||
     !Number.isFinite(Date.parse(value.session_expires_at))
@@ -72,7 +77,9 @@ export function decodeState(value: unknown): RegistrationState {
   const group = decodeGroup(value.academic_group);
   if (
     (value.next_step === "university_account" ||
-      value.next_step === "bot_connection") !==
+      value.next_step === "bot_connection" ||
+      value.next_step === "preparation" ||
+      value.next_step === "completed") !==
     (group !== null)
   )
     throw new Error("Invalid group progress");
