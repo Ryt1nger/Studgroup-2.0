@@ -65,7 +65,12 @@ export function AcademicGroupStep({
     >
       <form className="academic-form" id={id} onSubmit={submit} noValidate>
         {(onBack || onLogout) && (
-          <button className="academic-back" type="button" disabled={submitting} onClick={onBack ?? onLogout}>
+          <button
+            className="academic-back"
+            type="button"
+            disabled={submitting}
+            onClick={onBack ?? onLogout}
+          >
             {onBack ? "← Назад" : "Выйти"}
           </button>
         )}

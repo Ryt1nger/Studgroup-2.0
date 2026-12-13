@@ -77,7 +77,12 @@ test("real backend: consent, validate, save, restore and logout", async ({
   await page.getByRole("button", { name: "Продолжить" }).click();
   await expect(page.getByRole("heading", { name: "Шаг 2" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("02-group.png") });
-  expect(await logo?.evaluate((node) => node.isConnected && document.querySelector(".reg-logo") === node)).toBe(true);
+  expect(
+    await logo?.evaluate(
+      (node) =>
+        node.isConnected && document.querySelector(".reg-logo") === node,
+    ),
+  ).toBe(true);
   await logo?.dispose();
   expect(requests).toEqual(
     expect.arrayContaining([
@@ -256,58 +261,105 @@ test("production build: no synthetic authorization even with launch parameters",
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
 });
 
-test("real backend: group and LK consent/storage through HTTPS, restore and keep product locked",async({page,context},info)=>{
-  const user=id();
-  const calls:string[]=[];
-  page.on("request",(request)=>{
-    const path=new URL(request.url()).pathname;
-    if(path.startsWith("/api/"))calls.push(request.method()+" "+path);
+test("real backend: group and LK consent/storage through HTTPS, restore and keep product locked", async ({
+  page,
+  context,
+}, info) => {
+  const user = id();
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/")) calls.push(request.method() + " " + path);
   });
-  await launch(page,proof(user));
-  const logo=await page.locator(".reg-logo").elementHandle();
-  await page.getByRole("textbox",{name:"Имя"}).fill("Synthetic");
-  await page.getByRole("button",{name:"Продолжить"}).click();
-  await expect(page.getByRole("heading",{name:"Шаг 2"})).toBeVisible();
-  expect(await logo?.evaluate((node)=>node.isConnected && document.querySelector(".reg-logo")===node)).toBe(true);
-  await expect(page.getByRole("combobox",{name:"Вуз"})).toBeVisible();
-  const groupField=page.getByRole("textbox",{name:"Номер группы"});
-  await groupField.fill("SYNTH-"+randomInt(100000,999999));
-  const storedGroup=await groupField.inputValue();
-  const groupResponse=page.waitForResponse((response)=>new URL(response.url()).pathname==="/api/registration/academic-group" && response.request().method()==="PUT");
-  await page.getByRole("button",{name:"Продолжить"}).click();
+  await launch(page, proof(user));
+  const logo = await page.locator(".reg-logo").elementHandle();
+  await page.getByRole("textbox", { name: "Имя" }).fill("Synthetic");
+  await page.getByRole("button", { name: "Продолжить" }).click();
+  await expect(page.getByRole("heading", { name: "Шаг 2" })).toBeVisible();
+  expect(
+    await logo?.evaluate(
+      (node) =>
+        node.isConnected && document.querySelector(".reg-logo") === node,
+    ),
+  ).toBe(true);
+  await expect(page.getByRole("combobox", { name: "Вуз" })).toBeVisible();
+  const groupField = page.getByRole("textbox", { name: "Номер группы" });
+  await groupField.fill("SYNTH-" + randomInt(100000, 999999));
+  const storedGroup = await groupField.inputValue();
+  const groupResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/registration/academic-group" &&
+      response.request().method() === "PUT",
+  );
+  await page.getByRole("button", { name: "Продолжить" }).click();
   expect((await groupResponse).status()).toBe(200);
-  await expect(page.getByRole("heading",{name:"Шаг 3"})).toBeVisible();
-  expect(await logo?.evaluate((node)=>node.isConnected && document.querySelector(".reg-logo")===node)).toBe(true);
-  const login=page.getByLabel("Логин от СДО");
-  const password=page.getByLabel("Пароль от СДО",{exact:true});
+  await expect(page.getByRole("heading", { name: "Шаг 3" })).toBeVisible();
+  expect(
+    await logo?.evaluate(
+      (node) =>
+        node.isConnected && document.querySelector(".reg-logo") === node,
+    ),
+  ).toBe(true);
+  const login = page.getByLabel("Логин от СДО");
+  const password = page.getByLabel("Пароль от СДО", { exact: true });
   await login.fill("synthetic-login");
   await password.fill("synthetic-test-password");
-  const checks=page.getByRole("checkbox");
+  const checks = page.getByRole("checkbox");
   await expect(checks).toHaveCount(2);
   await expect(checks.nth(0)).toHaveAccessibleName(/SYNTHETIC TEST ONLY/);
   await expect(checks.nth(1)).toHaveAccessibleName(/SYNTHETIC TEST ONLY/);
   await checks.nth(0).check();
-  await expect(page.getByRole("button",{name:"Продолжить"})).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Продолжить" })).toBeDisabled();
   await checks.nth(1).check();
-  await page.screenshot({path:info.outputPath("03-consent.png")});
-  const saveResponse=page.waitForResponse((response)=>new URL(response.url()).pathname==="/api/registration/university-account" && response.request().method()==="PUT");
-  await page.getByRole("button",{name:"Продолжить"}).click();
+  await page.screenshot({ path: info.outputPath("03-consent.png") });
+  const saveResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname ===
+        "/api/registration/university-account" &&
+      response.request().method() === "PUT",
+  );
+  await page.getByRole("button", { name: "Продолжить" }).click();
   expect((await saveResponse).status()).toBe(200);
-  await expect(page.getByRole("heading",{name:"Шаг 4"})).toBeVisible();
-  await expect(page.getByText("ЛК не подтверждён.",{exact:false})).toBeVisible();
-  await expect(page.getByText("Регистрация не завершена.",{exact:false})).toBeVisible();
-  await expect(page.getByRole("button",{name:"Открыть приложение"})).toHaveCount(0);
-  expect(await logo?.evaluate((node)=>node.isConnected && document.querySelector(".reg-logo")===node)).toBe(true);
-  await page.screenshot({path:info.outputPath("04-server-blocked.png")});
-  expect(calls).toEqual(expect.arrayContaining(["GET /api/registration/institutions","PUT /api/registration/academic-group","GET /api/registration/university-account","GET /api/registration/university-account/consent","PUT /api/registration/university-account"]));
-  expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
-  const reopened=await context.newPage();
-  await launch(reopened,proof(user));
-  await expect(reopened.getByRole("heading",{name:"Шаг 4"})).toBeVisible();
-  await expect(reopened.getByText(storedGroup,{exact:false})).toBeVisible();
-  await expect(reopened.getByLabel("Пароль от СДО",{exact:true})).toHaveCount(0);
-  await expect(reopened.getByRole("button",{name:"Открыть приложение"})).toHaveCount(0);
-  await reopened.getByRole("button",{name:"Выйти"}).click();
+  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
+  await expect(
+    page.getByText("ЛК не подтверждён.", { exact: false }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Регистрация не завершена.", { exact: false }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Открыть приложение" }),
+  ).toHaveCount(0);
+  expect(
+    await logo?.evaluate(
+      (node) =>
+        node.isConnected && document.querySelector(".reg-logo") === node,
+    ),
+  ).toBe(true);
+  await page.screenshot({ path: info.outputPath("04-server-blocked.png") });
+  expect(calls).toEqual(
+    expect.arrayContaining([
+      "GET /api/registration/institutions",
+      "PUT /api/registration/academic-group",
+      "GET /api/registration/university-account",
+      "GET /api/registration/university-account/consent",
+      "PUT /api/registration/university-account",
+    ]),
+  );
+  expect(
+    await page.evaluate(() => [localStorage.length, sessionStorage.length]),
+  ).toEqual([0, 0]);
+  const reopened = await context.newPage();
+  await launch(reopened, proof(user));
+  await expect(reopened.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
+  await expect(reopened.getByText(storedGroup, { exact: false })).toBeVisible();
+  await expect(
+    reopened.getByLabel("Пароль от СДО", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    reopened.getByRole("button", { name: "Открыть приложение" }),
+  ).toHaveCount(0);
+  await reopened.getByRole("button", { name: "Выйти" }).click();
   await expect(reopened.getByRole("alert")).toContainText("Вы вышли");
   await logo?.dispose();
 });
