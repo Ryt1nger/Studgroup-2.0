@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../shared/api/client";
 import { decodeState, type RegistrationState } from "./api";
+import type { ConsentDocuments, UniversityAccount } from "./academic/universityAccountApi";
 import {
   createRegistrationController,
   type RegistrationView,
@@ -17,6 +18,15 @@ const state = (): RegistrationState => ({
   session_expires_at: new Date(Date.now() + 60_000).toISOString(),
 });
 
+const documents:ConsentDocuments={documents:[
+  {purpose:"university_account_storage",version:"synthetic-storage",document_sha256:"a".repeat(64),text:"Synthetic storage",synthetic:true},
+  {purpose:"university_account_access",version:"synthetic-access",document_sha256:"b".repeat(64),text:"Synthetic access",synthetic:true},
+]};
+const absent:UniversityAccount={credentials_status:"not_saved",verification_status:"not_verified",revision:0,storage_consent_status:"required",access_consent_status:"required"};
+const stored:UniversityAccount={credentials_status:"saved",verification_status:"not_verified",revision:1,storage_consent_status:"accepted",access_consent_status:"accepted"};
+const group={id:"00000000-0000-4000-8000-000000000003",institution_id:"ranepa",group_code:"DEMO-01.2"};
+const academicState=(initial:RegistrationState):RegistrationState=>({...initial,display_name:"Synthetic",next_step:"academic_group"});
+const universityState=(initial:RegistrationState):RegistrationState=>({...academicState(initial),next_step:"university_account",academic_group:group});
 function setup() {
   const initial = state();
   const api = {
@@ -26,11 +36,28 @@ function setup() {
     logout: vi.fn().mockResolvedValue({ status: "ok" }),
   };
   const publish = vi.fn<(view: RegistrationView) => void>();
+  const academic={
+    institutions:vi.fn().mockResolvedValue({institutions:[{id:"ranepa",name:"РАНХиГС"}]}),
+    save:vi.fn(),
+    restore:vi.fn(),
+    invalidate:vi.fn(),
+  };
+  const account={
+    state:vi.fn().mockResolvedValue(absent),
+    documents:vi.fn().mockResolvedValue(documents),
+    begin:vi.fn().mockReturnValue({action:"save",operation_id:"00000000-0000-4000-8000-000000000004",expected_revision:0,userId:initial.user_id,sessionId:initial.registration_session_id,groupId:group.id}),
+    save:vi.fn().mockResolvedValue(stored),
+    remove:vi.fn(),
+    recover:vi.fn(),
+    invalidate:vi.fn(),
+  };
   return {
     initial,
     api,
     publish,
-    controller: createRegistrationController(api, publish),
+    academic,
+    account,
+    controller: createRegistrationController(api, publish,{academic,account}),
   };
 }
 
@@ -175,6 +202,70 @@ it("decodes required nullable group and restores later progress without name res
   api.authenticate.mockResolvedValue(advanced);
   api.state.mockResolvedValue(advanced);
   await controller.authenticate("synthetic-proof");
-  expect(publish).toHaveBeenLastCalledWith({ kind: "saved" });
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({kind:"account",groupCode:group.group_code,documents}));
+  controller.dispose();
+});
+
+it("loads server catalog and persists only the server-selected group",async()=>{
+  const {initial,api,academic,publish,controller}=setup();
+  const first=academicState(initial);
+  api.authenticate.mockResolvedValue(first);
+  api.state.mockResolvedValue(first);
+  await controller.authenticate("synthetic");
+  controller.editGroup(" DEMO-01.2 ");
+  await controller.resume();
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({kind:"group",initialGroup:" DEMO-01.2 "}));
+  academic.save.mockResolvedValue(universityState(initial));
+  await controller.saveGroup(" DEMO-01.2 ");
+  expect(academic.save).toHaveBeenCalledWith(expect.objectContaining({state:first}),{institution_id:"ranepa",group_code:" DEMO-01.2 "});
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({kind:"account",documents}));
+  controller.dispose();
+});
+
+it("closed catalog never exposes a hardcoded selection",async()=>{
+  const {initial,api,academic,publish,controller}=setup();
+  api.authenticate.mockResolvedValue(academicState(initial));
+  api.state.mockResolvedValue(academicState(initial));
+  academic.institutions.mockResolvedValue({institutions:[]});
+  await controller.authenticate("synthetic");
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({kind:"auth-error",retryable:true}));
+  await controller.saveGroup("DEMO-01.2");
+  expect(academic.save).not.toHaveBeenCalled();
+  controller.dispose();
+});
+
+it("requires independent document acceptance and canonical next step after LK storage",async()=>{
+  const {initial,api,account,publish,controller}=setup();
+  const first=universityState(initial);
+  const next={...first,next_step:"bot_connection"} satisfies RegistrationState;
+  api.authenticate.mockResolvedValue(first);
+  api.state.mockResolvedValue(first);
+  await controller.authenticate("synthetic");
+  await controller.saveAccount({login:"synthetic-login",password:"synthetic-secret",dataProcessing:true,accountAccess:false});
+  expect(account.save).not.toHaveBeenCalled();
+  api.state.mockResolvedValue(next);
+  account.recover.mockResolvedValue({account:stored,registration:next,revisionChanged:true});
+  await controller.saveAccount({login:"synthetic-login",password:"synthetic-secret",dataProcessing:true,accountAccess:true});
+  expect(account.save).toHaveBeenCalledTimes(1);
+  expect(account.recover).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenLastCalledWith({kind:"connection-pending",groupCode:group.group_code,account:stored});
+  expect(publish.mock.calls.some(([view])=>JSON.stringify(view).includes("synthetic-secret"))).toBe(false);
+  controller.dispose();
+});
+
+it("ambiguous LK write re-reads state without replay and requires a new explicit action",async()=>{
+  const {initial,api,account,publish,controller}=setup();
+  const first=universityState(initial);
+  api.authenticate.mockResolvedValue(first);
+  api.state.mockResolvedValue(first);
+  account.save.mockRejectedValueOnce(new ApiFailure("network"));
+  account.recover.mockResolvedValue({account:absent,registration:first,revisionChanged:false});
+  await controller.authenticate("synthetic");
+  await controller.saveAccount({login:"synthetic-login",password:"synthetic-secret",dataProcessing:true,accountAccess:true});
+  expect(account.save).toHaveBeenCalledTimes(1);
+  expect(account.recover).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({kind:"account",error:true,submitting:false}));
+  await controller.resume();
+  expect(account.save).toHaveBeenCalledTimes(1);
   controller.dispose();
 });

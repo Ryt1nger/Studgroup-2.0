@@ -62,6 +62,7 @@ test("real backend: consent, validate, save, restore and logout", async ({
   await launch(page, proof(user));
   const field = page.getByRole("textbox", { name: "Имя" });
   await expect(field).toBeVisible();
+  const logo = await page.locator(".reg-logo").elementHandle();
   await page.screenshot({ path: info.outputPath("01-name.png") });
   const cookies = await context.cookies();
   expect(
@@ -74,8 +75,10 @@ test("real backend: consent, validate, save, restore and logout", async ({
   );
   await field.fill("Тестовое имя");
   await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(page.getByRole("status")).toHaveText("Сохранено");
-  await page.screenshot({ path: info.outputPath("01-confirmed.png") });
+  await expect(page.getByRole("heading", { name: "Шаг 2" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("02-group.png") });
+  expect(await logo?.evaluate((node) => node.isConnected && document.querySelector(".reg-logo") === node)).toBe(true);
+  await logo?.dispose();
   expect(requests).toEqual(
     expect.arrayContaining([
       "POST /api/auth/telegram",
@@ -85,7 +88,7 @@ test("real backend: consent, validate, save, restore and logout", async ({
   );
   const next = await context.newPage();
   await launch(next, proof(user));
-  await expect(next.getByRole("status")).toHaveText("Сохранено");
+  await expect(next.getByRole("heading", { name: "Шаг 2" })).toBeVisible();
   await next.getByRole("button", { name: "Выйти" }).click();
   await expect(next.getByRole("alert")).toContainText("Вы вышли");
   expect(
@@ -112,7 +115,7 @@ test("real backend: account switch refuses stale writes without clearing other c
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await other.getByRole("textbox", { name: "Имя" }).fill("Новый аккаунт");
   await other.getByRole("button", { name: "Продолжить" }).click();
-  await expect(other.getByRole("status")).toHaveText("Сохранено");
+  await expect(other.getByRole("heading", { name: "Шаг 2" })).toBeVisible();
 });
 
 test("real backend: expired launch and absent cookie do not expose profile", async ({
@@ -149,7 +152,7 @@ test("real backend: offline save does not confirm and reconnect revalidates", as
   await expect(field).toBeVisible();
   await expect(field).toHaveValue("Тест сети");
   await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(page.getByRole("status")).toHaveText("Сохранено");
+  await expect(page.getByRole("heading", { name: "Шаг 2" })).toBeVisible();
 });
 
 test("real backend: database outage returns 503 without profile", async ({
@@ -188,14 +191,14 @@ test("real backend: failed logout stays hidden until explicit retry", async ({
   await launch(page, proof(id()));
   await page.getByRole("textbox", { name: "Имя" }).fill("Тест выхода");
   await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(page.getByRole("status")).toHaveText("Сохранено");
+  await expect(page.getByRole("heading", { name: "Шаг 2" })).toBeVisible();
   await context.setOffline(true);
   await page.getByRole("button", { name: "Выйти" }).click();
   await expect(page.getByRole("alert")).toContainText("Не удалось выйти");
   await context.setOffline(false);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByRole("alert")).toContainText("Не удалось выйти");
-  await expect(page.getByText("Сохранено", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Шаг 2" })).toHaveCount(0);
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await page.getByRole("button", { name: "Повторить" }).click();
   await expect(page.getByRole("alert")).toContainText("Вы вышли");
@@ -211,7 +214,7 @@ test("real backend: retry logout cannot revoke a replacement account", async ({
   await launch(page, proof(id()));
   await page.getByRole("textbox", { name: "Имя" }).fill("Старый профиль");
   await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(page.getByRole("status")).toHaveText("Сохранено");
+  await expect(page.getByRole("heading", { name: "Шаг 2" })).toBeVisible();
   await context.setOffline(true);
   await page.getByRole("button", { name: "Выйти" }).click();
   await expect(page.getByRole("alert")).toContainText("Не удалось выйти");
@@ -224,7 +227,7 @@ test("real backend: retry logout cannot revoke a replacement account", async ({
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await other.getByRole("textbox").fill("Новый профиль");
   await other.getByRole("button", { name: "Продолжить" }).click();
-  await expect(other.getByRole("status")).toHaveText("Сохранено");
+  await expect(other.getByRole("heading", { name: "Шаг 2" })).toBeVisible();
 });
 
 test("production build: no synthetic authorization even with launch parameters", async ({
@@ -251,4 +254,60 @@ test("production build: no synthetic authorization even with launch parameters",
   await expect(page.getByRole("textbox")).toHaveCount(0);
   expect(calls).toEqual([]);
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
+});
+
+test("real backend: group and LK consent/storage through HTTPS, restore and keep product locked",async({page,context},info)=>{
+  const user=id();
+  const calls:string[]=[];
+  page.on("request",(request)=>{
+    const path=new URL(request.url()).pathname;
+    if(path.startsWith("/api/"))calls.push(request.method()+" "+path);
+  });
+  await launch(page,proof(user));
+  const logo=await page.locator(".reg-logo").elementHandle();
+  await page.getByRole("textbox",{name:"Имя"}).fill("Synthetic");
+  await page.getByRole("button",{name:"Продолжить"}).click();
+  await expect(page.getByRole("heading",{name:"Шаг 2"})).toBeVisible();
+  expect(await logo?.evaluate((node)=>node.isConnected && document.querySelector(".reg-logo")===node)).toBe(true);
+  await expect(page.getByRole("combobox",{name:"Вуз"})).toBeVisible();
+  const groupField=page.getByRole("textbox",{name:"Номер группы"});
+  await groupField.fill("SYNTH-"+randomInt(100000,999999));
+  const storedGroup=await groupField.inputValue();
+  const groupResponse=page.waitForResponse((response)=>new URL(response.url()).pathname==="/api/registration/academic-group" && response.request().method()==="PUT");
+  await page.getByRole("button",{name:"Продолжить"}).click();
+  expect((await groupResponse).status()).toBe(200);
+  await expect(page.getByRole("heading",{name:"Шаг 3"})).toBeVisible();
+  expect(await logo?.evaluate((node)=>node.isConnected && document.querySelector(".reg-logo")===node)).toBe(true);
+  const login=page.getByLabel("Логин от СДО");
+  const password=page.getByLabel("Пароль от СДО",{exact:true});
+  await login.fill("synthetic-login");
+  await password.fill("synthetic-test-password");
+  const checks=page.getByRole("checkbox");
+  await expect(checks).toHaveCount(2);
+  await expect(checks.nth(0)).toHaveAccessibleName(/SYNTHETIC TEST ONLY/);
+  await expect(checks.nth(1)).toHaveAccessibleName(/SYNTHETIC TEST ONLY/);
+  await checks.nth(0).check();
+  await expect(page.getByRole("button",{name:"Продолжить"})).toBeDisabled();
+  await checks.nth(1).check();
+  await page.screenshot({path:info.outputPath("03-consent.png")});
+  const saveResponse=page.waitForResponse((response)=>new URL(response.url()).pathname==="/api/registration/university-account" && response.request().method()==="PUT");
+  await page.getByRole("button",{name:"Продолжить"}).click();
+  expect((await saveResponse).status()).toBe(200);
+  await expect(page.getByRole("heading",{name:"Шаг 4"})).toBeVisible();
+  await expect(page.getByText("ЛК не подтверждён.",{exact:false})).toBeVisible();
+  await expect(page.getByText("Регистрация не завершена.",{exact:false})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Открыть приложение"})).toHaveCount(0);
+  expect(await logo?.evaluate((node)=>node.isConnected && document.querySelector(".reg-logo")===node)).toBe(true);
+  await page.screenshot({path:info.outputPath("04-server-blocked.png")});
+  expect(calls).toEqual(expect.arrayContaining(["GET /api/registration/institutions","PUT /api/registration/academic-group","GET /api/registration/university-account","GET /api/registration/university-account/consent","PUT /api/registration/university-account"]));
+  expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
+  const reopened=await context.newPage();
+  await launch(reopened,proof(user));
+  await expect(reopened.getByRole("heading",{name:"Шаг 4"})).toBeVisible();
+  await expect(reopened.getByText(storedGroup,{exact:false})).toBeVisible();
+  await expect(reopened.getByLabel("Пароль от СДО",{exact:true})).toHaveCount(0);
+  await expect(reopened.getByRole("button",{name:"Открыть приложение"})).toHaveCount(0);
+  await reopened.getByRole("button",{name:"Выйти"}).click();
+  await expect(reopened.getByRole("alert")).toContainText("Вы вышли");
+  await logo?.dispose();
 });

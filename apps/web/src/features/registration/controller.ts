@@ -93,7 +93,7 @@ export function createRegistrationController(
     return true;
   };
   const adopt = (state: RegistrationState) => {
-    if (Date.parse(state.session_expires_at) <= Date.now()) {
+    if (!Number.isFinite(Date.parse(state.session_expires_at)) || Date.parse(state.session_expires_at) <= Date.now()) {
       reset("Сессия истекла. Откройте приложение заново.");
       return false;
     }
@@ -171,8 +171,9 @@ export function createRegistrationController(
       accountSnapshot = recovered.account;
       accountOperation = undefined;
     } else {
-      accountSnapshot = await account.state(scope);
+      const snapshot = await account.state(scope);
       if (!current(request)) return;
+      accountSnapshot = snapshot;
     }
     if (state.next_step === "bot_connection") {
       active = undefined;
