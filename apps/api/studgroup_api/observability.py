@@ -10,7 +10,7 @@ from studgroup_api.domain.health import DependencyUnavailable
 
 LOGGER = logging.getLogger("studgroup")
 
-FailureEvent = Literal["http.server_error", "api.startup_failed", "api.shutdown_failed"]
+FailureEvent = Literal["http.server_error", "api.startup_failed", "api.shutdown_failed", "worker.bootstrap_dependency"]
 
 
 def configure_logging() -> None:
@@ -21,7 +21,7 @@ def configure_logging() -> None:
     LOGGER.setLevel(logging.INFO)
     LOGGER.propagate = False
     # Driver/pool diagnostics and raw access URLs are not safe to emit verbatim.
-    for name in ("sqlalchemy", "psycopg", "uvicorn.access"):
+    for name in ("sqlalchemy", "psycopg", "uvicorn.access", "ydb", "grpc"):
         logging.getLogger(name).setLevel(logging.CRITICAL + 1)
 
 

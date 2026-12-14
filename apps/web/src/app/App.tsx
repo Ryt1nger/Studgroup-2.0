@@ -4,6 +4,11 @@ import type { Platform } from "../platform/types";
 import { ErrorBoundary } from "../shared/ui/ErrorBoundary";
 import { AsyncState } from "../shared/ui/AsyncState";
 import { useOnline } from "../shared/network/useOnline";
+import { RegistrationApp } from "../features/registration/RegistrationApp";
+import {
+  RegistrationFrame,
+  RegistrationStatus,
+} from "../features/registration/ui/RegistrationUi";
 import { getApiBase } from "../shared/config/env";
 
 function Shell() {
@@ -76,8 +81,26 @@ function ConfiguredApp({ platform }: { platform: Platform }) {
   return (
     <BrowserRouter>
       <Routes>
+        {platform.kind === "telegram" && (
+          <Route
+            index
+            element={
+              import.meta.env.MODE === "registration-test" ? (
+                <RegistrationApp platform={platform} />
+              ) : (
+                <RegistrationFrame>
+                  <RegistrationStatus kind="error">
+                    Регистрация пока недоступна.
+                  </RegistrationStatus>
+                </RegistrationFrame>
+              )
+            }
+          />
+        )}
         <Route element={<Shell />}>
-          <Route index element={<Foundation platform={platform} />} />
+          {platform.kind === "browser" && (
+            <Route index element={<Foundation platform={platform} />} />
+          )}
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

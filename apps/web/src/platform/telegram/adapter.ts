@@ -1,4 +1,5 @@
 import {
+  hapticFeedback,
   init,
   initData,
   miniApp,
@@ -37,6 +38,20 @@ function captureHostCss(): () => void {
   };
 }
 
+// Locked @tma.js/bridge 2.3.3 uses "launchParams", and toolkit 1.0.4
+// prefixes every storage key with "tapps/". The cached raw launch query
+// contains signed initData. Keep the restored proof in SDK memory only.
+// Do not clear unrelated storage or the non-secret presentation caches.
+function purgeSdkLaunchCache(): boolean {
+  try {
+    if (typeof sessionStorage === "undefined") return true;
+    sessionStorage.removeItem("tapps/launchParams");
+    return sessionStorage.getItem("tapps/launchParams") === null;
+  } catch {
+    return false;
+  }
+}
+
 // Launch parameters establish the host only; never authorize a user.
 export function startTelegram(
   disposeViewport: () => void,
@@ -64,6 +79,7 @@ export function startTelegram(
       if (initialized && themeParams.isMounted()) themeParams.unmount();
       cleanup?.();
     } finally {
+      purgeSdkLaunchCache();
       restoreHostCss();
     }
   };
@@ -81,6 +97,7 @@ export function startTelegram(
         return "degraded";
       }
       unbindViewport = viewport.bindCssVars();
+      if (!purgeSdkLaunchCache()) throw new Error("Launch cache unavailable");
       return "ready";
     } catch {
       releaseSdk();
@@ -91,7 +108,19 @@ export function startTelegram(
     kind: "telegram",
     ready,
     getLaunchProof: () =>
-      proofRestored && !disposed ? initData.raw() : undefined,
+      proofRestored && !disposed && purgeSdkLaunchCache()
+        ? initData.raw()
+        : undefined,
+    hapticFeedback: () => {
+      if (sdkReleased || disposed || !initialized) return;
+      try {
+        hapticFeedback.impactOccurred.ifAvailable("light");
+      } catch {
+        // Haptics are optional, never block an action.
+      } finally {
+        purgeSdkLaunchCache();
+      }
+    },
     dispose: () => {
       if (disposed) return;
       disposed = true;

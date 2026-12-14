@@ -6,7 +6,7 @@ on:
       - 'apps/api/**'
       - 'apps/worker/**'
       - 'packages/contracts/**'
-      - 'infrastructure/compose.backend.yml'
+      - 'infrastructure/**'
       - '.github/workflows/frontend-ci.yml'
   push:
     branches: [main]
@@ -15,14 +15,14 @@ on:
       - 'apps/api/**'
       - 'apps/worker/**'
       - 'packages/contracts/**'
-      - 'infrastructure/compose.backend.yml'
+      - 'infrastructure/**'
       - '.github/workflows/frontend-ci.yml'
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: apps/web
@@ -30,6 +30,8 @@ jobs:
       BACKEND_ROOT: ${{ github.workspace }}
       SG_ENVIRONMENT: test
       SG_DATABASE_URL: postgresql+psycopg://studgroup@127.0.0.1:55432/studgroup_test
+      SG_YDB_ENDPOINT: grpc://127.0.0.1:2136
+      SG_YDB_DATABASE: /local
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -44,8 +46,36 @@ jobs:
       - run: npm run type-check
       - run: npm test
       - run: npm run build
+      - run: node scripts/check-production.mjs dist
       - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:integration -- --grep "Telegram SDK"
       - run: npm run test:e2e
+      - run: npm run test:integration -- --grep "Registration UI"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registration-ui-evidence
+          path: |
+            apps/web/test-results/**/*.png
+            apps/web/test-results/**/*.webm
+            apps/web/test-results/**/living-matter-performance.json
+          if-no-files-found: ignore
+      - name: Build autonomous registration visual preview
+        run: |
+          if grep -R -a -l 'VISUAL DEMO\|Демо: результат проверки\|visual-review' dist; then exit 1; fi
+          node tests/visual-integration/build-preview.mjs "$RUNNER_TEMP/sg-visual/StudGroup_Registration_V3.html"
+      - name: Verify autonomous preview in Chromium and WebKit
+        env:
+          SG_VISUAL_HTML: ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+        run: npx playwright test --config tests/visual-integration/playwright.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registration-visual-preview
+          path: |
+            ${{ runner.temp }}/sg-visual/StudGroup_Registration_V3.html
+            apps/web/test-results/visual-review/**
+          if-no-files-found: warn
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -59,16 +89,120 @@ jobs:
           python -m pip check
           python "$BACKEND_ROOT/apps/api/check_lock.py" --dev
           python -m studgroup_api.export_openapi --check --output "$BACKEND_ROOT/packages/contracts/openapi.json"
+      - name: Use integrated gateway and Dockerfile
+        working-directory: .
+        run: |
+          mkdir -p "$RUNNER_TEMP/sg-gateway-context"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/sg-gateway-context"
+          echo "SG_GATEWAY_SOURCE=$BACKEND_ROOT/infrastructure/render/staging_gateway.py" >> "$GITHUB_ENV"
+      - name: Start isolated host-side YDB
+        run: |
+          docker run -d --name sg-fe-host-ydb --hostname localhost \
+            -p 127.0.0.1:2136:2136 \
+            -e GRPC_PORT=2136 -e GRPC_TLS_PORT=2135 -e MON_PORT=8765 \
+            -e YDB_USE_IN_MEMORY_PDISKS=1 \
+            ydbplatform/local-ydb:26.2.1.16@sha256:b5ccc8fa737321094f17963193c2e4213694a3bda261742ea582cadece63bb09
+          python - <<'PY'
+          import ydb
+          with ydb.Driver(endpoint="grpc://127.0.0.1:2136", database="/local",
+                          credentials=ydb.AnonymousCredentials()) as driver:
+              driver.wait(timeout=90, fail_fast=False)
+          PY
+          python -m studgroup_api.migrate_ydb
       - name: Start isolated database and API
         run: |
           docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait db
           alembic -c "$BACKEND_ROOT/apps/api/alembic.ini" upgrade head
-          python -m pytest -q "$BACKEND_ROOT/apps/api/tests"
+          python -m pytest -q "$BACKEND_ROOT/apps/api/tests" -rA > "$RUNNER_TEMP/fe-backend-tests.txt" || { cat "$RUNNER_TEMP/fe-backend-tests.txt"; exit 1; }
+          cat "$RUNNER_TEMP/fe-backend-tests.txt"
+          if grep -Eq '^SKIPPED|^XFAIL' "$RUNNER_TEMP/fe-backend-tests.txt"; then exit 1; fi
           uvicorn studgroup_api.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log > "$RUNNER_TEMP/sg-api.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/sg-api.pid"
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/readyz && exit 0; sleep 1; done
           exit 1
       - run: npm run test:integration -- --grep "healthy backend|Telegram SDK"
+      - name: Build actual staging delivery image and isolated test assets
+        run: |
+          docker build -t sg-fe-acceptance:ci -f "$RUNNER_TEMP/sg-gateway-context/infrastructure/docker/staging.Dockerfile" "$RUNNER_TEMP/sg-gateway-context"
+          docker run --rm --entrypoint python sg-fe-acceptance:ci -c 'from pathlib import Path; files=list(Path("/app/web").rglob("*")); assert not any(p.name=="registration-live.html" for p in files); forbidden=["identity-profile-test-v1","syntheticLaunch","test_consent","Согласен на тест","/auth/telegram"]; assert not any(s.encode() in p.read_bytes() for p in files if p.is_file() for s in forbidden)'
+          export SG_TEST_ASSET_DIR="$RUNNER_TEMP/sg-gateway-assets"
+          npx vite build --config vite.registration-test.config.ts --mode registration-test
+          chmod -R a+rX "$SG_TEST_ASSET_DIR"
+      - name: Registration acceptance over actual gateway and TLS
+        run: |
+          export SG_REGISTRATION_TEST_ENABLED=true
+          export SG_REGISTRATION_TEST_SIGNING_KEY=synthetic-$(openssl rand -hex 32)
+          echo "::add-mask::$SG_REGISTRATION_TEST_SIGNING_KEY"
+          export SG_REGISTRATION_TEST_ORIGIN=https://studgroup.test:8443
+          export SG_REGISTRATION_TEST_LK_KEYRING="$(python -c 'import base64,json,secrets; print(json.dumps({"active_version":"ci-v1","keys":{"ci-v1":base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()}},separators=(",",":")))' )"
+          echo "::add-mask::$SG_REGISTRATION_TEST_LK_KEYRING"
+          tls="$RUNNER_TEMP/sg-gateway-tls"
+          mkdir -p "$tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=studgroup.test -addext subjectAltName=DNS:studgroup.test -keyout "$tls/key.pem" -out "$tls/cert.pem" 2>/dev/null
+          chmod 755 "$tls"
+          chmod 644 "$tls/"*.pem
+          start_gateway() {
+            docker run -d --name sg-fe-gateway-ci --network studgroup-fe-ci_default \
+              -p 127.0.0.1:8443:8443 -e SG_ENVIRONMENT=test \
+              -e SG_DATABASE_URL=postgresql+psycopg://studgroup@db:5432/studgroup_test \
+              -e SG_YDB_ENDPOINT=grpc://ydb:2136 -e SG_YDB_DATABASE=/local \
+              -e SG_REGISTRATION_TEST_ENABLED -e SG_REGISTRATION_TEST_SIGNING_KEY -e SG_REGISTRATION_TEST_ORIGIN -e SG_REGISTRATION_TEST_LK_KEYRING \
+              --mount "type=bind,src=$tls,dst=/test-tls,readonly" "$@" \
+              sg-fe-acceptance:ci uvicorn "${SG_GATEWAY_FACTORY:-staging_gateway:create_gateway}" --factory --host 0.0.0.0 --port 8443 --ssl-keyfile /test-tls/key.pem --ssl-certfile /test-tls/cert.pem --no-access-log
+            for i in $(seq 1 30); do
+              if curl --noproxy '*' --cacert "$tls/cert.pem" --resolve studgroup.test:8443:127.0.0.1 -fsS https://studgroup.test:8443/api/readyz; then return; fi
+              sleep 1
+            done
+            return 1
+          }
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait ydb
+          docker run --rm --network studgroup-fe-ci_default \
+            -e SG_ENVIRONMENT=test \
+            -e SG_DATABASE_URL=postgresql+psycopg://studgroup@db:5432/studgroup_test \
+            -e SG_YDB_ENDPOINT=grpc://ydb:2136 -e SG_YDB_DATABASE=/local \
+            sg-fe-acceptance:ci python -c 'import ydb; d=ydb.Driver(endpoint="grpc://ydb:2136", database="/local", credentials=ydb.AnonymousCredentials()); d.wait(timeout=90, fail_fast=False); d.stop()'
+          docker run --rm --network studgroup-fe-ci_default \
+            -e SG_ENVIRONMENT=test \
+            -e SG_DATABASE_URL=postgresql+psycopg://studgroup@db:5432/studgroup_test \
+            -e SG_YDB_ENDPOINT=grpc://ydb:2136 -e SG_YDB_DATABASE=/local \
+            sg-fe-acceptance:ci python -m studgroup_api.migrate_ydb
+          mkdir -p "$RUNNER_TEMP/registration-evidence"
+          start_gateway
+          npx playwright test --config playwright.registration.config.ts --grep "production build"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker rm -f sg-fe-gateway-ci
+          start_gateway --mount "type=bind,src=$RUNNER_TEMP/sg-gateway-assets,dst=/app/web,readonly"
+          npx playwright test --config playwright.registration.config.ts --grep-invert "database outage|production build|native final"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker rm -f sg-fe-gateway-ci
+          export SG_NATIVE_FIRST="$(python -c 'import secrets; print(2**50+secrets.randbelow(2**40))')"
+          export SG_NATIVE_LATER="$(python -c 'import secrets; print(2**50+secrets.randbelow(2**40))')"
+          export SG_NATIVE_GROUP="E2E-$(openssl rand -hex 6 | tr a-f A-F)"
+          export SG_NATIVE_E2E=synthetic-only
+          export SG_GATEWAY_FACTORY=native_gateway:create_native_gateway
+          start_gateway --mount "type=bind,src=$RUNNER_TEMP/sg-gateway-assets,dst=/app/web,readonly" \
+            --mount "type=bind,src=$BACKEND_ROOT/apps/web/tests/registration/native_gateway.py,dst=/app/native_gateway.py,readonly" \
+            -e SG_NATIVE_FIRST -e SG_NATIVE_LATER -e SG_NATIVE_GROUP -e SG_NATIVE_E2E -e PYTHONPATH=/app
+          npx playwright test --config playwright.registration.config.ts --grep "native final"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker rm -f sg-fe-gateway-ci
+          unset SG_GATEWAY_FACTORY SG_NATIVE_E2E
+          start_gateway --mount "type=bind,src=$RUNNER_TEMP/sg-gateway-assets,dst=/app/web,readonly"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" stop ydb
+          npx playwright test --config playwright.registration.config.ts --grep "database outage"
+          cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
+          docker rm -f sg-fe-gateway-ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registration-api-evidence
+          path: |
+            ${{ runner.temp }}/registration-evidence/**/*.png
+            ${{ runner.temp }}/registration-evidence/**/*.webm
+            apps/web/test-results/**/*.png
+            apps/web/test-results/**/*.webm
+          if-no-files-found: ignore
       - name: Stop disposable database and test outage
         run: |
           docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" stop db
@@ -88,9 +222,15 @@ jobs:
       - name: Stop isolated API processes
         if: always()
         run: |
-          for pid_file in "$RUNNER_TEMP/sg-api.pid" "$RUNNER_TEMP/sg-fault.pid"; do
+          for pid_file in "$RUNNER_TEMP/sg-api.pid" "$RUNNER_TEMP/sg-fault.pid" "$RUNNER_TEMP/sg-registration.pid"; do
             if [ -f "$pid_file" ]; then kill "$(cat "$pid_file")" || true; fi
           done
+      - name: Clean isolated gateway and TLS material
+        if: always()
+        run: |
+          docker rm -f sg-fe-gateway-ci sg-fe-host-ydb 2>/dev/null || true
+          docker image rm sg-fe-acceptance:ci 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/sg-gateway-tls" "$RUNNER_TEMP/sg-gateway-assets" "$RUNNER_TEMP/sg-gateway-context"
       - name: Clean disposable test database
         if: always()
         run: docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" down -v

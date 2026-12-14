@@ -1,0 +1,363 @@
+"""Real isolated PG and YDB tests for the two-commit selection workflow."""
+
+import asyncio
+import os
+from collections.abc import AsyncIterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import pytest
+import ydb
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
+from test_registration_api import check_error, client_for, context, launch, login, payload, settings
+from test_ydb_storage import synthetic_id
+
+from studgroup_api.api.registration import COOKIE
+from studgroup_api.application.registration import RegistrationService
+from studgroup_api.domain.health import DependencyUnavailable
+from studgroup_api.main import create_app
+from studgroup_api.storage.academic_group import AcademicGroupCatalog
+from studgroup_api.storage.academic_group_models import AcademicGroupRow, InstitutionRow
+from studgroup_api.storage.ydb_repository import YdbRepository
+
+pytestmark = [pytest.mark.integration, pytest.mark.anyio]
+PATH = "/registration/academic-group"
+
+
+@pytest.fixture
+async def app() -> AsyncIterator:
+    if not os.getenv("SG_YDB_ENDPOINT") or not os.getenv("SG_DATABASE_URL"):
+        pytest.skip("Set both isolated databases")
+    api = create_app(settings())
+    async with api.router.lifespan_context(api):
+        yield api
+
+
+def code() -> str:
+    return "TEST-" + uuid4().hex[:16].upper()
+
+
+def choice(group_code, institution="ranepa"):
+    return {"institution_id": institution, "group_code": group_code}
+
+
+async def named(client, telegram_id=None):
+    state = await login(client, launch(telegram_id or synthetic_id()))
+    if state["display_name"] is None:
+        response = await client.put("/registration/profile", json={"display_name": "Synthetic student"}, headers=context(state))
+        assert response.status_code == 200
+        state = response.json()
+    return state
+
+
+async def choose(client, state, group_code):
+    return await client.put(PATH, json=choice(group_code), headers=context(state))
+
+
+def shared_row(app, group_code):
+    with app.state.database.transaction() as session:
+        return session.scalar(select(AcademicGroupRow).where(
+            AcademicGroupRow.institution_id == "ranepa",
+            AcademicGroupRow.normalized_group_code == group_code,
+        ))
+
+
+async def test_directory_selection_restore_and_name_monotonicity(app, monkeypatch):
+    uid, key = synthetic_id(), code()
+    async with client_for(app) as c:
+        check_error(await c.get("/registration/institutions"), 401, "session_invalid")
+        initial = await login(c, launch(uid))
+        assert initial["academic_group"] is None
+        directory = await c.get("/registration/institutions", headers=context(initial))
+        assert directory.status_code == 200
+        assert directory.json() == {"institutions": [{"id": "ranepa", "name": "РАНХиГС"}]}
+        assert directory.headers["Cache-Control"] == "no-store"
+        check_error(await choose(c, initial, key), 409, "registration_step_conflict")
+        assert shared_row(app, key) is None
+        s = await named(c, uid)
+        response = await choose(c, s, "  " + key.lower() + "  ")
+        assert response.status_code == 200, response.text
+        assert response.headers["Cache-Control"] == "no-store"
+        assert "set-cookie" not in response.headers
+        saved = response.json()
+        assert saved["next_step"] == "university_account"
+        assert saved["academic_group"]["group_code"] == key
+        assert saved["registration_complete"] is False and saved["access_scope"] == "registration"
+        row = shared_row(app, key)
+        assert row.status == "pending_chat_connection"
+        assert str(row.id) == saved["academic_group"]["id"]
+        store = app.state.registration_store
+        service = RegistrationService(store, settings().registration_test_signing_key.get_secret_value())
+        token = c.cookies[COOKIE]
+        auth, selection = store.run_transaction(lambda repo: service.require_active_group(
+            repo, token, saved["registration_session_id"],
+        ))
+        assert str(auth.user_id) == saved["user_id"] and selection.version == 1
+        assert str(selection.group.id) == str(row.id)
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("Confirmed selection must not require PG")
+        with monkeypatch.context() as patch:
+            patch.setattr(app.state.database, "transaction", forbidden)
+            assert (await choose(c, saved, key.lower())).json() == saved
+            assert (await c.get("/registration/state", headers=context(saved))).json() == saved
+            check_error(await choose(c, saved, code()), 409, "registration_step_conflict")
+        edited = await c.put("/registration/profile", json={"display_name": "Synthetic edited"}, headers=context(saved))
+        assert edited.status_code == 200
+        assert edited.json()["next_step"] == "university_account"
+        assert edited.json()["academic_group"] == saved["academic_group"]
+        selected_again = store.run_transaction(lambda repo: repo.get_group_selection(UUID(saved["user_id"])))
+        assert selected_again == selection
+        assert (await c.delete("/auth/session", headers=context(saved))).status_code == 200
+    other = create_app(settings())
+    async with other.router.lifespan_context(other), client_for(other) as c:
+        resumed = await login(c, launch(uid))
+        assert resumed["user_id"] == saved["user_id"]
+        assert resumed["academic_group"] == saved["academic_group"]
+        assert resumed["next_step"] == "university_account"
+
+
+async def test_invalid_requests_context_and_no_pg_before_admission(app, monkeypatch, caplog):
+    marker = code()
+    async with client_for(app) as c:
+        s = await named(c)
+        def forbidden(*args, **kwargs):
+            raise AssertionError("PG called before valid admission")
+        with monkeypatch.context() as patch:
+            patch.setattr(app.state.database, "transaction", forbidden)
+            check_error(await c.put(PATH, json=choice(marker)), 409, "session_context_mismatch")
+            check_error(await c.put(PATH, json=choice(marker), headers={
+                **context(s), "X-Registration-Session-ID": str(uuid4()),
+            }), 409, "session_context_mismatch")
+            check_error(await c.put(PATH, json=choice(marker + "\n"), headers=context(s)), 422, "academic_group_code_invalid")
+            check_error(await c.put(PATH, json=choice(marker, "RANEPA"), headers=context(s)), 422, "institution_not_supported")
+            check_error(await c.put(PATH, json={**choice(marker), "user_id": s["user_id"]}, headers=context(s)), 422, "validation_error")
+            check_error(await c.put(PATH, json=choice(123), headers=context(s)), 422, "validation_error")
+            check_error(await c.put(PATH, json=choice(marker), headers={**context(s), "Origin": "https://evil.test"}), 403, "origin_not_allowed")
+            check_error(await c.put(PATH + "/", json=choice(marker), headers=context(s)), 404, "not_found")
+        check_error(await c.put(PATH, json=choice(marker, "unknown"), headers=context(s)), 422, "institution_not_supported")
+        assert shared_row(app, marker) is None
+        assert (await c.get("/registration/state", headers=context(s))).json() == s
+        assert marker not in caplog.text
+        assert s["user_id"] not in caplog.text
+
+
+@pytest.mark.parametrize("same_user,same_key", [(False, True), (True, True), (True, False)])
+async def test_concurrent_create_and_select(app, same_user, same_key):
+    uid = synthetic_id()
+    other = create_app(settings())
+    first_key = code()
+    second_key = first_key if same_key else code()
+    async with other.router.lifespan_context(other), client_for(app) as a, client_for(other) as b:
+        sa = await named(a, uid)
+        sb = await named(b, uid if same_user else synthetic_id())
+        first, second = await asyncio.gather(choose(a, sa, first_key), choose(b, sb, second_key))
+        if same_key:
+            assert first.status_code == second.status_code == 200, (first.text, second.text)
+            assert first.json()["academic_group"] == second.json()["academic_group"]
+        else:
+            assert sorted([first.status_code, second.status_code]) == [200, 409], (first.text, second.text)
+            loser = first if first.status_code == 409 else second
+            check_error(loser, 409, "registration_step_conflict")
+        first_state = (await a.get("/registration/state", headers=context(sa))).json()
+        second_state = (await b.get("/registration/state", headers=context(sb))).json()
+        assert first_state["academic_group"] == second_state["academic_group"]
+        assert first_state["access_scope"] == second_state["access_scope"] == "registration"
+        store = app.state.registration_store
+        for state in (sa, sb):
+            assert len(store.run_native(lambda repo, uid=state["user_id"]: repo.select(
+                "registration_academic_groups", {"user_id": uid},
+            ))) == 1
+        with app.state.database.transaction() as session:
+            rows = session.scalars(select(AcademicGroupRow).where(
+                AcademicGroupRow.normalized_group_code == first_state["academic_group"]["group_code"],
+            )).all()
+            assert len(rows) == 1
+            assert rows[0].status == "pending_chat_connection"
+
+
+async def test_existing_group_status_and_disabled_institution(app):
+    active_key, archived_key = code(), code()
+    disabled = "disabled-" + uuid4().hex[:10]
+    with app.state.database.transaction() as session:
+        session.add(InstitutionRow(id=disabled, name="Synthetic disabled", is_enabled=False))
+        session.add_all([
+            AcademicGroupRow(id=uuid4(), institution_id="ranepa", normalized_group_code=active_key, status="active"),
+            AcademicGroupRow(id=uuid4(), institution_id="ranepa", normalized_group_code=archived_key, status="archived"),
+        ])
+    old = shared_row(app, active_key)
+    async with client_for(app) as c:
+        s = await named(c)
+        assert (await c.get("/registration/institutions", headers=context(s))).json() == {
+            "institutions": [{"id": "ranepa", "name": "РАНХиГС"}],
+        }
+        check_error(await c.put(PATH, json=choice(code(), disabled), headers=context(s)), 422, "institution_not_supported")
+        check_error(await choose(c, s, archived_key), 409, "academic_group_unavailable")
+        result = await choose(c, s, active_key)
+        assert result.status_code == 200
+        assert result.json()["academic_group"]["id"] == str(old.id)
+        assert result.json()["registration_complete"] is False
+        current = shared_row(app, active_key)
+        assert current.status == "active" and current.created_at == old.created_at
+
+
+@pytest.mark.parametrize("committed", [False, True])
+async def test_pg_unknown_commit_and_retry(app, monkeypatch, committed):
+    key = code()
+    original = app.state.database.transaction
+    calls = 0
+
+    @contextmanager
+    def uncertain():
+        nonlocal calls
+        calls += 1
+        with original() as session:
+            yield session
+            if not committed:
+                raise OperationalError("synthetic", {}, RuntimeError("synthetic PG commit lost"))
+        raise OperationalError("synthetic", {}, RuntimeError("synthetic PG commit lost"))
+
+    async with client_for(app) as c:
+        s = await named(c)
+        with monkeypatch.context() as patch:
+            patch.setattr(app.state.database, "transaction", uncertain)
+            check_error(await choose(c, s, key), 503, "dependency_unavailable")
+        assert calls == 1
+        assert (await c.get("/registration/state", headers=context(s))).json() == s
+        existing = shared_row(app, key)
+        assert (existing is not None) == committed
+        result = await choose(c, s, key)
+        assert result.status_code == 200
+        if committed:
+            assert result.json()["academic_group"]["id"] == str(existing.id)
+
+
+@pytest.mark.parametrize("committed", [False, True])
+async def test_ydb_unknown_commit_after_pg_and_retry(app, monkeypatch, committed):
+    key = code()
+    store = app.state.registration_store
+    original = store.commit
+    attempts = 0
+
+    def uncertain(tx, deadline):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:  # admission only
+            return original(tx, deadline)
+        if committed:
+            original(tx, deadline)
+        raise ydb.Undetermined("synthetic selection commit acknowledgement lost")
+
+    async with client_for(app) as c:
+        s = await named(c)
+        token = c.cookies[COOKIE]
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "commit", uncertain)
+            check_error(await choose(c, s, key), 503, "dependency_unavailable")
+        assert attempts == 2
+        assert c.cookies[COOKIE] == token
+        group = shared_row(app, key)
+        assert group is not None
+        restored = (await c.get("/registration/state", headers=context(s))).json()
+        assert (restored["academic_group"] is not None) == committed
+        result = await choose(c, s, key)
+        assert result.status_code == 200
+        assert result.json()["academic_group"]["id"] == str(group.id)
+
+
+async def test_failure_after_pg_and_atomic_partial_selection_rollback(app, monkeypatch):
+    key = code()
+    original = YdbRepository.update
+
+    def fail_progress(self, table, values):
+        if table == "registration_sessions" and values.get("next_step") == "university_account":
+            raise DependencyUnavailable()
+        return original(self, table, values)
+
+    async with client_for(app) as c:
+        s = await named(c)
+        with monkeypatch.context() as patch:
+            patch.setattr(YdbRepository, "update", fail_progress)
+            check_error(await choose(c, s, key), 503, "dependency_unavailable")
+        group = shared_row(app, key)
+        assert group is not None
+        assert app.state.registration_store.run_native(
+            lambda repo: repo.one("registration_academic_groups", s["user_id"]),
+        ) is None
+        assert (await c.get("/registration/state", headers=context(s))).json() == s
+        result = await choose(c, s, key)
+        assert result.status_code == 200 and result.json()["academic_group"]["id"] == str(group.id)
+
+
+async def test_revocation_between_store_commits(app, monkeypatch):
+    key = code()
+    original = AcademicGroupCatalog.resolve
+    store = app.state.registration_store
+    async with client_for(app) as c:
+        s = await named(c)
+        def resolve_and_revoke(self, institution_id, group_code, *, deadline):
+            group = original(self, institution_id, group_code, deadline=deadline)
+            store.run_transaction(lambda repo: repo.revoke_session(
+                UUID(s["registration_session_id"]), datetime.now(UTC),
+            ))
+            return group
+        with monkeypatch.context() as patch:
+            patch.setattr(AcademicGroupCatalog, "resolve", resolve_and_revoke)
+            check_error(await choose(c, s, key), 401, "session_invalid")
+        assert shared_row(app, key) is not None
+        assert store.run_native(lambda repo: repo.one("registration_academic_groups", s["user_id"])) is None
+
+
+async def test_old_ledger_checksum_blocks_runtime_and_migration(app):
+    store = app.state.registration_store
+    old = store.run_native(lambda repo: repo.one("schema_migrations", 1))
+    def checksum(value):
+        def mutate(repo):
+            decl, params = repo.parameters("schema_migrations", {"version": 1, "checksum": value})
+            repo.rows(decl + " UPDATE schema_migrations SET checksum=$checksum WHERE version=$version;", params)
+        store.run_native(mutate)
+    try:
+        checksum("synthetic-old-drift")
+        with pytest.raises(RuntimeError):
+            store.migrate()
+        async with client_for(app) as c:
+            assert (await c.get("/healthz")).status_code == 200
+            assert (await c.get("/readyz")).status_code == 503
+            check_error(await c.post("/auth/telegram", json=payload(launch(synthetic_id()))), 503, "dependency_unavailable")
+    finally:
+        checksum(old["checksum"])
+    store.check()
+
+
+async def test_pg_has_only_catalog_no_personal_columns(app):
+    with app.state.database.transaction() as session:
+        columns = session.execute(text(
+            "SELECT table_name, column_name FROM information_schema.columns "
+            "WHERE table_schema='studgroup_product'"
+        )).all()
+        # Keep the original strict catalog/PII invariant; v3 extends it with
+        # exact shared-only Telegram metadata, never personal membership.
+        allowed = {
+            "institutions": {"id", "name", "is_enabled"},
+            "academic_groups": {"id", "institution_id", "normalized_group_code", "status", "created_at"},
+            "telegram_chat_observations": {"chat_id", "epoch"},
+            "telegram_group_connections": {
+                "group_id", "chat_id", "operation_id", "binding_revision", "installation", "verified_at",
+            },
+            "telegram_applied_events": {"operation_id", "chat_id", "installation"},
+            "telegram_binding_rejections": {"operation_id", "group_id", "chat_id", "reason"},
+            "public_bootstrap_jobs": {
+                "group_id", "status", "stage", "attempts", "priority", "available_at", "lease_until",
+                "lease_token", "error_code", "data_revision", "updated_at",
+            },
+        }
+        assert {row.table_name for row in columns} == set(allowed)
+        for table, names in allowed.items():
+            assert {row.column_name for row in columns if row.table_name == table} == names
+        assert not session.execute(text(
+            "SELECT EXISTS (SELECT 1 FROM pg_namespace n, "
+            "LATERAL aclexplode(n.nspacl) a WHERE n.nspname='studgroup_product' "
+            "AND a.grantee=0 AND a.privilege_type='USAGE')"
+        )).scalar_one()

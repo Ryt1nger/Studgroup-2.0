@@ -36,6 +36,8 @@ export async function exerciseTelegramHost() {
       }
     },
   });
+  const launchCacheBeforeMount =
+    sessionStorage.getItem("tapps/launchParams") !== null;
   let browserDisposals = 0;
   const platform = startTelegram(() => {
     browserDisposals += 1;
@@ -49,6 +51,14 @@ export async function exerciseTelegramHost() {
     safeTop: css("--tg-viewport-safe-area-inset-top"),
   };
   const proofAvailable = platform?.getLaunchProof() === proof;
+  const storageAudit = Object.keys(sessionStorage)
+    .sort()
+    .map((key) => ({
+      key,
+      launchCache: /tgWebAppData|auth_date|auth%5Fdate/i.test(
+        sessionStorage.getItem(key) ?? "",
+      ),
+    }));
   platform?.dispose();
   platform?.dispose();
   emitEvent("viewport_changed", {
@@ -62,6 +72,8 @@ export async function exerciseTelegramHost() {
     result,
     kind: platform?.kind,
     proofAvailable,
+    storageAudit,
+    launchCacheBeforeMount,
     calls,
     before,
     after: {
