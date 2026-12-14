@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import Scope
 
+from studgroup_api.adapters.ranepa_registration import PageFactory
 from studgroup_api.adapters.synthetic_telegram_connection import SyntheticTelegram
 from studgroup_api.adapters.university_account_crypto import EnvelopeCipher, SyntheticKeyProvider
 from studgroup_api.api.academic_group import router as academic_group_router
@@ -54,7 +55,9 @@ class StudGroupAPI(FastAPI):
         return schema
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, *, ranepa_test_page: PageFactory | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging()
@@ -82,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.registration_store = user_store
         app.state.settings = resolved_settings
         app.state.university_account_cipher = cipher
+        app.state.ranepa_test_page = ranepa_test_page
         app.state.telegram_connection_factory = None
         key = resolved_settings.registration_test_signing_key
         if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled and key is not None:

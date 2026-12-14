@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Protocol, TypeVar
 from uuid import UUID, uuid4
 
+from studgroup_api.adapters.ranepa_registration import PageFactory, check_login
 from studgroup_api.adapters.university_account_crypto import Envelope, EnvelopeCipher
 from studgroup_api.application.registration import RegistrationService
 from studgroup_api.domain.registration import RegistrationCode, RegistrationError
@@ -84,12 +85,13 @@ class UniversityAccountStore(Protocol):
 class UniversityAccountService:
     def __init__(
         self, store: UniversityAccountStore, cipher: EnvelopeCipher,
-        *, environment: str, enabled: bool,
+        *, environment: str, enabled: bool, login_page: PageFactory | None = None,
     ) -> None:
         if environment != "test" or enabled is not True:
             raise AccountError("registration_disabled")
         self._store = store
         self._cipher = cipher
+        self._login_page = login_page
 
     def documents(self, proof: SessionProof) -> tuple[Document, ...]:
         def read(repo: UniversityAccountRepository) -> tuple[Document, ...]:
@@ -135,6 +137,10 @@ class UniversityAccountService:
             return view(state)
 
         revision = next_revision(expected)
+        if self._login_page is not None:
+            if context.institution_id != "ranepa" or context.group_id is None:
+                raise RegistrationError(RegistrationCode.INSTITUTION_NOT_SUPPORTED)
+            check_login(self._login_page, credentials)
         # Crypto outside retryable transaction; no KMS call inside commit callback.
         envelope = self._cipher.seal(credentials, context, revision)
 

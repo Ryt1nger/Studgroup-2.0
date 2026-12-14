@@ -109,6 +109,7 @@ def account_service(request: Request) -> UniversityAccountService:
         raise RegistrationError(RegistrationCode.LK_ENCRYPTION)
     return UniversityAccountService(
         RegistrationAccountStore(service(request)), cipher,
+        login_page=request.app.state.ranepa_test_page,
         environment=settings.environment, enabled=settings.registration_test_enabled,
     )
 
