@@ -29,7 +29,6 @@ test("Telegram SDK initializes and releases browser-visible resources", async ({
   ).toBe(false);
 });
 
-
 test("Telegram desktop: missing viewport reply preserves launch proof", async ({
   page,
 }) => {

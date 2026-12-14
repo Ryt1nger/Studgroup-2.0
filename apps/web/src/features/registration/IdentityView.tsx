@@ -38,9 +38,7 @@ export function IdentityView({
     case "loading":
       return (
         <RegistrationFrame>
-          <RegistrationStatus kind="loading">
-            Загрузка…
-          </RegistrationStatus>
+          <RegistrationStatus kind="loading">Загрузка…</RegistrationStatus>
         </RegistrationFrame>
       );
     case "auth-error":
