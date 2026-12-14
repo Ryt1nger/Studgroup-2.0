@@ -31,6 +31,7 @@ jobs:
     env:
       BACKEND_ROOT: ${{ github.workspace }}
       SG_ENVIRONMENT: test
+      PYTHONDONTWRITEBYTECODE: '1'
       SG_DATABASE_URL: postgresql+psycopg://studgroup@127.0.0.1:55432/studgroup_test
       SG_YDB_ENDPOINT: grpc://127.0.0.1:2136
       SG_YDB_DATABASE: /local
@@ -157,6 +158,7 @@ jobs:
               if curl --noproxy '*' --cacert "$tls/cert.pem" --resolve studgroup.test:8443:127.0.0.1 -fsS https://studgroup.test:8443/api/readyz; then return; fi
               sleep 1
             done
+            docker logs --tail 40 sg-fe-gateway-ci >&2 || true
             return 1
           }
           docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait ydb
@@ -186,7 +188,7 @@ jobs:
           export SG_GATEWAY_FACTORY=native_gateway:create_native_gateway
           start_gateway --mount "type=bind,src=$RUNNER_TEMP/sg-gateway-assets,dst=/app/web,readonly" \
             --mount "type=bind,src=$BACKEND_ROOT/apps/web/tests/registration/native_gateway.py,dst=/app/native_gateway.py,readonly" \
-            -e SG_NATIVE_FIRST -e SG_NATIVE_LATER -e SG_NATIVE_GROUP -e SG_NATIVE_E2E -e PYTHONPATH=/app
+            -e SG_NATIVE_FIRST -e SG_NATIVE_LATER -e SG_NATIVE_GROUP -e SG_NATIVE_E2E -e PYTHONPATH=/app:/app/apps/backend/src
           npx playwright test --config playwright.registration.config.ts --grep "native final"
           cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
           docker rm -f sg-fe-gateway-ci
