@@ -1,8 +1,8 @@
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from studgroup_api.config import Settings
-from studgroup_api.staging_initialize import guard
+from studgroup_api.staging_initialize import configuration_reasons, guard
 from studgroup_api.staging_targets import (
     PG_CA,
     PG_HOST,
@@ -42,3 +42,19 @@ def test_only_approved_staging_pair(monkeypatch):
     ):
         with pytest.raises(RuntimeError, match="target not approved"):
             guard(settings(**overrides))
+
+
+def test_configuration_diagnostics_never_expose_input(monkeypatch):
+    for name in ("SG_YDB_ENDPOINT", "SG_YDB_DATABASE", "SG_YDB_ACCESS_TOKEN", "SG_YDB_CA_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    sentinel = "synthetic-secret-never-log"
+    with pytest.raises(ValidationError) as error:
+        settings(database_url=SecretStr(
+            f"postgresql+psycopg://user:{sentinel}@example.org:5432/postgres?sslmode=require"
+        ))
+    assert configuration_reasons(error.value) == ["SG_DATABASE_URL:sslmode"]
+    with pytest.raises(ValidationError) as error:
+        settings(database_url=SecretStr(sentinel))
+    reasons = configuration_reasons(error.value)
+    assert reasons == ["SG_DATABASE_URL:invalid_dsn"]
+    assert sentinel not in str(reasons)
