@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     ydb_database: str | None = None
     ydb_access_token: SecretStr | None = None
     ydb_ca_file: str | None = None
+    ydb_service_account_key_file: str | None = None
+    database_ca_file: str | None = None
     registration_test_enabled: bool = False
     registration_test_signing_key: SecretStr | None = None
     registration_test_origin: str = "https://testserver"
@@ -53,6 +55,9 @@ class Settings(BaseSettings):
                 raise ValueError("Local/test database must be named studgroup_test")
         elif url.query.get("sslmode") != "verify-full":
             raise ValueError("Staging/production PostgreSQL requires sslmode=verify-full")
+        if self.database_ca_file is not None:
+            if self.environment not in {"staging", "production"} or "sslrootcert" in url.query:
+                raise ValueError("Database CA file requires nonlocal DSN without a duplicate CA option")
         self.validate_ydb()
         if self.registration_test_enabled:
             key = self.registration_test_signing_key
@@ -74,7 +79,8 @@ class Settings(BaseSettings):
 
     def validate_ydb(self) -> None:
         if self.ydb_endpoint is None and self.ydb_database is None:
-            if self.ydb_access_token is not None or self.ydb_ca_file is not None:
+            if (self.ydb_access_token is not None or self.ydb_ca_file is not None
+                    or self.ydb_service_account_key_file is not None):
                 raise ValueError("Incomplete YDB configuration")
             return
         if not self.ydb_endpoint or not self.ydb_database:
@@ -95,11 +101,22 @@ class Settings(BaseSettings):
                 url.scheme != "grpc" or url.hostname not in {"localhost", "127.0.0.1", "::1", "ydb"}
                 or self.ydb_database != "/local"
                 or self.ydb_access_token is not None or self.ydb_ca_file is not None
+                or self.ydb_service_account_key_file is not None
             ):
                 raise ValueError("Local/test YDB must use an isolated anonymous local database")
         elif (
             url.scheme != "grpcs" or self.ydb_database == "/local"
-            or self.ydb_access_token is None or not self.ydb_access_token.get_secret_value()
+            or (bool(self.ydb_access_token and self.ydb_access_token.get_secret_value())
+                == bool(self.ydb_service_account_key_file))
             or url.hostname in {"localhost", "127.0.0.1", "::1", "ydb"}
         ):
             raise ValueError("Nonlocal YDB requires TLS and explicit credentials")
+
+        if self.ydb_service_account_key_file is not None and (
+            self.environment != "staging" or url.hostname != "ydb.serverless.yandexcloud.net"
+            or port != 2135 or not self.ydb_service_account_key_file.startswith("/etc/secrets/")
+            or self.ydb_service_account_key_file.count("/") != 3
+            or not re.fullmatch(r"[A-Za-z0-9_-]+\.json", self.ydb_service_account_key_file.rsplit("/", 1)[-1])
+            or not re.fullmatch(r"/ru-central1/[a-z0-9]+/[a-z0-9]+", self.ydb_database)
+        ):
+            raise ValueError("Service account credentials require the approved staging endpoint and secret file")
