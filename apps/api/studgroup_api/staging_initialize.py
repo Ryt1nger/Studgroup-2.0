@@ -1,11 +1,13 @@
 """Explicit initialization restricted to the two owner-approved staging databases."""
 from pathlib import Path
+from time import monotonic
 
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from studgroup_api.adapters.admin_diagnostics import flush
 from studgroup_api.config import Settings
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.database import Database
@@ -44,8 +46,6 @@ def initialize(settings: Settings) -> None:
     try:
         ydb = YdbStore(settings)
         try:
-            from time import monotonic
-
             ydb.connect(monotonic() + 30.0)
             with pg.engine.connect() as lock:
                 if not lock.execute(text("SELECT pg_try_advisory_lock(:key)"),
@@ -89,6 +89,8 @@ def main() -> None:
     except Exception as exc:
         emit_failure("api.startup_failed", exc)
         raise SystemExit("Staging initialization failed; inspect sanitized events") from None
+    finally:
+        flush()
 
 
 if __name__ == "__main__":

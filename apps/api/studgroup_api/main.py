@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import Scope
 
+from studgroup_api.adapters.admin_diagnostics import flush
 from studgroup_api.adapters.ranepa_registration import PageFactory
 from studgroup_api.adapters.synthetic_telegram_connection import SyntheticTelegram
 from studgroup_api.adapters.university_account_crypto import EnvelopeCipher, SyntheticKeyProvider
@@ -80,6 +81,7 @@ def create_app(
                 raise
         except Exception as exc:
             emit_failure("api.startup_failed", exc)
+            flush()
             raise RuntimeError("API startup failed; see diagnostic event") from None
         app.state.database = database
         app.state.registration_store = user_store
