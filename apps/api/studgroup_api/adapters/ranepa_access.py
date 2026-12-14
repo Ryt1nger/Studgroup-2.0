@@ -143,9 +143,7 @@ async def inspect_cabinet(page: Any) -> CabinetStatus:
         return CabinetStatus.UNAVAILABLE
 
 
-async def login_cabinet(
-    page: Any, login: str, password: str, *, require_submission: bool = False
-) -> CabinetStatus:
+async def login_cabinet(page: Any, login: str, password: str) -> CabinetStatus:
     """One explicit normal form submission on the trusted university origin.
 
     Never submits again automatically. A challenge is returned to the caller
@@ -169,8 +167,6 @@ async def login_cabinet(
                     break
                 await asyncio.sleep(0.5)
                 state = await inspect_cabinet(page)
-            if require_submission and state == CabinetStatus.SESSION_VISIBLE:
-                return CabinetStatus.UNAVAILABLE
             if state != CabinetStatus.LOGIN_REQUIRED:
                 return state
             if not trusted_origin(str(page.url)):

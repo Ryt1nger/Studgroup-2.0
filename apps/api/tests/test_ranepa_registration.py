@@ -24,6 +24,8 @@ from studgroup_api.domain.university_account import (
     ("case", "error"),
     [
         ("ok", None),
+        ("resolved", None),
+        ("unverified", RegistrationCode.LK_UNAVAILABLE),
         ("captcha", RegistrationCode.LK_ACTION),
         ("rejected", RegistrationCode.LK_REJECTED),
         ("redirect", RegistrationCode.LK_UNAVAILABLE),
@@ -45,12 +47,28 @@ def test_step_three(case, error):
     page.goto = goto
     page.title = AsyncMock(return_value="Captcha" if case == "captcha" else "")
     body, password, avatar = MagicMock(), MagicMock(), MagicMock()
-    body.inner_text = AsyncMock(side_effect=[
-        "Логин", "Неверный пароль" if case == "rejected" else "Личный кабинет",
-    ])
-    password.first.is_visible = AsyncMock(side_effect=[case != "existing", False])
+    async def body_text(**kwargs):
+        if case == "captcha":
+            return "Captcha"
+        if case == "existing":
+            return "Личный кабинет"
+        if not submit.await_count:
+            return "Логин"
+        if case == "rejected":
+            return "Неверный пароль"
+        if case in {"resolved", "unverified"} and not page.wait_for_timeout.await_count:
+            return "Captcha"
+        return "Личный кабинет"
+
+    page.content = AsyncMock(return_value="")
+    page.wait_for_timeout = AsyncMock(side_effect=TimeoutError if case == "captcha" else None)
+    body.inner_text = body_text
+    password.count = AsyncMock(side_effect=lambda: int(
+        case not in {"existing", "captcha"} and (not submit.await_count or case == "rejected")
+    ))
+    password.first.is_visible = AsyncMock(return_value=False)
     password.fill = AsyncMock()
-    avatar.first.is_visible = AsyncMock(return_value=True)
+    avatar.first.is_visible = AsyncMock(return_value=case != "unverified")
     page.locator.side_effect = lambda name: {
         "body": body, 'input[type="password"]': password, ".mobile-header__avatar": avatar,
     }[name]
@@ -90,5 +108,5 @@ def test_step_three(case, error):
     else:
         assert service.save(*args).verification_status == "not_verified"
     assert len(closed) == int(case not in {"replay", "consent"})
-    assert submit.await_count == int(case in {"ok", "rejected"})
-    assert repo.apply.call_count == cipher.seal.call_count == int(case == "ok")
+    assert submit.await_count == int(case in {"ok", "rejected", "resolved", "unverified"})
+    assert repo.apply.call_count == cipher.seal.call_count == int(case in {"ok", "resolved"})
