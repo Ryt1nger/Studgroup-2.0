@@ -72,7 +72,7 @@ def create_app(
                 live = TelegramLiveSettings()
                 if not live.test_bot_enabled or live.username().lower() != PILOT_BOT:
                     raise RuntimeError("Dedicated pilot bot unavailable")
-                TelegramBotAPI(live).verify_identity()
+                TelegramBotAPI(live).verify_identity(startup=True)
             lk_keyring = resolved_settings.registration_test_lk_keyring
             cipher = (
                 EnvelopeCipher(SyntheticKeyProvider(

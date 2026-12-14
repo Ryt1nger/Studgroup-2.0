@@ -15,6 +15,7 @@ from studgroup_api.domain.telegram_connection import ConnectionCode, ConnectionE
 HOST = "api.telegram.org"
 METHODS = frozenset({"getMe", "getChatMember"})
 MAX_RESPONSE = 65536
+STARTUP_IDENTITY_TIMEOUT = 8.0
 
 
 def unavailable() -> ConnectionError:
@@ -118,9 +119,13 @@ class TelegramBotAPI:
         self.transport = transport if transport is not None else HttpsBotTransport()
         self._verified = False
 
-    def _request(self, method: str, fields: Mapping[str, int]) -> object:
+    def _request(
+        self, method: str, fields: Mapping[str, int], *, startup_identity: bool = False,
+    ) -> object:
         check_budget()
-        timeout = remaining_seconds()
+        if startup_identity and (method != "getMe" or fields):
+            raise unavailable()
+        timeout = STARTUP_IDENTITY_TIMEOUT if startup_identity else remaining_seconds()
         if timeout <= 0:
             raise unavailable()
         try:
@@ -133,10 +138,10 @@ class TelegramBotAPI:
             raise unavailable()
         return result["result"]
 
-    def verify_identity(self) -> None:
+    def verify_identity(self, *, startup: bool = False) -> None:
         """Explicit startup operation, only after deployment authorization."""
         self._verified = False
-        bot = object_value(self._request("getMe", {}))
+        bot = object_value(self._request("getMe", {}, startup_identity=startup))
         username = bot.get("username")
         if (
             integer(bot.get("id")) != self.config.bot_id()
