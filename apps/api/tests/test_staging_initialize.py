@@ -2,7 +2,7 @@ import pytest
 from pydantic import SecretStr, ValidationError
 
 from studgroup_api.config import Settings
-from studgroup_api.staging_initialize import configuration_reasons, guard
+from studgroup_api.staging_initialize import configuration_reasons, guard, secret_file_status
 from studgroup_api.staging_targets import (
     PG_CA,
     PG_HOST,
@@ -58,3 +58,19 @@ def test_configuration_diagnostics_never_expose_input(monkeypatch):
     reasons = configuration_reasons(error.value)
     assert reasons == ["SG_DATABASE_URL:invalid_dsn"]
     assert sentinel not in str(reasons)
+
+
+def test_secret_file_diagnostics(tmp_path, monkeypatch):
+    path = tmp_path / "secret"
+    assert secret_file_status(path) == "missing"
+    path.mkdir()
+    assert secret_file_status(path) == "not_regular"
+    path.rmdir()
+    path.write_text("synthetic-secret-never-log")
+    assert secret_file_status(path) == "readable"
+
+    def deny(*args, **kwargs):
+        raise PermissionError("synthetic-secret-never-log")
+
+    monkeypatch.setattr(type(path), "open", deny)
+    assert secret_file_status(path) == "permission_denied"

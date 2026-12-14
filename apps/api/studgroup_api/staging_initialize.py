@@ -1,5 +1,6 @@
 """Explicit initialization restricted to the two owner-approved staging databases."""
 from pathlib import Path
+from stat import S_ISREG
 from time import monotonic
 
 from alembic import command
@@ -81,8 +82,31 @@ def guard(settings: Settings) -> None:
         raise RuntimeError("Staging schema initialization target not approved")
 
 
+def secret_file_status(path: Path) -> str:
+    # Metadata only: never read or log secret content or raw OSError messages.
+    try:
+        if not S_ISREG(path.stat().st_mode):
+            return "not_regular"
+        with path.open("rb"):
+            pass
+    except FileNotFoundError:
+        return "missing"
+    except PermissionError:
+        return "permission_denied"
+    except OSError:
+        return "unavailable"
+    return "readable"
+
+
 def initialize(settings: Settings) -> None:
     guard(settings)
+    unavailable = False
+    for name, path in (("SG_DATABASE_CA_FILE", PG_CA), ("SG_YDB_SERVICE_ACCOUNT_KEY_FILE", YDB_KEY)):
+        result = secret_file_status(Path(path))
+        emit_event("staging.secret_file_checked", error_site=f"{name}:{result}")
+        unavailable |= result != "readable"
+    if unavailable:
+        raise RuntimeError("Required staging secret files unavailable")
     # Verify both credentials before changing either database. No migration
     # targets are inferred from service names, environment defaults or old data.
     pg = Database(settings)
