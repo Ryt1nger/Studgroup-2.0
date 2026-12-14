@@ -89,8 +89,7 @@ export function startTelegram(
       initialized = true;
       initData.restore();
       proofRestored = !!initData.raw();
-      if (!proofRestored || !purgeSdkLaunchCache())
-        throw new Error("Launch proof unavailable");
+      if (!proofRestored) throw new Error("Launch proof unavailable");
 
       // Presentation capabilities are not authentication requirements.
       // Desktop clients may omit viewport/safe-area replies. Keep the
@@ -113,6 +112,8 @@ export function startTelegram(
         // Browser viewport binding remains active.
       }
       if (disposed) return "degraded";
+      // SDK presentation mounting may retrieve the cached launch parameters.
+      // Remove them immediately after this bounded initialization, as before.
       if (!purgeSdkLaunchCache()) throw new Error("Launch cache unavailable");
       return "ready";
     } catch {
