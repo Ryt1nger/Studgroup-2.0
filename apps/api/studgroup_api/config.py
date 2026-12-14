@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     ydb_ca_file: str | None = None
     ydb_service_account_key_file: str | None = None
     database_ca_file: str | None = None
+    staging_initialize_schema: bool = False
     registration_test_enabled: bool = False
     registration_test_signing_key: SecretStr | None = None
     registration_test_origin: str = "https://testserver"
@@ -58,6 +59,8 @@ class Settings(BaseSettings):
         if self.database_ca_file is not None:
             if self.environment not in {"staging", "production"} or "sslrootcert" in url.query:
                 raise ValueError("Database CA file requires nonlocal DSN without a duplicate CA option")
+        if self.staging_initialize_schema and self.environment != "staging":
+            raise ValueError("Schema initialization is staging-only")
         self.validate_ydb()
         if self.registration_test_enabled:
             key = self.registration_test_signing_key
@@ -106,8 +109,9 @@ class Settings(BaseSettings):
                 raise ValueError("Local/test YDB must use an isolated anonymous local database")
         elif (
             url.scheme != "grpcs" or self.ydb_database == "/local"
-            or (bool(self.ydb_access_token and self.ydb_access_token.get_secret_value())
-                == bool(self.ydb_service_account_key_file))
+            or (self.ydb_access_token is not None and not self.ydb_access_token.get_secret_value())
+            or (self.ydb_service_account_key_file is not None and not self.ydb_service_account_key_file)
+            or ((self.ydb_access_token is None) == (self.ydb_service_account_key_file is None))
             or url.hostname in {"localhost", "127.0.0.1", "::1", "ydb"}
         ):
             raise ValueError("Nonlocal YDB requires TLS and explicit credentials")

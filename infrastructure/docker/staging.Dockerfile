@@ -23,4 +23,4 @@ COPY --from=web /build/apps/web/dist /app/web
 USER appuser
 RUN python -c "from pathlib import Path; from studgroup import ranepa_browser, ranepa_ui; from studgroup_api.adapters import ranepa_registration; from studgroup_worker import main; assert all(Path(m.__file__).resolve().parent == Path('/app/apps/backend/src/studgroup') for m in (ranepa_browser, ranepa_ui))"
 EXPOSE 10000
-CMD ["sh", "-c", "exec uvicorn staging_gateway:create_gateway --factory --host 0.0.0.0 --port ${PORT:-10000} --no-access-log"]
+CMD ["sh", "-c", "if [ \"$SG_STAGING_INITIALIZE_SCHEMA\" = true ]; then python -m studgroup_api.staging_initialize || exit 1; fi; exec uvicorn staging_gateway:create_gateway --factory --host 0.0.0.0 --port ${PORT:-10000} --no-access-log"]
