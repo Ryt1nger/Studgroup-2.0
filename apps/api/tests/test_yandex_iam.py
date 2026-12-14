@@ -23,7 +23,8 @@ def test_exchange_signature_cache_and_expiry(monkeypatch, tmp_path):
 
     def fake_exchange(jwt):
         head, body, signature = jwt.split(".")
-        decode = lambda value: base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+        def decode(value):
+            return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
         assert json.loads(decode(head))["alg"] == "PS256"
         assert json.loads(decode(body))["aud"] == yandex_iam.AUDIENCE
         key.public_key().verify(decode(signature), (head + "." + body).encode(),

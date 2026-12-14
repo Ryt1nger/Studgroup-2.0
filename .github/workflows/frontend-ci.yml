@@ -49,6 +49,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: node scripts/check-production.mjs dist
+      - name: Compile closed identity pilot separately
+        run: npx vite build --mode registration-pilot --outDir "$RUNNER_TEMP/sg-pilot-dist"
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:integration -- --grep "Telegram SDK"
       - run: npm run test:e2e

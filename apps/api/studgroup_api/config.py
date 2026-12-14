@@ -8,7 +8,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 from studgroup_api.adapters.university_account_crypto import validate_test_keyring
-from studgroup_api.staging_targets import PG_CA, YDB_DATABASE, YDB_ENDPOINT, YDB_KEY, approved_postgres
+from studgroup_api.staging_targets import (
+    PG_CA,
+    YDB_DATABASE,
+    YDB_ENDPOINT,
+    YDB_KEY,
+    approved_postgres,
+)
 
 
 class Settings(BaseSettings):

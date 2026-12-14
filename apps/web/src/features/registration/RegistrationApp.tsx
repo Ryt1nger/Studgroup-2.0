@@ -127,7 +127,9 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           }
         >
           <div className="reg-heading">
-            <h1>{pilotOnly() ? "Закрытое тестирование" : "Тестовая регистрация"}</h1>
+            <h1>
+              {pilotOnly() ? "Закрытое тестирование" : "Тестовая регистрация"}
+            </h1>
             {pilotOnly() ? (
               <p>
                 Разрешаю сохранить мой Telegram ID, имя и код группы в отдельной
