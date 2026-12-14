@@ -6,6 +6,7 @@ from contextlib import AbstractAsyncContextManager
 from typing import Any
 
 from studgroup.ranepa_browser import _open, wait_for_captcha_resolution
+
 from studgroup_api.adapters.ranepa_access import CabinetStatus, inspect_cabinet, trusted_origin
 from studgroup_api.domain.registration import RegistrationCode, RegistrationError
 from studgroup_api.domain.university_account import Credentials

@@ -12,7 +12,14 @@ from studgroup_api.domain.registration import (
     RegistrationCode,
     RegistrationError,
 )
-from studgroup_api.staging_targets import PG_CA, PG_HOST, PROJECT, YDB_DATABASE, YDB_ENDPOINT, YDB_KEY
+from studgroup_api.staging_targets import (
+    PG_CA,
+    PG_HOST,
+    PROJECT,
+    YDB_DATABASE,
+    YDB_ENDPOINT,
+    YDB_KEY,
+)
 
 
 def approved(**changes):
