@@ -4,6 +4,7 @@ on:
     branches: [main, docs/architecture-baseline, chore/integration-registration-ydb, backend/agent-06-telegram-integration]
     paths:
       - 'apps/api/**'
+      - 'apps/backend/src/studgroup/**'
       - 'docs/BACKEND_FOUNDATION.md'
       - 'apps/worker/**'
       - 'packages/contracts/**'

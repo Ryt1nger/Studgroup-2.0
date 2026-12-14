@@ -4,6 +4,7 @@ on:
     paths:
       - 'apps/web/**'
       - 'apps/api/**'
+      - 'apps/backend/src/studgroup/**'
       - 'apps/worker/**'
       - 'packages/contracts/**'
       - 'infrastructure/**'
@@ -13,6 +14,7 @@ on:
     paths:
       - 'apps/web/**'
       - 'apps/api/**'
+      - 'apps/backend/src/studgroup/**'
       - 'apps/worker/**'
       - 'packages/contracts/**'
       - 'infrastructure/**'
