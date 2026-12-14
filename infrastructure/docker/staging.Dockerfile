@@ -19,7 +19,9 @@ RUN python -m pip install --no-cache-dir --no-deps -r /app/apps/api/requirements
     && python -m pip install --no-cache-dir --no-build-isolation --no-deps /app/apps/api /app/apps/worker \
     && python -m pip check \
     && python /app/apps/api/check_lock.py \
-    && useradd --uid 10001 --create-home appuser
+    && useradd --uid 10001 --create-home appuser \
+    && (getent group 1000 >/dev/null || groupadd --gid 1000 rendersecrets) \
+    && usermod -a -G 1000 appuser
 COPY infrastructure/render/staging_gateway.py /app/staging_gateway.py
 COPY --from=web /build/apps/web/dist /app/web
 USER appuser
