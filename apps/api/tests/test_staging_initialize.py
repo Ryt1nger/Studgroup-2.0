@@ -2,14 +2,14 @@ import pytest
 from pydantic import SecretStr
 
 from studgroup_api.config import Settings
-from studgroup_api.staging_initialize import (
+from studgroup_api.staging_initialize import guard
+from studgroup_api.staging_targets import (
     PG_CA,
     PG_HOST,
     PROJECT,
     YDB_DATABASE,
     YDB_ENDPOINT,
     YDB_KEY,
-    guard,
 )
 
 

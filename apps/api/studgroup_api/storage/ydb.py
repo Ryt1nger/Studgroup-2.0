@@ -12,6 +12,7 @@ import ydb
 from studgroup_api.adapters.yandex_iam import ServiceAccountCredentials
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
+from studgroup_api.domain.registration import PILOT_CONSENT_VERSION, TEST_CONSENT_VERSION
 from studgroup_api.domain.registration_store import RegistrationRepository
 from studgroup_api.observability import emit_event
 from studgroup_api.storage.ydb_repository import KeyConflict, YdbRepository
@@ -43,6 +44,7 @@ def request_settings(deadline: float) -> Any:
 class YdbStore:
     def __init__(self, settings: Settings) -> None:
         self.database = settings.ydb_database
+        self.consent_version = PILOT_CONSENT_VERSION if settings.staging_identity_enabled else TEST_CONSENT_VERSION
         self.driver: Any = None
         self.pool: Any = None
         if not settings.ydb_endpoint or not settings.ydb_database:
@@ -94,7 +96,7 @@ class YdbStore:
             tx = session.transaction(ydb.QuerySerializableReadWrite())  # type: ignore[no-untyped-call]
             try:
                 tx.begin(settings=request_settings(deadline))
-                result = callback(YdbRepository(tx, lambda: request_settings(deadline)))
+                result = callback(YdbRepository(tx, lambda: request_settings(deadline), self.consent_version))
                 self.commit(tx, deadline)
             except BaseException:
                 # Best effort bounded rollback; failure to roll back is not a

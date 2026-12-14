@@ -39,6 +39,7 @@ class RegistrationError(Exception):
 
 
 TEST_CONSENT_VERSION = "identity-profile-test-v1"
+PILOT_CONSENT_VERSION = "identity-profile-pilot-v1"
 PROOF_MAX_AGE_SECONDS = 300
 PROOF_FUTURE_TOLERANCE_SECONDS = 30
 SESSION_LIFETIME_SECONDS = 86400

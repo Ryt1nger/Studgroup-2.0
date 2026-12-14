@@ -20,11 +20,14 @@ import {
   TextAction,
 } from "./ui/RegistrationUi";
 
-// Real-user processing is NOT approved. This gate is compiled out of production
-// and cannot be enabled through query parameters or browser storage.
+// The two test builds are distinct. The real identity pilot cannot accept
+// LK credentials; both modes are compiled out of the production build.
 const syntheticOnly = () =>
   import.meta.env.MODE === "registration-test" &&
   window.location.origin === "https://studgroup.test:8443";
+const pilotOnly = () =>
+  import.meta.env.MODE === "registration-pilot" &&
+  window.location.origin === "https://studgroup-2-staging.onrender.com";
 
 export function RegistrationApp({ platform }: { platform: Platform }) {
   const [snapshot, setSnapshot] = useState<{
@@ -41,7 +44,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     const setView = (next: RegistrationView) => {
       if (alive) setSnapshot({ owner: platform, view: next });
     };
-    if (!syntheticOnly()) {
+    if (!syntheticOnly() && !pilotOnly()) {
       setView({
         kind: "auth-error",
         message: "Регистрация пока недоступна.",
@@ -56,6 +59,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       {
         academic: createAcademicIntegration(client),
         client,
+        pilot: pilotOnly(),
       },
     );
     controller.current = instance;
@@ -103,7 +107,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           footer={
             <PrimaryAction
               onClick={() => {
-                if (!syntheticOnly()) return;
+                if (!syntheticOnly() && !pilotOnly()) return;
                 const proof = platform.getLaunchProof();
                 if (proof) void controller.current?.authenticate(proof);
                 else
@@ -118,16 +122,24 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
                   });
               }}
             >
-              Согласен на тест
+              {pilotOnly() ? "Согласен на закрытый тест" : "Согласен на тест"}
             </PrimaryAction>
           }
         >
           <div className="reg-heading">
-            <h1>Тестовая регистрация</h1>
-            <p>
-              Используются только синтетические данные. Не вводите реальные
-              персональные данные.
-            </p>
+            <h1>{pilotOnly() ? "Закрытое тестирование" : "Тестовая регистрация"}</h1>
+            {pilotOnly() ? (
+              <p>
+                Разрешаю сохранить мой Telegram ID, имя и код группы в отдельной
+                тестовой среде StudGroup для проверки входа и восстановления
+                регистрации. Реквизиты ЛК на этом этапе не запрашиваются.
+              </p>
+            ) : (
+              <p>
+                Используются только синтетические данные. Не вводите реальные
+                персональные данные.
+              </p>
+            )}
           </div>
         </RegistrationFrame>
       );
@@ -149,6 +161,22 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           onContinueSaved={retry}
           onFeedback={feedback}
         />
+      );
+      break;
+    case "pilot-lk-pending":
+      screen = (
+        <RegistrationFrame
+          footer={<PrimaryAction onClick={logout}>Выйти</PrimaryAction>}
+        >
+          <div className="reg-heading">
+            <h1>Группа сохранена</h1>
+            <p>
+              Вход через Telegram и выбор группы подтверждены сервером.
+              Подключение ЛК пока закрыто. Регистрация не завершена.
+            </p>
+          </div>
+          <TextAction onClick={retry}>Проверить состояние</TextAction>
+        </RegistrationFrame>
       );
       break;
     case "account":

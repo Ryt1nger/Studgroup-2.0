@@ -57,7 +57,8 @@ export type RegistrationView =
       issue?: AcademicIssue;
     }
   | { kind: "completion"; state: CompletionState; busy?: boolean }
-  | { kind: "home" };
+  | { kind: "home" }
+  | { kind: "pilot-lk-pending" };
 
 // This is the single session/controller owner. All feature adapters are
 // scoped operations. The durable server state and current admission decision
@@ -68,7 +69,12 @@ export function createRegistrationController(
   {
     academic,
     client,
-  }: { academic: Academic; client: ReturnType<typeof createApiClient> },
+    pilot = false,
+  }: {
+    academic: Academic;
+    client: ReturnType<typeof createApiClient>;
+    pilot?: boolean;
+  },
 ) {
   let confirmed: RegistrationState | undefined;
   let active: AbortController | undefined;
@@ -312,6 +318,19 @@ export function createRegistrationController(
       return;
     }
     groupDraft = "";
+    if (pilot) {
+      if (
+        state.next_step !== "university_account" ||
+        state.registration_complete ||
+        state.access_scope !== "registration"
+      ) {
+        reset("Недопустимое состояние закрытого пилота.");
+        return;
+      }
+      active = undefined;
+      emit({ kind: "pilot-lk-pending" });
+      return;
+    }
     if (
       accountOperation ||
       state.next_step === "university_account" ||
@@ -431,7 +450,9 @@ export function createRegistrationController(
             init_data: proof,
             test_consent: {
               accepted: true,
-              version: "identity-profile-test-v1",
+              version: pilot
+                ? "identity-profile-pilot-v1"
+                : "identity-profile-test-v1",
             },
           },
           request.signal,

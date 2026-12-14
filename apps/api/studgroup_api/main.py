@@ -14,6 +14,8 @@ from starlette.types import Scope
 from studgroup_api.adapters.admin_diagnostics import flush
 from studgroup_api.adapters.ranepa_registration import PageFactory
 from studgroup_api.adapters.synthetic_telegram_connection import SyntheticTelegram
+from studgroup_api.adapters.telegram_bot_api import TelegramBotAPI
+from studgroup_api.adapters.telegram_live_config import TelegramLiveSettings
 from studgroup_api.adapters.university_account_crypto import EnvelopeCipher, SyntheticKeyProvider
 from studgroup_api.api.academic_group import router as academic_group_router
 from studgroup_api.api.bootstrap import router as bootstrap_router
@@ -31,6 +33,7 @@ from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import RegistrationError
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
+from studgroup_api.staging_targets import PILOT_BOT
 from studgroup_api.storage.database import Database
 from studgroup_api.storage.telegram_connection_pg import PostgresTelegramGroups
 from studgroup_api.storage.ydb import YdbStore
@@ -64,6 +67,12 @@ def create_app(
         configure_logging()
         try:
             resolved_settings = settings if settings is not None else Settings()
+            live = None
+            if resolved_settings.staging_identity_enabled:
+                live = TelegramLiveSettings()
+                if not live.test_bot_enabled or live.username().lower() != PILOT_BOT:
+                    raise RuntimeError("Dedicated pilot bot unavailable")
+                TelegramBotAPI(live).verify_identity()
             lk_keyring = resolved_settings.registration_test_lk_keyring
             cipher = (
                 EnvelopeCipher(SyntheticKeyProvider(
@@ -88,6 +97,7 @@ def create_app(
         app.state.settings = resolved_settings
         app.state.university_account_cipher = cipher
         app.state.ranepa_test_page = ranepa_test_page
+        app.state.pilot_telegram_config = live
         app.state.telegram_connection_factory = None
         key = resolved_settings.registration_test_signing_key
         if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled and key is not None:

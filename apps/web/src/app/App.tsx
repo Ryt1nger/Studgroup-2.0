@@ -85,7 +85,8 @@ function ConfiguredApp({ platform }: { platform: Platform }) {
           <Route
             index
             element={
-              import.meta.env.MODE === "registration-test" ? (
+              import.meta.env.MODE === "registration-test" ||
+              import.meta.env.MODE === "registration-pilot" ? (
                 <RegistrationApp platform={platform} />
               ) : (
                 <RegistrationFrame>

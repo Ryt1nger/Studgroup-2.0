@@ -10,15 +10,16 @@ from sqlalchemy.engine import make_url
 from studgroup_api.adapters.admin_diagnostics import flush
 from studgroup_api.config import Settings
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
+from studgroup_api.staging_targets import (
+    PG_CA,
+    YDB_DATABASE,
+    YDB_ENDPOINT,
+    YDB_KEY,
+    approved_postgres,
+)
 from studgroup_api.storage.database import Database
 from studgroup_api.storage.ydb import YdbStore
 
-PROJECT = "zxttqitwlcuezkjjooyi"
-PG_HOST = "aws-0-eu-central-1.pooler.supabase.com"
-YDB_ENDPOINT = "grpcs://ydb.serverless.yandexcloud.net:2135"
-YDB_DATABASE = "/ru-central1/b1g2j5aq3pottf0mtttp/etnk9km1h33j15087bv1"
-YDB_KEY = "/etc/secrets/ydb-key.json"
-PG_CA = "/etc/secrets/supabase-ca.crt"
 ALEMBIC_LOCK = 513258210
 
 
@@ -26,10 +27,8 @@ def guard(settings: Settings) -> None:
     url = make_url(settings.database_url.get_secret_value())
     if (
         settings.environment != "staging" or not settings.staging_initialize_schema
-        or settings.registration_test_enabled
-        or url.host != PG_HOST or url.port != 5432
-        or url.username != "postgres." + PROJECT or url.database != "postgres"
-        or not url.password or url.query.get("sslmode") != "verify-full"
+        or settings.registration_test_enabled or settings.staging_identity_enabled
+        or not approved_postgres(url)
         or settings.database_ca_file != PG_CA
         or settings.ydb_endpoint != YDB_ENDPOINT or settings.ydb_database != YDB_DATABASE
         or settings.ydb_service_account_key_file != YDB_KEY

@@ -8,6 +8,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 from studgroup_api.adapters.university_account_crypto import validate_test_keyring
+from studgroup_api.staging_targets import PG_CA, YDB_DATABASE, YDB_ENDPOINT, YDB_KEY, approved_postgres
 
 
 class Settings(BaseSettings):
@@ -27,6 +28,8 @@ class Settings(BaseSettings):
     ydb_service_account_key_file: str | None = None
     database_ca_file: str | None = None
     staging_initialize_schema: bool = False
+    staging_identity_enabled: bool = False
+    staging_allowed_telegram_ids: str = ""
     registration_test_enabled: bool = False
     registration_test_signing_key: SecretStr | None = None
     registration_test_origin: str = "https://testserver"
@@ -62,6 +65,18 @@ class Settings(BaseSettings):
         if self.staging_initialize_schema and self.environment != "staging":
             raise ValueError("Schema initialization is staging-only")
         self.validate_ydb()
+        if self.staging_identity_enabled:
+            if (
+                self.environment != "staging" or self.staging_initialize_schema
+                or self.registration_test_enabled or not approved_postgres(url)
+                or self.database_ca_file != PG_CA or self.ydb_endpoint != YDB_ENDPOINT
+                or self.ydb_database != YDB_DATABASE or self.ydb_service_account_key_file != YDB_KEY
+                or self.ydb_access_token is not None
+            ):
+                raise ValueError("Closed pilot requires the approved staging databases")
+            self.pilot_telegram_ids()
+        elif self.staging_allowed_telegram_ids:
+            raise ValueError("Pilot allowlist requires an explicitly enabled closed pilot")
         if self.registration_test_enabled:
             key = self.registration_test_signing_key
             if (
@@ -79,6 +94,17 @@ class Settings(BaseSettings):
                 raise ValueError("Synthetic LK keyring requires enabled test registration")
             validate_test_keyring(self.registration_test_lk_keyring.get_secret_value())
         return self
+
+    def pilot_telegram_ids(self) -> frozenset[int]:
+        raw = self.staging_allowed_telegram_ids.split(",")
+        if not 1 <= len(raw) <= 8 or any(
+            not re.fullmatch(r"[1-9][0-9]{0,15}", value) for value in raw
+        ):
+            raise ValueError("Closed pilot needs explicit Telegram IDs")
+        ids = frozenset(int(value) for value in raw)
+        if len(ids) != len(raw) or any(value >= (1 << 52) for value in ids):
+            raise ValueError("Invalid closed pilot allowlist")
+        return ids
 
     def validate_ydb(self) -> None:
         if self.ydb_endpoint is None and self.ydb_database is None:

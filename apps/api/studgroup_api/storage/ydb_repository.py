@@ -12,6 +12,7 @@ from studgroup_api.domain.academic_group import normalize_group_code, valid_inst
 from studgroup_api.domain.bootstrap import PersonalTask
 from studgroup_api.domain.registration import (
     MAX_TELEGRAM_ID,
+    PILOT_CONSENT_VERSION,
     TEST_CONSENT_VERSION,
     AcademicGroup,
     AcademicGroupSelection,
@@ -87,9 +88,15 @@ def telegram_id(value: object) -> int:
 
 
 class YdbRepository:
-    def __init__(self, tx: Any, request_settings: Callable[[], Any]) -> None:
+    def __init__(
+        self, tx: Any, request_settings: Callable[[], Any],
+        consent_version: str = TEST_CONSENT_VERSION,
+    ) -> None:
+        if consent_version not in {TEST_CONSENT_VERSION, PILOT_CONSENT_VERSION}:
+            raise broken()
         self.tx = tx
         self.request_settings = request_settings
+        self.consent_version = consent_version
 
     def rows(self, statement: str, params: dict[str, tuple[Any, Any]] | None = None) -> list[Row]:
         with self.tx.execute(statement, parameters=params, settings=self.request_settings()) as results:
@@ -184,7 +191,7 @@ class YdbRepository:
             timestamp(row["created_at"])
             timestamp(row["updated_at"])
         timestamp(progress["test_consent_at"])
-        if progress["test_consent_version"] != TEST_CONSENT_VERSION:
+        if progress["test_consent_version"] != self.consent_version:
             raise broken()
         name = user["display_name"]
         step = progress["next_step"]
@@ -313,6 +320,10 @@ class YdbRepository:
             raise broken()
         return auth
 
+    def identity_telegram_id(self, user_id: UUID) -> int:
+        user, _ = self.identity(user_id)
+        return telegram_id(user["telegram_user_id"])
+
     def get_or_create_identity(self, external_id: int, now: datetime) -> UUID:
         external_id = telegram_id(external_id)
         existing = self.one("telegram_accounts", external_id)
@@ -332,7 +343,7 @@ class YdbRepository:
         })
         self.insert("registration_sessions", {
             "user_id": str(user_id), "next_step": RegistrationStep.DISPLAY_NAME.value,
-            "test_consent_version": TEST_CONSENT_VERSION, "test_consent_at": now,
+            "test_consent_version": self.consent_version, "test_consent_at": now,
             "created_at": now, "updated_at": now,
         })
         return user_id

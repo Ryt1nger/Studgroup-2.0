@@ -12,12 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import ClientDisconnect
 from starlette.types import Message
 
+from studgroup_api.adapters.telegram_live_config import TelegramLiveSettings
 from studgroup_api.api.errors import error_response
 from studgroup_api.api.schemas import ErrorResponse, HealthResponse
 from studgroup_api.application.registration import RegistrationService
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import (
+    PILOT_CONSENT_VERSION,
     SESSION_LIFETIME_SECONDS,
     RegistrationCode,
     RegistrationError,
@@ -25,9 +27,12 @@ from studgroup_api.domain.registration import (
     RegistrationStep,
 )
 from studgroup_api.domain.registration_store import RegistrationStore
+from studgroup_api.staging_targets import PILOT_ORIGIN
 
 COOKIE = "__Host-sg_registration"
 CONTEXT_HEADER = "X-Registration-Session-ID"
+PILOT_PATHS = frozenset({"/auth/telegram", "/registration/state", "/registration/profile",
+                         "/auth/session", "/registration/institutions", "/registration/academic-group"})
 BODY_LIMIT = 32768
 REGISTRATION_PATHS = frozenset({
     "/auth/telegram", "/registration/state", "/registration/profile", "/auth/session",
@@ -125,6 +130,10 @@ def dto(state: RegistrationState) -> RegistrationStateResponse:
 def projected_dto(
     request: Request, state: RegistrationState, token: str | None = None,
 ) -> RegistrationStateResponse:
+    if cast(Settings, request.app.state.settings).staging_identity_enabled:
+        if state.registration_complete or state.preparation_receipt or state.access_scope != "registration":
+            raise RegistrationError(RegistrationCode.DISABLED)
+        return dto(state)
     # Incomplete legacy steps need no cross-store read. Completed users and
     # successful personal preparation need a fresh server authorization check.
     if state.registration_complete or state.preparation_receipt:
@@ -143,6 +152,11 @@ def projected_dto(
 
 def gate(request: Request) -> Settings:
     settings = cast(Settings, request.app.state.settings)
+    if settings.environment == "staging" and settings.staging_identity_enabled:
+        path = getattr(request.scope.get("route"), "path", None)
+        if path not in PILOT_PATHS or getattr(request.app.state, "pilot_telegram_config", None) is None:
+            raise RegistrationError(RegistrationCode.DISABLED)
+        return settings
     if (
         settings.environment != "test"
         or not settings.registration_test_enabled
@@ -167,9 +181,9 @@ class RegistrationRoute(APIRoute):
 
         async def handler(request: Request) -> Response:
             settings = gate(request)
-            if f"{request.url.scheme}://{request.url.netloc}" != settings.registration_test_origin or (
-                request.method != "GET"
-                and request.headers.getlist("origin") != [settings.registration_test_origin]
+            origin = PILOT_ORIGIN if settings.staging_identity_enabled else settings.registration_test_origin
+            if f"{request.url.scheme}://{request.url.netloc}" != origin or (
+                request.method != "GET" and request.headers.getlist("origin") != [origin]
             ):
                 raise RegistrationError(RegistrationCode.ORIGIN_NOT_ALLOWED)
             if request.url.query:
@@ -218,6 +232,12 @@ class RegistrationRoute(APIRoute):
 
 def service(request: Request) -> RegistrationService:
     settings = gate(request)
+    if settings.staging_identity_enabled:
+        live = cast(TelegramLiveSettings, request.app.state.pilot_telegram_config)
+        return RegistrationService(
+            cast(RegistrationStore, request.app.state.registration_store), live.token(),
+            consent_version=PILOT_CONSENT_VERSION, allowed_ids=settings.pilot_telegram_ids(),
+        )
     key = settings.registration_test_signing_key
     if key is None:
         raise RegistrationError(RegistrationCode.DISABLED)

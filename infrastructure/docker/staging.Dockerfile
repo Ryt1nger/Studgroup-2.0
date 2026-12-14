@@ -4,7 +4,9 @@ COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
 COPY apps/web/ ./
 COPY packages/contracts/openapi.json /build/packages/contracts/openapi.json
-RUN npm run contracts:check && npm run build
+ARG SG_WEB_BUILD_MODE=production
+RUN case "$SG_WEB_BUILD_MODE" in production|registration-pilot) ;; *) exit 1 ;; esac \
+    && npm run contracts:check && npm run build -- --mode "$SG_WEB_BUILD_MODE"
 
 FROM python:3.12.10-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
