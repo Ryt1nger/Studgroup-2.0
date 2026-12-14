@@ -34,6 +34,7 @@ async function launch(page: Page, raw: string) {
   const consent = page.getByRole("button", { name: "Согласен на тест" });
   try {
     await expect(consent).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator("canvas")).toHaveCount(0);
   } catch {
     // Report only static boot diagnostics, not raw launch proof or credentials.
     const diagnostics = {

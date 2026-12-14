@@ -29,13 +29,15 @@ const pilotOnly = () =>
   import.meta.env.MODE === "registration-pilot" &&
   window.location.origin === "https://studgroup-2-staging.onrender.com";
 
+type AppView = RegistrationView | { kind: "launching" };
+
 export function RegistrationApp({ platform }: { platform: Platform }) {
   const [snapshot, setSnapshot] = useState<{
     owner: Platform;
-    view: RegistrationView;
-  }>({ owner: platform, view: { kind: "loading" } });
-  const view: RegistrationView =
-    snapshot.owner === platform ? snapshot.view : { kind: "loading" };
+    view: AppView;
+  }>({ owner: platform, view: { kind: "launching" } });
+  const view: AppView =
+    snapshot.owner === platform ? snapshot.view : { kind: "launching" };
   const controller = useRef<ReturnType<
     typeof createRegistrationController
   > | null>(null);
@@ -66,11 +68,14 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     void platform.ready.then((ready) => {
       if (!alive) return;
       setView(
-        ready === "ready" && platform.kind === "telegram"
+        ready === "ready" &&
+          platform.kind === "telegram" &&
+          platform.getLaunchProof()
           ? { kind: "consent" }
           : {
               kind: "auth-error",
-              message: "Откройте приложение в Telegram.",
+              message:
+                "Не удалось получить данные запуска Telegram. Закройте приложение и откройте его заново.",
               retryable: false,
             },
       );
@@ -101,6 +106,15 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
   const feedback = () => platform.hapticFeedback?.();
   let screen;
   switch (view.kind) {
+    case "launching":
+      screen = (
+        <RegistrationFrame>
+          <span className="reg-sr-only" role="status">
+            Подключение к Telegram…
+          </span>
+        </RegistrationFrame>
+      );
+      break;
     case "consent":
       screen = (
         <RegistrationFrame
@@ -258,7 +272,9 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       composed
       intro
       stepKey={view.kind === "completion" ? view.state.kind : view.kind}
-      phase={view.kind === "loading" ? "idle" : "enter"}
+      phase={
+        view.kind === "launching" || view.kind === "loading" ? "idle" : "enter"
+      }
       interrupted={view.kind === "auth-error"}
     >
       {screen}

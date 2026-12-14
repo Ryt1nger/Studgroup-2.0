@@ -88,15 +88,31 @@ export function startTelegram(
       cleanup = init();
       initialized = true;
       initData.restore();
-      proofRestored = true;
-      themeParams.mount();
-      unbindTheme = themeParams.bindCssVars();
-      miniApp.ready();
-      await viewport.mount({ timeout: 2000 });
-      if (disposed) {
-        return "degraded";
+      proofRestored = !!initData.raw();
+      if (!proofRestored || !purgeSdkLaunchCache())
+        throw new Error("Launch proof unavailable");
+
+      // Presentation capabilities are not authentication requirements.
+      // Desktop clients may omit viewport/safe-area replies. Keep the
+      // existing browser viewport fallback without discarding signed proof.
+      try {
+        themeParams.mount();
+        unbindTheme = themeParams.bindCssVars();
+      } catch {
+        // Use the application's own theme defaults.
       }
-      unbindViewport = viewport.bindCssVars();
+      try {
+        miniApp.ready();
+      } catch {
+        // Older hosts may not support this presentation event.
+      }
+      try {
+        await viewport.mount({ timeout: 2000 });
+        if (!disposed) unbindViewport = viewport.bindCssVars();
+      } catch {
+        // Browser viewport binding remains active.
+      }
+      if (disposed) return "degraded";
       if (!purgeSdkLaunchCache()) throw new Error("Launch cache unavailable");
       return "ready";
     } catch {

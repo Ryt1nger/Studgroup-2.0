@@ -87,20 +87,43 @@ describe("Telegram host adapter", () => {
     expect(sdk.haptic).toHaveBeenCalledTimes(2);
   });
 
-  it("reports a failed viewport mount instead of pretending success", async () => {
+  it("keeps signed proof when optional desktop viewport events time out", async () => {
     sdk.viewportMount.mockRejectedValue(new Error("Timeout"));
     const cleanup = vi.fn();
     const unbindTheme = vi.fn();
     sdk.init.mockReturnValue(cleanup);
     sdk.themeBind.mockReturnValue(unbindTheme);
     const platform = startTelegram(vi.fn());
-    await expect(platform?.ready).resolves.toBe("degraded");
+    await expect(platform?.ready).resolves.toBe("ready");
     expect(sdk.viewportBind).not.toHaveBeenCalled();
+    expect(platform?.getLaunchProof()).toBe("synthetic-launch-proof");
+    expect(cleanup).not.toHaveBeenCalled();
+    platform?.dispose();
     expect(platform?.getLaunchProof()).toBeUndefined();
     expect(cleanup).toHaveBeenCalledOnce();
     expect(unbindTheme).toHaveBeenCalledOnce();
+  });
+
+  it("never treats missing proof as a ready host", async () => {
+    sdk.raw.mockReturnValue(undefined);
+    const platform = startTelegram(vi.fn());
+    await expect(platform?.ready).resolves.toBe("degraded");
+    expect(platform?.getLaunchProof()).toBeUndefined();
+    expect(sdk.viewportMount).not.toHaveBeenCalled();
     platform?.dispose();
-    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("keeps proof when optional theme setup or ready event fails", async () => {
+    sdk.themeMount.mockImplementation(() => {
+      throw new Error("Unsupported theme");
+    });
+    sdk.ready.mockImplementation(() => {
+      throw new Error("Unsupported ready event");
+    });
+    const platform = startTelegram(vi.fn());
+    await expect(platform?.ready).resolves.toBe("ready");
+    expect(platform?.getLaunchProof()).toBe("synthetic-launch-proof");
+    platform?.dispose();
   });
 
   it("does not bind a viewport that resolves after disposal", async () => {

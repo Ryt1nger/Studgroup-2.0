@@ -1,5 +1,4 @@
 import { NameStep } from "./NameStep";
-import { LivingMatter } from "./ui/LivingMatter";
 import {
   RegistrationFrame,
   RegistrationStatus,
@@ -40,8 +39,7 @@ export function IdentityView({
       return (
         <RegistrationFrame>
           <RegistrationStatus kind="loading">
-            <LivingMatter />
-            <span className="reg-sr-only">Загрузка…</span>
+            Загрузка…
           </RegistrationStatus>
         </RegistrationFrame>
       );
