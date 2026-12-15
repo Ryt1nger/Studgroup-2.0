@@ -12,13 +12,16 @@ from starlette.exceptions import HTTPException
 from starlette.types import Scope
 
 from studgroup_api.adapters.admin_diagnostics import flush
-from studgroup_api.adapters.telegram_updates import TelegramUpdateHandler
-from studgroup_api.onboarding_boundary import OnboardingBoundary, router as onboarding_router
 from studgroup_api.adapters.ranepa_registration import PageFactory
 from studgroup_api.adapters.synthetic_telegram_connection import SyntheticTelegram
 from studgroup_api.adapters.telegram_bot_api import TelegramBotAPI
 from studgroup_api.adapters.telegram_live_config import TelegramLiveSettings
-from studgroup_api.adapters.university_account_crypto import ClientKeyProvider, EnvelopeCipher, SyntheticKeyProvider
+from studgroup_api.adapters.telegram_updates import TelegramUpdateHandler
+from studgroup_api.adapters.university_account_crypto import (
+    ClientKeyProvider,
+    EnvelopeCipher,
+    SyntheticKeyProvider,
+)
 from studgroup_api.api.academic_group import router as academic_group_router
 from studgroup_api.api.bootstrap import router as bootstrap_router
 from studgroup_api.api.errors import error_response, request_id
@@ -35,6 +38,8 @@ from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import RegistrationError
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
+from studgroup_api.onboarding_boundary import OnboardingBoundary
+from studgroup_api.onboarding_boundary import router as onboarding_router
 from studgroup_api.staging_targets import PILOT_BOT
 from studgroup_api.storage.database import Database
 from studgroup_api.storage.telegram_connection_pg import PostgresTelegramGroups

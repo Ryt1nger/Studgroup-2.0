@@ -379,7 +379,10 @@ def test_client_account_requires_real_documents_and_separate_restart_stable_keys
     import base64
     import json
 
-    from studgroup_api.adapters.university_account_crypto import ClientKeyProvider, SyntheticKeyProvider
+    from studgroup_api.adapters.university_account_crypto import (
+        ClientKeyProvider,
+        SyntheticKeyProvider,
+    )
 
     raw = json.dumps({"active_version": "a", "keys": {"a": base64.urlsafe_b64encode(urandom(32)).decode()}})
     cipher = EnvelopeCipher(ClientKeyProvider(raw))
@@ -406,7 +409,11 @@ def test_client_exchange_never_accepts_pilot_consent_or_invalid_signature():
     from unittest.mock import Mock
 
     from studgroup_api.application.registration import RegistrationService
-    from studgroup_api.domain.registration import PILOT_CONSENT_VERSION, RegistrationCode, RegistrationError
+    from studgroup_api.domain.registration import (
+        PILOT_CONSENT_VERSION,
+        RegistrationCode,
+        RegistrationError,
+    )
 
     store = Mock()
     service = RegistrationService(store, "fixture", consent_version=None)

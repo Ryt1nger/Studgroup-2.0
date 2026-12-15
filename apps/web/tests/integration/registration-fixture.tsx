@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { IdentityView } from "../../src/features/registration/IdentityView";
-import { LivingMatter } from "../../src/features/registration/ui/LivingMatter";
+import { LivingMatter } from "../../src/features/registration/ui/ParticleSphere";
 import {
   RegistrationFrame,
   RegistrationStepTransition,

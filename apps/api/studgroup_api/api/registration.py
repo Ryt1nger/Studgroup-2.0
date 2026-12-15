@@ -356,7 +356,7 @@ def authenticate_telegram(
     auth = service(request)
     consent = body.test_consent
     if auth.consent_version is not None and consent is None:
-        raise RegistrationError(RegistrationCode.CONSENT_REQUIRED)
+        raise RegistrationError(RegistrationCode.VALIDATION)
     state, token = auth.authenticate(
         body.init_data, consent.version if consent else None, consent.accepted if consent else False,
         cookie_token(request), context_id(request),

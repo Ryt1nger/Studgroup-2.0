@@ -7,12 +7,20 @@ from fastapi import APIRouter, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from studgroup_api.adapters.telegram_updates import (
-    MAX_UPDATE_BYTES, SECRET_HEADER, TelegramUpdateHandler, UpdateRejected,
+    MAX_UPDATE_BYTES,
+    SECRET_HEADER,
+    TelegramUpdateHandler,
+    UpdateRejected,
 )
 from studgroup_api.application.onboarding_chat import Observation, OnboardingChat, Owner
 from studgroup_api.application.registration import is_active
 from studgroup_api.application.telegram_connection import require
-from studgroup_api.domain.telegram_connection import ChangeEvent, ConnectionCode, ConnectionError, StartEvent
+from studgroup_api.domain.telegram_connection import (
+    ChangeEvent,
+    ConnectionCode,
+    ConnectionError,
+    StartEvent,
+)
 from studgroup_api.domain.university_account import ConsentStatus, view
 from studgroup_api.storage.telegram_connection_ydb import validated_native
 from studgroup_api.storage.ydb_repository import timestamp, uuid_value

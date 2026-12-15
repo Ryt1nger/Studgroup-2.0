@@ -22,7 +22,7 @@ def valid_enrollment(
         event = slot.acceptance
         if not event or event.synthetic is not False or row[name] != str(event.event_id):
             return False
-    return row["storage_event_id"] != row["access_event_id"]
+    return bool(row["storage_event_id"] != row["access_event_id"])
 
 
 def fresh_chat(

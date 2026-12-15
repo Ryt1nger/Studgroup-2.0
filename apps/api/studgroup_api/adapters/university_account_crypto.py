@@ -204,7 +204,10 @@ class SyntheticKeyProvider(_ConfiguredProvider):
             self._active: str | None = None
             self._keys: dict[str, bytes] = {}
         else:
-            self._active, self._keys = _parse_keyring(raw)
+            try:
+                self._active, self._keys = _parse_keyring(raw)
+            except ValueError:
+                raise ValueError("Invalid synthetic LK keyring configuration") from None
 
 
 class ClientKeyProvider(_ConfiguredProvider):

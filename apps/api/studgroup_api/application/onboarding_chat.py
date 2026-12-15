@@ -9,8 +9,13 @@ from uuid import UUID, uuid4
 
 from studgroup_api.application.telegram_connection import require
 from studgroup_api.domain.telegram_connection import (
+    ConnectionCode as Code,
+)
+from studgroup_api.domain.telegram_connection import (
     ConnectionError,
-    ConnectionCode as Code, ConnectionView, Issued, StartEvent,
+    ConnectionView,
+    Issued,
+    StartEvent,
 )
 
 TTL = timedelta(minutes=5)
@@ -70,7 +75,7 @@ class OnboardingChat:
         binding = self.groups.binding(owner.group)
         if binding and (not row or row.chat != binding.chat_id or not row.confirmed):
             return ConnectionView(owner.group, "verify", "not_started", action="verify")
-        if row:
+        if isinstance(row, Observation):
             return row.project(self.clock())
         return ConnectionView(owner.group, "install", "not_started", action="install")
 
