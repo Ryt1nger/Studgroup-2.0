@@ -86,6 +86,7 @@ def test_step_three(case, error):
             closed.append(True)
 
     store, repo, cipher = MagicMock(), MagicMock(), MagicMock()
+    cipher.environment = "test"
     store.run_transaction.side_effect = lambda callback: callback(repo)
     repo.authorize.return_value = AuthorizedContext(uuid4(), "ranepa", uuid4(), uuid4())
     repo.state.return_value = AccountState()

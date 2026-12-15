@@ -14,20 +14,11 @@ import {
   type RegistrationView,
 } from "./controller";
 import { IdentityView } from "./IdentityView";
-import {
-  RegistrationFrame,
-  PrimaryAction,
-  TextAction,
-} from "./ui/RegistrationUi";
+import { RegistrationFrame, PrimaryAction } from "./ui/RegistrationUi";
 
-// The two test builds are distinct. The real identity pilot cannot accept
-// LK credentials; both modes are compiled out of the production build.
 const syntheticOnly = () =>
   import.meta.env.MODE === "registration-test" &&
   window.location.origin === "https://studgroup.test:8443";
-const pilotOnly = () =>
-  import.meta.env.MODE === "registration-pilot" &&
-  window.location.origin === "https://studgroup-2-staging.onrender.com";
 
 type AppView = RegistrationView | { kind: "launching" };
 
@@ -43,10 +34,18 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
   > | null>(null);
   useEffect(() => {
     let alive = true;
+    let waitingForBot = false;
     const setView = (next: RegistrationView) => {
+      const waiting =
+        next.kind === "completion" && next.state.kind === "awaiting-bot";
+      if (waiting && !waitingForBot) {
+        delay = 3000;
+        schedule();
+      }
+      waitingForBot = waiting;
       if (alive) setSnapshot({ owner: platform, view: next });
     };
-    if (!syntheticOnly() && !pilotOnly()) {
+    if (!syntheticOnly() && import.meta.env.MODE !== "production") {
       setView({
         kind: "auth-error",
         message: "Регистрация пока недоступна.",
@@ -61,38 +60,61 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       {
         academic: createAcademicIntegration(client),
         client,
-        pilot: pilotOnly(),
+        clientLaunch: !syntheticOnly(),
+        openLink: (url) => {
+          if (!alive) return;
+          if (platform.openTelegramLink) platform.openTelegramLink(url);
+          else window.location.assign(url);
+        },
       },
     );
     controller.current = instance;
-    void platform.ready.then((ready) => {
-      if (!alive) return;
-      setView(
-        ready === "ready" &&
+    const unavailable = () =>
+      setView({
+        kind: "auth-error",
+        message: "Ошибка. Перезапустите приложение.",
+        retryable: false,
+      });
+    void platform.ready
+      .then((ready) => {
+        if (!alive) return;
+        const proof =
+          ready === "ready" &&
           platform.kind === "telegram" &&
-          platform.getLaunchProof()
-          ? { kind: "consent" }
-          : {
-              kind: "auth-error",
-              message:
-                "Не удалось получить данные запуска Telegram. Закройте приложение и откройте его заново.",
-              retryable: false,
-            },
-      );
-    });
+          platform.getLaunchProof();
+        if (!proof) return unavailable();
+        if (syntheticOnly()) setView({ kind: "consent" });
+        else void instance.authenticate(proof);
+      })
+      .catch(unavailable);
+    let timer: number | undefined;
+    let delay = 4000;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!alive || document.hidden) return;
+      timer = window.setTimeout(async () => {
+        if (!alive || document.hidden) return;
+        try {
+          await instance.poll();
+          delay = Math.min(waitingForBot ? 6000 : 30000, delay * 1.5);
+        } finally {
+          schedule();
+        }
+      }, delay);
+    };
     const resume = () => {
+      delay = 4000;
+      schedule();
       if (!document.hidden) void instance.resume();
     };
-    const poll = window.setInterval(() => {
-      if (!document.hidden) void instance.poll();
-    }, 5000);
+    schedule();
     window.addEventListener("online", resume);
     window.addEventListener("focus", resume);
     window.addEventListener("pageshow", resume);
     document.addEventListener("visibilitychange", resume);
     return () => {
       alive = false;
-      window.clearInterval(poll);
+      window.clearTimeout(timer);
       instance.dispose();
       controller.current = null;
       window.removeEventListener("online", resume);
@@ -101,7 +123,10 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       document.removeEventListener("visibilitychange", resume);
     };
   }, [platform]);
-  const logout = () => void controller.current?.logout();
+
+  const testLogout = syntheticOnly()
+    ? () => void controller.current?.logout()
+    : undefined;
   const retry = () => void controller.current?.retry();
   const feedback = () => platform.hapticFeedback?.();
   let screen;
@@ -116,53 +141,31 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       );
       break;
     case "consent":
-      screen = (
+      screen = syntheticOnly() ? (
         <RegistrationFrame
           footer={
             <PrimaryAction
               onClick={() => {
-                if (!syntheticOnly() && !pilotOnly()) return;
                 const proof = platform.getLaunchProof();
                 if (proof) void controller.current?.authenticate(proof);
-                else
-                  setSnapshot({
-                    owner: platform,
-                    view: {
-                      kind: "auth-error",
-                      message:
-                        "Нет данных запуска. Откройте приложение заново.",
-                      retryable: false,
-                    },
-                  });
               }}
             >
-              {pilotOnly() ? "Согласен на закрытый тест" : "Согласен на тест"}
+              Согласен на тест
             </PrimaryAction>
           }
         >
           <div className="reg-heading">
-            <h1>
-              {pilotOnly() ? "Закрытое тестирование" : "Тестовая регистрация"}
-            </h1>
-            {pilotOnly() ? (
-              <p>
-                Разрешаю сохранить мой Telegram ID, имя и код группы в отдельной
-                тестовой среде StudGroup для проверки входа и восстановления
-                регистрации. Реквизиты ЛК на этом этапе не запрашиваются.
-              </p>
-            ) : (
-              <p>
-                Используются только синтетические данные. Не вводите реальные
-                персональные данные.
-              </p>
-            )}
+            <h1>Тестовая регистрация</h1>
+            <p>Используйте только синтетические данные.</p>
           </div>
         </RegistrationFrame>
-      );
+      ) : null;
       break;
     case "group":
       screen = (
         <AcademicGroupStep
+          onBack={testLogout}
+          backLabel="Выйти"
           registration={view.registration}
           contextKey={view.contextKey}
           catalog={view.catalog}
@@ -171,28 +174,10 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           issue={view.issue}
           onEdit={(group) => controller.current?.editGroup(group)}
           onSubmit={(input) => void controller.current?.saveGroup(input)}
-          onBack={logout}
-          backLabel="Выйти"
           onResolve={(action) => void controller.current?.resolve(action)}
           onContinueSaved={retry}
           onFeedback={feedback}
         />
-      );
-      break;
-    case "pilot-lk-pending":
-      screen = (
-        <RegistrationFrame
-          footer={<PrimaryAction onClick={logout}>Выйти</PrimaryAction>}
-        >
-          <div className="reg-heading">
-            <h1>Группа сохранена</h1>
-            <p>
-              Вход через Telegram и выбор группы подтверждены сервером.
-              Подключение ЛК пока закрыто. Регистрация не завершена.
-            </p>
-          </div>
-          <TextAction onClick={retry}>Проверить состояние</TextAction>
-        </RegistrationFrame>
       );
       break;
     case "account":
@@ -206,8 +191,6 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           issue={view.issue}
           onSubmit={(input) => void controller.current?.saveAccount(input)}
           onRemove={() => void controller.current?.removeAccount()}
-          onBack={logout}
-          backLabel="Выйти"
           onResolve={(action) => void controller.current?.resolve(action)}
           onContinueSaved={retry}
           onFeedback={feedback}
@@ -243,15 +226,16 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     case "home":
       screen = (
         <RegistrationFrame
-          footer={<PrimaryAction onClick={logout}>Выйти</PrimaryAction>}
+          footer={
+            testLogout && (
+              <PrimaryAction onClick={testLogout}>Выйти</PrimaryAction>
+            )
+          }
         >
           <div className="reg-heading">
             <h1>Главная</h1>
             <p>StudGroup</p>
-            <p>Тестовая регистрация завершена. Доступ подтверждён сервером.</p>
-            <p>Учебные данные и реальные сборщики пока не подключены.</p>
           </div>
-          <TextAction onClick={retry}>Проверить доступ</TextAction>
         </RegistrationFrame>
       );
       break;
@@ -262,7 +246,6 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           onSubmit={(name) => void controller.current?.save(name)}
           onEdit={(name) => controller.current?.editName(name)}
           onRetry={retry}
-          onLogout={logout}
           onFeedback={feedback}
         />
       );

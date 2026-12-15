@@ -414,3 +414,43 @@
   animation-duration: 0.01ms !important;
   transition-duration: 0.01ms !important;
 }
+.reg-screen[data-intro-phase="ready"] .reg-symbol {
+  filter: grayscale(1) contrast(1.25);
+}
+.reg-primary[aria-busy="true"] {
+  opacity: 1;
+}
+.reg-primary:disabled:not([aria-busy="true"]) {
+  opacity: 0.78;
+}
+@media (max-height: 680px) {
+  .reg-screen {
+    --reg-top-spacing: 8px;
+    --reg-bottom-spacing: 16px;
+  }
+  .reg-header {
+    flex-basis: 50px;
+  }
+  .reg-body {
+    padding-block: 10px;
+  }
+  .reg-heading h1 {
+    font-size: 30px;
+    margin-bottom: 6px;
+  }
+  .reg-heading p {
+    margin-bottom: 14px;
+    font-size: 15px;
+    line-height: 1.32;
+  }
+  .reg-primary {
+    min-block-size: 48px;
+    padding-block: 12px;
+    border-radius: 16px;
+  }
+}
+@media (max-height: 460px) {
+  .reg-screen[data-intro-phase="ready"] .reg-header {
+    display: none;
+  }
+}

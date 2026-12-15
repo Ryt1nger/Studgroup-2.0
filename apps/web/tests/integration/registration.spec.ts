@@ -25,9 +25,7 @@ test("Registration UI: name, clear, validation, and confirmed view", async ({
   await expect(input).toBeFocused();
   await input.fill("Тест");
   await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(
-    page.getByRole("button", { name: "Сохранение…" }),
-  ).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Продолжить" })).toBeDisabled();
   await expect(page.getByRole("status")).toHaveText("Сохранено");
 });
 

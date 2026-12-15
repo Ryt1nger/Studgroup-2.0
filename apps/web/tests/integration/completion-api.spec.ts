@@ -108,7 +108,7 @@ test("Registration UI completion install", async ({ page }, info) => {
   });
   await page.goto(route);
   await page.getByRole("button", { name: "Начать подключение" }).click();
-  await expect(page.getByText("Ожидаем добавление бота")).toBeVisible();
+  await expect(page.getByText("Подключите бота к чату группы")).toBeVisible();
   expect(issues).toBe(1);
   state = selected;
   await resume(page);
@@ -119,7 +119,7 @@ test("Registration UI completion install", async ({ page }, info) => {
   await expect(install).toBeVisible();
   expect(cancels).toBe(1);
   await page.getByRole("button", { name: "Начать подключение" }).click();
-  await expect(page.getByText("Ожидаем добавление бота")).toBeVisible();
+  await expect(page.getByText("Подключите бота к чату группы")).toBeVisible();
   state = selected;
   await page.getByRole("button", { name: "Проверить статус" }).click();
   await page.getByRole("button", { name: "Подтвердить чат" }).click();
@@ -216,7 +216,7 @@ test("Registration UI completion expiry", async ({ page }, info) => {
   await page.goto(route);
   await expect(page.getByText("Время подключения истекло")).toBeVisible();
   await page.getByRole("button", { name: "Начать заново" }).click();
-  await expect(page.getByText("Ожидаем добавление бота")).toBeVisible();
+  await expect(page.getByText("Подключите бота к чату группы")).toBeVisible();
   state = { ...membership, status: "connection_lost" };
   await resume(page);
   const alert = page.getByRole("alert");
@@ -276,17 +276,22 @@ test("Registration UI completion preparation", async ({ page }, info) => {
   });
   await page.goto(route + "?preparation");
   await expect(page.getByText("Общее расписание")).toBeVisible();
-  await expect(page.getByText("Индивидуальное расписание")).toBeVisible();
-  await expect(page.getByText("Посещаемость")).toBeVisible();
-  await expect(page.getByText("Успеваемость")).toBeVisible();
+  await expect(page.getByText("Личный кабинет", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Подключение бота", { exact: true }),
+  ).toBeVisible();
+  const enter = page.getByRole("button", { name: "Перейти в приложение" });
+  await expect(enter).toBeDisabled();
   await expect(page.getByText("Всё готово")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("06-preparation.png") });
   prepared = true;
-  await page.getByRole("button", { name: "Проверить статус" }).click();
-  await expect(page.getByText("Всё готово")).toHaveCount(0);
+  await page.reload();
+  await expect(enter).toBeEnabled();
   expect(completeCalls).toBe(0);
-  await page.getByRole("button", { name: "Завершить регистрацию" }).click();
-  await expect(page.getByText("Всё готово")).toBeVisible();
+  await enter.click();
+  await expect(
+    page.getByText("Регистрация завершена. Добро пожаловать в StudGroup."),
+  ).toBeVisible();
   expect(completeCalls).toBe(1);
   await page.screenshot({ path: info.outputPath("07-admitted.png") });
 });

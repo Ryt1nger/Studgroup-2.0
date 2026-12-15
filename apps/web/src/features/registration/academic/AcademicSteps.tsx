@@ -24,7 +24,7 @@ interface CommonProps {
   frameProps?: Omit<FrameProps, "children" | "footer">;
   issue?: AcademicIssue;
   onResolve: (action: IssueAction) => void;
-  onBack: () => void;
+  onBack?: () => void;
   backLabel?: string;
   onFeedback?: () => void;
   onContinueSaved: () => void;
@@ -40,6 +40,7 @@ function Back({
   submitting,
   backLabel = "← Назад",
 }: Pick<CommonProps, "onBack" | "submitting" | "backLabel">) {
+  if (!onBack) return null;
   return (
     <button
       className="academic-back"
@@ -189,15 +190,13 @@ function GroupForm({
       {...frameProps}
       footer={
         <PrimaryAction form={id} busy={submitting} disabled={!saved && empty}>
-          {submitting ? "Сохранение…" : "Продолжить"}
+          Продолжить
         </PrimaryAction>
       }
     >
       <form className="academic-form" id={id} onSubmit={submit} noValidate>
         <Back onBack={onBack} submitting={submitting} backLabel={backLabel} />
-        <StepHeading step={2}>
-          Выберите вуз и введите официальный код группы из личного кабинета
-        </StepHeading>
+        <StepHeading step={2}>Выберите вуз и укажите группу</StepHeading>
         <div className="reg-field academic-select">
           <select
             aria-label="Вуз"
@@ -219,7 +218,7 @@ function GroupForm({
             aria-describedby={fieldError ? id + "-group-error" : id + "-hint"}
             autoComplete="off"
             enterKeyHint="go"
-            placeholder="Код группы"
+            placeholder="Код группы из ЛК"
             value={saved?.group_code ?? group}
             readOnly={!!saved}
             disabled={submitting}
@@ -231,7 +230,7 @@ function GroupForm({
             }}
           />
         </div>
-        <p id={id + "-hint"} className="academic-note">
+        <p id={id + "-hint"} className="reg-sr-only">
           {saved
             ? "Код группы сохранён. Изменение группы сейчас недоступно."
             : "Нужен уникальный код из ЛК, а не название учебной группы."}
@@ -362,9 +361,7 @@ function AccountForm({
     onFeedback?.();
     onSubmit({ login, password, consents });
   };
-  let action = "Продолжить";
-  if (submitting) action = "Сохранение…";
-  else if (issue) action = "Повторить";
+  const action = issue ? "Повторить" : "Продолжить";
   return (
     <RegistrationFrame
       {...frameProps}
@@ -388,17 +385,24 @@ function AccountForm({
         <Back
           submitting={submitting}
           backLabel={backLabel}
-          onBack={() => {
-            clearSecret();
-            onBack();
-          }}
+          onBack={
+            onBack
+              ? () => {
+                  clearSecret();
+                  onBack();
+                }
+              : undefined
+          }
         />
         <StepHeading step={3}>
-          Введите реквизиты ЛК/СДО РАНХиГС для персональных учебных данных
+          Введите данные личного кабинета РАНХиГС
         </StepHeading>
-        <p className="academic-note">
-          Тестовый режим. Не вводите реальные реквизиты.
-        </p>
+        {import.meta.env.MODE !== "production" &&
+          documents.documents.some((d) => d.synthetic) && (
+            <p className="academic-note">
+              Тестовый режим. Не вводите реальные реквизиты.
+            </p>
+          )}
         {(account.credentials_status === "saved" || account.revision > 0) && (
           <div className="academic-status" role="status">
             <p>{accountStatusText(account)}</p>
@@ -477,12 +481,23 @@ function AccountForm({
                       <span>
                         <strong>
                           {storage
-                            ? "Синтетическое согласие: обработка данных"
-                            : "Синтетическое согласие: доступ к ЛК"}
+                            ? "Согласен на хранение и обработку данных"
+                            : "Разрешаю доступ к личному кабинету"}
                         </strong>
-                        <span className="academic-document">{doc.text}</span>
                       </span>
                     </label>
+                    <details>
+                      <summary
+                        aria-label={
+                          storage
+                            ? "Условия хранения данных"
+                            : "Условия доступа к ЛК"
+                        }
+                      >
+                        ⓘ
+                      </summary>
+                      <p className="academic-document">{doc.text}</p>
+                    </details>
                   </div>
                 );
               })}

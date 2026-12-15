@@ -14,6 +14,7 @@ const temp = await mkdtemp(join(tmpdir(), "sg-visual-review-"));
 try {
   await build({
     configFile: false,
+    mode: "visual-review",
     publicDir: false,
     plugins: [react()],
     define: { "process.env.NODE_ENV": JSON.stringify("production") },

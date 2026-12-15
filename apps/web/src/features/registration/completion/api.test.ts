@@ -203,3 +203,17 @@ describe("completion contract", () => {
     ]);
   });
 });
+
+it("limits install links to the expected Telegram parameters", async () => {
+  const { validTelegramLaunch } = await import("./api");
+  const valid =
+    "https://t.me/StudyBot?startgroup=" + "a".repeat(43) + "&admin=manage_chat";
+  expect(validTelegramLaunch(valid)).toBe(true);
+  for (const invalid of [
+    valid + "&other=true",
+    valid.replace("t.me", "example.org"),
+    valid.replace("manage_chat", "delete_messages"),
+    valid + "\n",
+  ])
+    expect(validTelegramLaunch(invalid)).toBe(false);
+});

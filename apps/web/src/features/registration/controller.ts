@@ -57,8 +57,7 @@ export type RegistrationView =
       issue?: AcademicIssue;
     }
   | { kind: "completion"; state: CompletionState; busy?: boolean }
-  | { kind: "home" }
-  | { kind: "pilot-lk-pending" };
+  | { kind: "home" };
 
 // This is the single session/controller owner. All feature adapters are
 // scoped operations. The durable server state and current admission decision
@@ -69,11 +68,13 @@ export function createRegistrationController(
   {
     academic,
     client,
-    pilot = false,
+    clientLaunch = false,
+    openLink,
   }: {
     academic: Academic;
     client: ReturnType<typeof createApiClient>;
-    pilot?: boolean;
+    clientLaunch?: boolean;
+    openLink?: (url: string) => void;
   },
 ) {
   let confirmed: RegistrationState | undefined;
@@ -191,13 +192,34 @@ export function createRegistrationController(
       reset("Сессия недействительна. Откройте приложение заново.");
       return;
     }
+    if (
+      view.kind === "completion" &&
+      view.state.kind === "preparing" &&
+      "rows" in view.state &&
+      error instanceof ApiFailure &&
+      (error.kind === "network" ||
+        error.kind === "offline" ||
+        error.status === 503)
+    ) {
+      // Keep the last statuses, but never trust stale admission.
+      emit({
+        kind: "completion",
+        state: { ...view.state, canComplete: false, offline: true },
+      });
+      return;
+    }
     if (logoutContext) {
       emit({
         kind: "auth-error",
         message: "Не удалось выйти. " + message(error),
         retryable: true,
       });
-    } else if (prior && view.kind === "name" && adopt(prior)) {
+    } else if (
+      prior &&
+      view.kind === "name" &&
+      confirmed?.next_step === "display_name" &&
+      adopt(prior)
+    ) {
       emit({
         kind: "name",
         contextKey: epoch,
@@ -282,6 +304,7 @@ export function createRegistrationController(
     issue?: AcademicIssue,
     forceAccount = false,
   ) {
+    // Keep the submitted form mounted until the next complete view is ready.
     if (!current(request) || !adopt(state)) return;
     if (state.next_step === "display_name") {
       active = undefined;
@@ -318,19 +341,6 @@ export function createRegistrationController(
       return;
     }
     groupDraft = "";
-    if (pilot) {
-      if (
-        state.next_step !== "university_account" ||
-        state.registration_complete ||
-        state.access_scope !== "registration"
-      ) {
-        reset("Недопустимое состояние закрытого пилота.");
-        return;
-      }
-      active = undefined;
-      emit({ kind: "pilot-lk-pending" });
-      return;
-    }
     if (
       accountOperation ||
       state.next_step === "university_account" ||
@@ -340,6 +350,56 @@ export function createRegistrationController(
       return;
     }
     const scope = context(state);
+    // A provisional chat observation is not enrollment or product admission.
+    // Fetch it before waiting for either independent source.
+    let checkedChat = false;
+    if (clientLaunch && state.access_scope !== "product") {
+      const chatApi = createCompletionApi(client, scope);
+      try {
+        let status = await chatApi.read(request.signal);
+        if (!current(request)) return;
+        if (
+          status.action === "verify" &&
+          (state.registration_complete ||
+            (view.kind === "completion" && view.state.kind === "preparing"))
+        ) {
+          status = await chatApi.verify(request.signal);
+          if (!current(request)) return;
+          if (state.registration_complete && status.status === "verified") {
+            const refreshed = await api.state(
+              state.registration_session_id,
+              request.signal,
+            );
+            if (!current(request) || !check(refreshed, state)) return;
+            if (refreshed.access_scope === "product") {
+              entered = true;
+              await render(refreshed, request);
+              return;
+            }
+          }
+        }
+        connection = status;
+        if (status.status !== "verified") {
+          publishCompletion(connectionView(status));
+          return;
+        }
+        checkedChat = true;
+      } catch (error) {
+        if (!current(request)) return;
+        if (
+          sessionFailure(error) ||
+          (view.kind === "completion" &&
+            view.state.kind === "preparing" &&
+            error instanceof ApiFailure &&
+            (error.kind === "network" ||
+              error.kind === "offline" ||
+              error.status === 503))
+        )
+          failed(error, request, state);
+        else publishCompletion(connectionFailure(error));
+        return;
+      }
+    }
     const p = await createPreparationApi(client, scope, decodeState).read(
       request.signal,
     );
@@ -363,6 +423,13 @@ export function createRegistrationController(
     if (p.blockers.includes("university_consent_required")) {
       await renderAccount(state, request, issue);
       return;
+    }
+    if (checkedChat) {
+      const next = preparationView({ ...p, admitted: false });
+      if (next.kind === "preparing" && "rows" in next) {
+        publishCompletion({ ...next, telegram: "done" });
+        return;
+      }
     }
     // Personal receipt must precede Telegram prerequisites. Waiting here is
     // actual server job state, not an artificial completion or percent.
@@ -388,7 +455,16 @@ export function createRegistrationController(
         publishCompletion(connectionView(result));
       } catch (error) {
         if (!current(request)) return;
-        if (sessionFailure(error)) failed(error, request, state);
+        if (
+          sessionFailure(error) ||
+          (view.kind === "completion" &&
+            view.state.kind === "preparing" &&
+            error instanceof ApiFailure &&
+            (error.kind === "network" ||
+              error.kind === "offline" ||
+              error.status === 503))
+        )
+          failed(error, request, state);
         else publishCompletion(connectionFailure(error));
       }
       return;
@@ -429,7 +505,6 @@ export function createRegistrationController(
       emit({ ...old, initialGroup: groupDraft, submitting: false, issue });
       return;
     }
-    emit({ kind: "loading" });
     try {
       await restore(prior, request, issue, kind === "account");
     } catch (recoveryError) {
@@ -439,22 +514,22 @@ export function createRegistrationController(
 
   const controller = {
     async authenticate(proof: string) {
-      if (stopped || view.kind !== "consent") return;
+      if (stopped || active || view.kind !== "consent") return;
       clearPrivate();
       accepted = true;
       const request = start();
-      emit({ kind: "loading" });
+      if (!clientLaunch) emit({ kind: "loading" });
       try {
         const state = await api.authenticate(
-          {
-            init_data: proof,
-            test_consent: {
-              accepted: true,
-              version: pilot
-                ? "identity-profile-pilot-v1"
-                : "identity-profile-test-v1",
-            },
-          },
+          import.meta.env.MODE === "production" || clientLaunch
+            ? { init_data: proof }
+            : {
+                init_data: proof,
+                test_consent: {
+                  accepted: true,
+                  version: "identity-profile-test-v1",
+                },
+              },
           request.signal,
         );
         if (!current(request)) return;
@@ -477,7 +552,6 @@ export function createRegistrationController(
       if (stopped || logoutContext || !accepted || !confirmed) return;
       const prior = confirmed;
       const request = start();
-      emit({ kind: "loading" });
       try {
         await restore(prior, request);
       } catch (error) {
@@ -536,7 +610,6 @@ export function createRegistrationController(
         if (!current(request) || !check(result, prior)) return;
         if (result.next_step === "display_name" || !result.display_name)
           throw new ApiFailure("invalid-response");
-        emit({ kind: "loading" });
         await render(result, request);
       } catch (error) {
         failed(error, request, prior);
@@ -569,7 +642,6 @@ export function createRegistrationController(
           input,
         );
         if (!current(request) || !check(result, prior)) return;
-        emit({ kind: "loading" });
         await render(result, request);
       } catch (error) {
         await recoverWrite(prior, request, error, "group", old);
@@ -596,7 +668,6 @@ export function createRegistrationController(
         if (!current(request) || !check(recovered.registration, prior)) return;
         accountOperation = undefined;
         accountSnapshot = recovered.account;
-        emit({ kind: "loading" });
         await render(recovered.registration, request);
       } catch (error) {
         await recoverWrite(prior, request, error, "account", old);
@@ -650,12 +721,12 @@ export function createRegistrationController(
       }
       const request = start();
       emit({
-        kind: "completion",
-        state: {
-          kind: "checking",
-          path: snapshot.mode === "install" ? "install" : "membership",
-        },
+        ...view,
         busy: true,
+        state:
+          view.state.kind === "install"
+            ? { ...view.state, opening: true }
+            : view.state,
       });
       try {
         const result = await executeConnectionIntent(
@@ -663,6 +734,7 @@ export function createRegistrationController(
           snapshot,
           intent,
           request.signal,
+          openLink,
         );
         if (!current(request)) return;
         const restored = await api.state(
@@ -672,6 +744,7 @@ export function createRegistrationController(
         if (!current(request) || !check(restored, prior) || !adopt(restored))
           return;
         if (
+          (clientLaunch && result.status === "verified") ||
           restored.next_step === "university_account" ||
           restored.access_scope === "product"
         ) {
@@ -712,7 +785,6 @@ export function createRegistrationController(
         return;
       }
       const request = start();
-      emit({ kind: "loading" });
       try {
         const result = await createPreparationApi(
           client,
@@ -720,6 +792,8 @@ export function createRegistrationController(
           decodeState,
         ).complete(p, request.signal);
         if (!current(request) || !check(result, prior)) return;
+        // One tap requests entry. Restore still requires fresh product admission.
+        entered = true;
         await restore(result, request);
       } catch (error) {
         if (!current(request)) return;

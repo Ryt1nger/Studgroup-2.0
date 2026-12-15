@@ -1,0 +1,16 @@
+CREATE TABLE IF NOT EXISTS telegram_onboarding (
+    user_id Utf8 NOT NULL,
+    group_id Utf8,
+    selection_revision Uint64,
+    account_revision Uint64,
+    bot_namespace Utf8,
+    session_id Utf8,
+    attempt_id Utf8,
+    token_digest String,
+    expires_at Timestamp,
+    chat_id Int64,
+    label Utf8,
+    confirmed Bool,
+    checked_at Timestamp,
+    PRIMARY KEY (user_id)
+);

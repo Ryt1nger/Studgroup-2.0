@@ -25,7 +25,6 @@ export function IdentityView({
   onEdit,
   onRetry,
   onFeedback,
-  onLogout,
 }: {
   state: IdentityViewState;
   onSubmit: (name: string) => void;
@@ -36,15 +35,15 @@ export function IdentityView({
 }) {
   switch (state.kind) {
     case "loading":
-      return (
-        <RegistrationFrame>
-          <RegistrationStatus kind="loading">Загрузка…</RegistrationStatus>
-        </RegistrationFrame>
-      );
+      return null;
     case "auth-error":
       return (
         <RegistrationFrame>
-          <RegistrationStatus kind="error">{state.message}</RegistrationStatus>
+          <RegistrationStatus kind="error">
+            {import.meta.env.MODE === "production"
+              ? "Ошибка. Перезапустите приложение."
+              : state.message}
+          </RegistrationStatus>
           {state.retryable !== false && (
             <TextAction onClick={onRetry}>Повторить</TextAction>
           )}
@@ -63,11 +62,8 @@ export function IdentityView({
         />
       );
     case "saved":
-      return (
-        <RegistrationFrame>
-          <RegistrationStatus kind="success">Сохранено</RegistrationStatus>
-          {onLogout && <TextAction onClick={onLogout}>Выйти</TextAction>}
-        </RegistrationFrame>
-      );
+      return import.meta.env.MODE === "development" ? (
+        <span role="status">Сохранено</span>
+      ) : null;
   }
 }

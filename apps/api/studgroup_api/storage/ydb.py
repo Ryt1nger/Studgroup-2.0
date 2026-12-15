@@ -44,7 +44,11 @@ def request_settings(deadline: float) -> Any:
 class YdbStore:
     def __init__(self, settings: Settings) -> None:
         self.database = settings.ydb_database
-        self.consent_version = PILOT_CONSENT_VERSION if settings.staging_identity_enabled else TEST_CONSENT_VERSION
+        self.allow_prior_pilot = settings.staging_client
+        self.consent_version = (
+            None if settings.registration_client_origin or settings.staging_client else
+            PILOT_CONSENT_VERSION if settings.staging_identity_enabled else TEST_CONSENT_VERSION
+        )
         self.driver: Any = None
         self.pool: Any = None
         if not settings.ydb_endpoint or not settings.ydb_database:
@@ -96,7 +100,8 @@ class YdbStore:
             tx = session.transaction(ydb.QuerySerializableReadWrite())  # type: ignore[no-untyped-call]
             try:
                 tx.begin(settings=request_settings(deadline))
-                result = callback(YdbRepository(tx, lambda: request_settings(deadline), self.consent_version))
+                result = callback(YdbRepository(tx, lambda: request_settings(deadline), self.consent_version,
+                                                allow_prior_pilot=self.allow_prior_pilot))
                 self.commit(tx, deadline)
             except BaseException:
                 # Best effort bounded rollback; failure to roll back is not a

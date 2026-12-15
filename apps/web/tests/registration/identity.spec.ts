@@ -242,7 +242,7 @@ test("production build: no synthetic authorization even with launch parameters",
   const calls: string[] = [];
   page.on("request", (req) => {
     if (new URL(req.url()).pathname.startsWith("/api/"))
-      calls.push(req.method());
+      calls.push(req.method() + " " + new URL(req.url()).pathname);
   });
   const params = new URLSearchParams({
     tgWebAppData: proof(id()),
@@ -252,13 +252,13 @@ test("production build: no synthetic authorization even with launch parameters",
   });
   await page.goto("/#" + params.toString());
   await expect(page.getByRole("alert")).toContainText(
-    "Регистрация пока недоступна",
+    "Ошибка. Перезапустите приложение.",
   );
   await expect(
     page.getByRole("button", { name: "Согласен на тест" }),
   ).toHaveCount(0);
   await expect(page.getByRole("textbox")).toHaveCount(0);
-  expect(calls).toEqual([]);
+  expect(calls).toEqual(["POST /api/auth/telegram"]);
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
 });
 
@@ -307,8 +307,15 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
   await password.fill("synthetic-test-password");
   const checks = page.getByRole("checkbox");
   await expect(checks).toHaveCount(2);
-  await expect(checks.nth(0)).toHaveAccessibleName(/SYNTHETIC TEST ONLY/);
-  await expect(checks.nth(1)).toHaveAccessibleName(/SYNTHETIC TEST ONLY/);
+  await expect(checks.nth(0)).toHaveAccessibleName(/хранение и обработку/);
+  await expect(checks.nth(1)).toHaveAccessibleName(/доступ к личному кабинету/);
+  for (const detail of await page
+    .locator(".academic-consent-row details")
+    .all()) {
+    await detail.locator("summary").click();
+    await expect(detail.locator("p")).toContainText("SYNTHETIC TEST ONLY");
+    await detail.locator("summary").click();
+  }
   await checks.nth(0).check();
   await expect(page.getByRole("button", { name: "Продолжить" })).toBeDisabled();
   await checks.nth(1).check();
@@ -324,15 +331,13 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
   await expect(
     page.getByRole("heading", { name: "Подготовка приложения" }),
   ).toBeVisible();
+  await expect(page.getByText("Личный кабинет", { exact: true })).toBeVisible();
   await expect(
-    page.getByText("Подключение к ЛК", { exact: true }),
+    page.getByText("Подключение бота", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("Готовность приложения", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Открыть приложение" }),
-  ).toHaveCount(0);
+    page.getByRole("button", { name: "Перейти в приложение" }),
+  ).toBeDisabled();
   expect(
     await logo?.evaluate(
       (node) =>
@@ -381,12 +386,12 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
     reopened.getByLabel("Пароль ЛК/СДО", { exact: true }),
   ).toHaveCount(0);
   await expect(
-    reopened.getByRole("button", { name: "Открыть приложение" }),
-  ).toHaveCount(0);
+    reopened.getByRole("button", { name: "Перейти в приложение" }),
+  ).toBeDisabled();
   // This account is still pending trusted synthetic source results. No admission.
   await expect(
-    reopened.getByRole("button", { name: "Открыть приложение" }),
-  ).toHaveCount(0);
+    reopened.getByRole("button", { name: "Перейти в приложение" }),
+  ).toBeDisabled();
   await logo?.dispose();
 });
 
@@ -479,7 +484,7 @@ test("native final: first and later student complete through real gateway and re
     await expect(page.getByText("Бот добавлен", { exact: true })).toBeVisible();
     await sameA();
     await button(page, "Продолжить").click();
-    await expect(button(page, "Завершить регистрацию")).toBeVisible({
+    await expect(button(page, "Перейти в приложение")).toBeVisible({
       timeout: 30000,
     });
     await page.screenshot({ path: info.outputPath("first-preparation.png") });
@@ -489,7 +494,7 @@ test("native final: first and later student complete through real gateway and re
         new URL(response.url()).pathname === "/api/registration/complete" &&
         response.request().method() === "POST",
     );
-    await button(page, "Завершить регистрацию").click();
+    await button(page, "Перейти в приложение").click();
     const response = await completion;
     expect(response.status()).toBe(200);
     expect(await response.json()).toMatchObject({
@@ -497,11 +502,6 @@ test("native final: first and later student complete through real gateway and re
       access_scope: "product",
       next_step: "completed",
     });
-    await expect(
-      page.getByRole("heading", { name: "Всё готово" }),
-    ).toBeVisible();
-    await page.screenshot({ path: info.outputPath("first-ready.png") });
-    await button(page, "Открыть приложение").click();
     await expect(page.getByRole("heading", { name: "Главная" })).toBeVisible();
     await sameA();
     await page.screenshot({ path: info.outputPath("first-home.png") });
@@ -515,7 +515,7 @@ test("native final: first and later student complete through real gateway and re
       other.getByText("Членство подтверждено", { exact: true }),
     ).toBeVisible();
     await button(other, "Продолжить").click();
-    await expect(button(other, "Завершить регистрацию")).toBeVisible({
+    await expect(button(other, "Перейти в приложение")).toBeVisible({
       timeout: 30000,
     });
     await other.screenshot({ path: info.outputPath("later-preparation.png") });
@@ -524,7 +524,7 @@ test("native final: first and later student complete through real gateway and re
         new URL(response.url()).pathname === "/api/registration/complete" &&
         response.request().method() === "POST",
     );
-    await button(other, "Завершить регистрацию").click();
+    await button(other, "Перейти в приложение").click();
     const secondResponse = await secondComplete;
     expect(secondResponse.status()).toBe(200);
     expect(await secondResponse.json()).toMatchObject({
@@ -532,11 +532,6 @@ test("native final: first and later student complete through real gateway and re
       access_scope: "product",
       next_step: "completed",
     });
-    await expect(
-      other.getByRole("heading", { name: "Всё готово" }),
-    ).toBeVisible();
-    await other.screenshot({ path: info.outputPath("later-ready.png") });
-    await button(other, "Открыть приложение").click();
     await expect(other.getByRole("heading", { name: "Главная" })).toBeVisible();
     await sameB();
     expect(

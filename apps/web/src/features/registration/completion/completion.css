@@ -240,3 +240,61 @@
   color: var(--reg-muted);
   font-size: 12px;
 }
+
+.completion-preparation h1 {
+  text-align: center;
+  font-size: clamp(20px, 5vw, 26px);
+  margin: 0 0 24px;
+}
+.completion-preparation .completion-task-pending {
+  border: 1.5px dashed var(--reg-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .completion-preparation
+    :is(.completion-task-running, .completion-task-pending) {
+    animation: preparation-wait 2.4s linear infinite;
+  }
+}
+@keyframes preparation-wait {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.completion-preparation .completion-matter {
+  inline-size: min(100%, 270px, 32dvh);
+  margin-block: 0 16px;
+}
+@media (max-height: 680px) {
+  .completion-instructions {
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .completion-instructions li {
+    padding: 10px;
+    gap: 10px;
+    grid-template-columns: 44px 1fr;
+  }
+  .completion-instruction-icon {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+  .completion-instructions strong {
+    font-size: 15px;
+  }
+  .completion-preparation .completion-matter {
+    inline-size: min(100%, 27dvh);
+    margin-block: 0 6px;
+  }
+  .completion-preparation h1 {
+    font-size: 18px;
+    margin-block: 0 12px;
+  }
+  .completion-tasks {
+    gap: 10px;
+    margin-block: 0;
+  }
+  .completion-tasks li {
+    font-size: 14px;
+    gap: 8px;
+  }
+}

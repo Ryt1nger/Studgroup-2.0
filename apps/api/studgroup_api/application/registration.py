@@ -44,11 +44,11 @@ def is_active(auth: AuthSession, now: datetime) -> bool:
 class RegistrationService:
     def __init__(
         self, database: RegistrationStore, signing_key: str, *,
-        consent_version: str = TEST_CONSENT_VERSION, allowed_ids: frozenset[int] | None = None,
+        consent_version: str | None = TEST_CONSENT_VERSION, allowed_ids: frozenset[int] | None = None,
     ) -> None:
         if (
-            consent_version not in {TEST_CONSENT_VERSION, PILOT_CONSENT_VERSION}
-            or (consent_version == PILOT_CONSENT_VERSION) != (allowed_ids is not None)
+            consent_version not in {None, TEST_CONSENT_VERSION, PILOT_CONSENT_VERSION}
+            or (consent_version is not None and (consent_version == PILOT_CONSENT_VERSION) != (allowed_ids is not None))
             or (allowed_ids is not None and not allowed_ids)
         ):
             raise RegistrationError(RegistrationCode.DISABLED)
@@ -62,10 +62,10 @@ class RegistrationService:
             raise RegistrationError(RegistrationCode.INVALID_SESSION)
 
     def authenticate(
-        self, raw: str, consent_version: str, accepted: bool,
+        self, raw: str, consent_version: str | None, accepted: bool,
         token: str | None, context: str | None,
     ) -> tuple[RegistrationState, str | None]:
-        if not accepted or consent_version != self.consent_version:
+        if consent_version != self.consent_version or accepted is not (self.consent_version is not None):
             raise RegistrationError(RegistrationCode.CONSENT_REQUIRED)
         proof = verify_init_data(raw, self.signing_key, utc_now())
         if self.allowed_ids is not None and proof.telegram_user_id not in self.allowed_ids:

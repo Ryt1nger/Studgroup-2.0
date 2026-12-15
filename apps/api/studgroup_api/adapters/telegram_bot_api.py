@@ -113,7 +113,7 @@ def parse_member(value: object, *, expected_id: int, expected_bot: bool) -> Memb
 
 class TelegramBotAPI:
     def __init__(self, config: TelegramLiveSettings, transport: Transport | None = None) -> None:
-        if not config.test_bot_enabled:
+        if not config.enabled:
             raise unavailable()
         self.config = config
         self.transport = transport if transport is not None else HttpsBotTransport()

@@ -84,7 +84,7 @@ class TestConsent(BaseModel):
 class TelegramAuthRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     init_data: str = Field(min_length=1, max_length=16384)
-    test_consent: TestConsent
+    test_consent: TestConsent | None = None
 
 
 class SaveProfileRequest(BaseModel):
@@ -130,7 +130,8 @@ def dto(state: RegistrationState) -> RegistrationStateResponse:
 def projected_dto(
     request: Request, state: RegistrationState, token: str | None = None,
 ) -> RegistrationStateResponse:
-    if cast(Settings, request.app.state.settings).staging_identity_enabled:
+    settings = cast(Settings, request.app.state.settings)
+    if settings.staging_identity_enabled and not settings.staging_client:
         if state.registration_complete or state.preparation_receipt or state.access_scope != "registration":
             raise RegistrationError(RegistrationCode.DISABLED)
         return dto(state)
@@ -152,9 +153,11 @@ def projected_dto(
 
 def gate(request: Request) -> Settings:
     settings = cast(Settings, request.app.state.settings)
+    if settings.environment == "production" and settings.registration_client_origin:
+        return settings
     if settings.environment == "staging" and settings.staging_identity_enabled:
         path = getattr(request.scope.get("route"), "path", None)
-        if path not in PILOT_PATHS or getattr(request.app.state, "pilot_telegram_config", None) is None:
+        if path not in (REGISTRATION_PATHS if settings.staging_client else PILOT_PATHS) or getattr(request.app.state, "pilot_telegram_config", None) is None:
             raise RegistrationError(RegistrationCode.DISABLED)
         return settings
     if (
@@ -181,7 +184,9 @@ class RegistrationRoute(APIRoute):
 
         async def handler(request: Request) -> Response:
             settings = gate(request)
-            origin = PILOT_ORIGIN if settings.staging_identity_enabled else settings.registration_test_origin
+            origin = settings.registration_client_origin or (
+                PILOT_ORIGIN if settings.staging_identity_enabled else settings.registration_test_origin
+            )
             if f"{request.url.scheme}://{request.url.netloc}" != origin or (
                 request.method != "GET" and request.headers.getlist("origin") != [origin]
             ):
@@ -232,11 +237,17 @@ class RegistrationRoute(APIRoute):
 
 def service(request: Request) -> RegistrationService:
     settings = gate(request)
+    if settings.registration_client_origin and settings.registration_client_bot_token:
+        return RegistrationService(
+            cast(RegistrationStore, request.app.state.registration_store),
+            settings.registration_client_bot_token.get_secret_value(), consent_version=None,
+        )
     if settings.staging_identity_enabled:
         live = cast(TelegramLiveSettings, request.app.state.pilot_telegram_config)
         return RegistrationService(
             cast(RegistrationStore, request.app.state.registration_store), live.token(),
-            consent_version=PILOT_CONSENT_VERSION, allowed_ids=settings.pilot_telegram_ids(),
+            consent_version=None if settings.staging_client else PILOT_CONSENT_VERSION,
+            allowed_ids=settings.pilot_telegram_ids(),
         )
     key = settings.registration_test_signing_key
     if key is None:
@@ -344,8 +355,12 @@ router = APIRouter(route_class=RegistrationRoute)
 def authenticate_telegram(
     request: Request, response: Response, body: TelegramAuthRequest
 ) -> RegistrationStateResponse:
-    state, token = service(request).authenticate(
-        body.init_data, body.test_consent.version, body.test_consent.accepted,
+    auth = service(request)
+    consent = body.test_consent
+    if auth.consent_version is not None and consent is None:
+        raise RegistrationError(RegistrationCode.VALIDATION)
+    state, token = auth.authenticate(
+        body.init_data, consent.version if consent else None, consent.accepted if consent else False,
         cookie_token(request), context_id(request),
     )
     if token is not None:
