@@ -134,3 +134,48 @@
 .academic-form .reg-text-action {
   min-block-size: 44px;
 }
+.academic-consent-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+}
+.academic-consent-row details {
+  display: contents;
+}
+.academic-consent-row summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  color: #56565b;
+}
+.academic-consent-row summary::-webkit-details-marker {
+  display: none;
+}
+.academic-consent-row .academic-document {
+  grid-column: 1 / -1;
+  margin: 0 0 6px;
+  line-height: 1.45;
+  color: #46474a;
+}
+.academic-consent-row strong {
+  font-weight: 500;
+}
+@media (max-height: 680px) {
+  .academic-consents {
+    margin-top: 12px;
+    gap: 4px;
+  }
+  .academic-consent-row label {
+    font-size: 13px;
+    gap: 10px;
+  }
+  .academic-form :is(.academic-field, .academic-select) {
+    min-block-size: 46px;
+    margin-block-start: 8px;
+  }
+  .academic-form :is(.academic-field input, .academic-select select) {
+    padding-block: 11px;
+  }
+}

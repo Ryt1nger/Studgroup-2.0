@@ -196,9 +196,7 @@ function GroupForm({
     >
       <form className="academic-form" id={id} onSubmit={submit} noValidate>
         <Back onBack={onBack} submitting={submitting} backLabel={backLabel} />
-        <StepHeading step={2}>
-          Выберите вуз и введите официальный код группы из личного кабинета
-        </StepHeading>
+        <StepHeading step={2}>Выберите вуз и укажите группу</StepHeading>
         <div className="reg-field academic-select">
           <select
             aria-label="Вуз"
@@ -220,7 +218,7 @@ function GroupForm({
             aria-describedby={fieldError ? id + "-group-error" : id + "-hint"}
             autoComplete="off"
             enterKeyHint="go"
-            placeholder="Код группы"
+            placeholder="Код группы из ЛК"
             value={saved?.group_code ?? group}
             readOnly={!!saved}
             disabled={submitting}
@@ -232,7 +230,7 @@ function GroupForm({
             }}
           />
         </div>
-        <p id={id + "-hint"} className="academic-note">
+        <p id={id + "-hint"} className="reg-sr-only">
           {saved
             ? "Код группы сохранён. Изменение группы сейчас недоступно."
             : "Нужен уникальный код из ЛК, а не название учебной группы."}
@@ -397,7 +395,7 @@ function AccountForm({
           }
         />
         <StepHeading step={3}>
-          Введите реквизиты ЛК/СДО РАНХиГС для персональных учебных данных
+          Введите данные личного кабинета РАНХиГС
         </StepHeading>
         {documents.documents.some((d) => d.synthetic) && (
           <p className="academic-note">
@@ -482,12 +480,23 @@ function AccountForm({
                       <span>
                         <strong>
                           {storage
-                            ? "Синтетическое согласие: обработка данных"
-                            : "Синтетическое согласие: доступ к ЛК"}
+                            ? "Согласен на хранение и обработку данных"
+                            : "Разрешаю доступ к личному кабинету"}
                         </strong>
-                        <span className="academic-document">{doc.text}</span>
                       </span>
                     </label>
+                    <details>
+                      <summary
+                        aria-label={
+                          storage
+                            ? "Условия хранения данных"
+                            : "Условия доступа к ЛК"
+                        }
+                      >
+                        ⓘ
+                      </summary>
+                      <p className="academic-document">{doc.text}</p>
+                    </details>
                   </div>
                 );
               })}

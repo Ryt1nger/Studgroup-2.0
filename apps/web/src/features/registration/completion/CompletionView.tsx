@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { LivingMatter } from "../ui/LivingMatter";
+import { LivingMatter } from "../ui/ParticleSphere";
 import {
   PrimaryAction,
   RegistrationFrame,
