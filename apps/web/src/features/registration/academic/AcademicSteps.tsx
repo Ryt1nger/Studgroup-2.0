@@ -24,7 +24,7 @@ interface CommonProps {
   frameProps?: Omit<FrameProps, "children" | "footer">;
   issue?: AcademicIssue;
   onResolve: (action: IssueAction) => void;
-  onBack: () => void;
+  onBack?: () => void;
   backLabel?: string;
   onFeedback?: () => void;
   onContinueSaved: () => void;
@@ -40,6 +40,7 @@ function Back({
   submitting,
   backLabel = "← Назад",
 }: Pick<CommonProps, "onBack" | "submitting" | "backLabel">) {
+  if (!onBack) return null;
   return (
     <button
       className="academic-back"
@@ -386,17 +387,23 @@ function AccountForm({
         <Back
           submitting={submitting}
           backLabel={backLabel}
-          onBack={() => {
-            clearSecret();
-            onBack();
-          }}
+          onBack={
+            onBack
+              ? () => {
+                  clearSecret();
+                  onBack();
+                }
+              : undefined
+          }
         />
         <StepHeading step={3}>
           Введите реквизиты ЛК/СДО РАНХиГС для персональных учебных данных
         </StepHeading>
-        <p className="academic-note">
-          Тестовый режим. Не вводите реальные реквизиты.
-        </p>
+        {documents.documents.some((d) => d.synthetic) && (
+          <p className="academic-note">
+            Тестовый режим. Не вводите реальные реквизиты.
+          </p>
+        )}
         {(account.credentials_status === "saved" || account.revision > 0) && (
           <div className="academic-status" role="status">
             <p>{accountStatusText(account)}</p>

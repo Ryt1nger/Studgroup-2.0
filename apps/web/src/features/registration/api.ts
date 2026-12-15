@@ -113,7 +113,10 @@ export function createRegistrationApi(
     "X-Registration-Session-ID": context,
   });
   return {
-    authenticate: (body: AuthBody, signal: AbortSignal) =>
+    authenticate: (
+      body: AuthBody | { init_data: string },
+      signal: AbortSignal,
+    ) =>
       client.request({
         path: "/auth/telegram" satisfies keyof paths,
         method: "POST",

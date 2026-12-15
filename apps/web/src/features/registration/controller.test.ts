@@ -519,3 +519,26 @@ it("keeps each form mounted while the next form loads and ignores duplicate subm
   expect(publish.mock.calls.map(([v]) => v.kind)).toEqual(["account"]);
   controller.dispose();
 });
+
+it("client launch exchanges signed data without pretending to accept test consent", async () => {
+  const { api, academic, publish, controller: unused } = setup();
+  unused.dispose();
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    vi.fn(),
+    () => true,
+  );
+  const controller = createRegistrationController(api, publish, {
+    academic,
+    client,
+    clientLaunch: true,
+  });
+  await Promise.all([
+    controller.authenticate("signed"),
+    controller.authenticate("signed"),
+  ]);
+  expect(api.authenticate).toHaveBeenCalledOnce();
+  expect(api.authenticate.mock.calls[0]?.[0]).toEqual({ init_data: "signed" });
+  expect(publish.mock.calls.map(([view]) => view.kind)).toEqual(["name"]);
+  controller.dispose();
+});
