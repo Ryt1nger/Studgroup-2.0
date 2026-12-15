@@ -58,7 +58,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       createRegistrationApi(client),
       setView,
       {
-        academic: createAcademicIntegration(client),
+        academic: createAcademicIntegration(client, undefined, !syntheticOnly()),
         client,
         clientLaunch: !syntheticOnly(),
         openLink: (url) => {
@@ -105,12 +105,15 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     const resume = () => {
       delay = 4000;
       schedule();
-      if (!document.hidden) void instance.resume();
+      if (!document.hidden) void instance.resumeFromHost();
     };
     schedule();
     window.addEventListener("online", resume);
-    window.addEventListener("focus", resume);
-    window.addEventListener("pageshow", resume);
+    // Opening the keyboard or focusing a field is not a new app session.
+    const pageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) resume();
+    };
+    window.addEventListener("pageshow", pageShow);
     document.addEventListener("visibilitychange", resume);
     return () => {
       alive = false;
@@ -118,8 +121,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       instance.dispose();
       controller.current = null;
       window.removeEventListener("online", resume);
-      window.removeEventListener("focus", resume);
-      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("pageshow", pageShow);
       document.removeEventListener("visibilitychange", resume);
     };
   }, [platform]);

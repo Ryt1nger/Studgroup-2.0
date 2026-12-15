@@ -4,6 +4,7 @@ import {
   createAcademicGroupApi,
   type AcademicGroupInput,
   type AcademicRequest,
+  type InstitutionCatalog,
 } from "./api";
 import {
   classifyUniversityAccountFailure,
@@ -17,10 +18,15 @@ import {
 export function createAcademicIntegration(
   client: ReturnType<typeof createApiClient>,
   newId?: () => string,
+  useConfirmedState = false,
 ) {
   const group = createAcademicGroupApi(client);
   const account = createUniversityAccountApi(client, newId);
   let generation = 0;
+  // Non-secret catalog only, scoped to this verified session and in memory.
+  let cachedCatalog:
+    | { owner: string; expires: number; value: InstitutionCatalog }
+    | undefined;
 
   async function current<T>(
     request: AcademicRequest,
@@ -46,12 +52,23 @@ export function createAcademicIntegration(
   return {
     loadGroup(request: AcademicRequest, review = false) {
       return current(request, async (check) => {
-        const registration = await group.restore(request);
+        const registration = useConfirmedState
+          ? request.state
+          : await group.restore(request);
         check();
-        const catalog =
-          registration.next_step === "academic_group" || review
-            ? await group.institutions({ ...request, state: registration })
-            : undefined;
+        if (registration.next_step !== "academic_group" && !review) {
+          return { registration, catalog: undefined };
+        }
+        const owner = registration.user_id + ":" + registration.registration_session_id;
+        if (useConfirmedState && cachedCatalog?.owner === owner &&
+            Date.now() < cachedCatalog.expires && Date.parse(registration.session_expires_at) > Date.now()) {
+          return { registration, catalog: cachedCatalog.value };
+        }
+        const catalog = await group.institutions({ ...request, state: registration });
+        check();
+        if (useConfirmedState) {
+          cachedCatalog = { owner, expires: Math.min(Date.now() + 300_000, Date.parse(registration.session_expires_at)), value: catalog };
+        }
         return { registration, catalog };
       });
     },
@@ -64,9 +81,16 @@ export function createAcademicIntegration(
     },
     loadAccount(request: AcademicRequest) {
       return current(request, async (check) => {
-        const registration = await group.restore(request);
+        const registration = useConfirmedState
+          ? request.state
+          : await group.restore(request);
         check();
         const scoped = { ...request, state: registration };
+        if (useConfirmedState) {
+          const form = await account.form(scoped);
+          check();
+          return { registration, ...form };
+        }
         const status = await account.state(scoped);
         check();
         const documents = await account.documents(scoped);
@@ -80,9 +104,9 @@ export function createAcademicIntegration(
       input: Pick<SaveAccount, "login" | "password" | "consents">,
     ) {
       return current(request, async (check) => {
-        await account.save(request, operation, input);
+        const saved = await account.save(request, operation, input);
         check();
-        return account.recover(request, operation);
+        return account.recover(request, operation, useConfirmedState ? saved : undefined);
       });
     },
     removeAccount(request: AcademicRequest, operation: AccountOperation) {

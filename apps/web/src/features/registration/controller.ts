@@ -297,7 +297,12 @@ export function createRegistrationController(
     emit({
       kind: "account",
       registration: result.registration,
-      contextKey: ++formKey,
+      contextKey:
+        view.kind === "account" &&
+        view.registration.registration_session_id === result.registration.registration_session_id &&
+        view.registration.academic_group?.id === result.registration.academic_group?.id
+          ? view.contextKey
+          : ++formKey,
       account: result.account,
       documents: result.documents,
       submitting: false,
@@ -342,7 +347,12 @@ export function createRegistrationController(
       emit({
         kind: "group",
         registration: result.registration,
-        contextKey: ++formKey,
+        contextKey:
+          view.kind === "group" &&
+          view.registration.registration_session_id === result.registration.registration_session_id &&
+          view.editingGroup === (review === "group")
+            ? view.contextKey
+            : ++formKey,
         catalog: result.catalog,
         initialGroup: groupDraft,
         editingGroup: review === "group",
@@ -540,7 +550,9 @@ export function createRegistrationController(
       } else return;
       const request = start();
       try {
-        await restore(prior, request);
+        // This is navigation within a live, verified session, not a write.
+        // Every subsequent save still goes through the authorized API.
+        await render(prior, request);
       } catch (error) {
         failed(error, request, prior);
       }
@@ -578,12 +590,27 @@ export function createRegistrationController(
         // A returning user gets home only after a fresh proof + live decision.
         entered =
           restored.registration_complete && restored.access_scope === "product";
+        if (clientLaunch && restored.next_step === "display_name") {
+          // Warm the next step while the launch logo is still on screen.
+          try {
+            const warmed = await academic.loadGroup({ state: restored, signal: request.signal }, true);
+            if (!current(request) || !check(warmed.registration, restored)) return;
+          } catch (error) {
+            if (!current(request)) return;
+            if (sessionFailure(error)) throw error;
+            // A catalog outage must not prevent entering the name.
+          }
+        }
         await render(restored, request);
       } catch (error) {
         if (!current(request)) return;
         if (confirmed) failed(error, request, confirmed);
         else reset(message(error) + " Откройте приложение заново.");
       }
+    },
+    async resumeFromHost() {
+      // A host focus/visibility event must not abort a user-initiated write.
+      if (!active) await controller.resume();
     },
     async resume() {
       if (stopped || logoutContext || !accepted || !confirmed) return;

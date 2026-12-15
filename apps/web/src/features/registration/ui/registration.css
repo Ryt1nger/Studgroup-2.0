@@ -344,7 +344,15 @@
   border-radius: var(--reg-button-radius);
   color: #111214;
   background: #fff;
-  transition: transform 140ms var(--reg-easing), opacity 160ms;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  user-select: none;
+  touch-action: manipulation;
+  transition: opacity 160ms;
+}
+.reg-back:focus:not(:focus-visible) {
+  outline: none;
 }
 .reg-back svg {
   width: 23px;
@@ -359,7 +367,8 @@
   opacity: 0.42;
 }
 .reg-back:not(:disabled):active {
-  transform: scale(0.976);
+  background: #fff;
+  color: #111214;
 }
 .reg-primary:disabled,
 .reg-clear:disabled {
