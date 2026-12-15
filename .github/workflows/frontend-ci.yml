@@ -129,7 +129,9 @@ jobs:
       - name: Build actual staging delivery image and isolated test assets
         run: |
           docker build -t sg-fe-acceptance:ci -f "$RUNNER_TEMP/sg-gateway-context/infrastructure/docker/staging.Dockerfile" "$RUNNER_TEMP/sg-gateway-context"
-          docker run --rm --entrypoint python sg-fe-acceptance:ci -c 'from pathlib import Path; files=list(Path("/app/web").rglob("*")); assert not any(p.name=="registration-live.html" for p in files); forbidden=["identity-profile-test-v1","syntheticLaunch","test_consent","Согласен на тест","/auth/telegram"]; assert not any(s.encode() in p.read_bytes() for p in files if p.is_file() for s in forbidden)'
+          mkdir -p "$RUNNER_TEMP/sg-image-web"
+          docker run --rm --entrypoint tar sg-fe-acceptance:ci -C /app/web -cf - . | tar -xf - -C "$RUNNER_TEMP/sg-image-web"
+          node scripts/check-production.mjs "$RUNNER_TEMP/sg-image-web"
           export SG_TEST_ASSET_DIR="$RUNNER_TEMP/sg-gateway-assets"
           npx vite build --config vite.registration-test.config.ts --mode registration-test
           chmod -R a+rX "$SG_TEST_ASSET_DIR"
