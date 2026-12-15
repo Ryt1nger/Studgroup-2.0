@@ -1,10 +1,12 @@
 import {
   createContext,
   useContext,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 import symbol from "./assets/studgroup-symbol.png";
@@ -29,18 +31,56 @@ export type {
   MotionPhase,
 } from "./motion";
 
-// Start image decoding as soon as the registration module is loaded.
-const logoAssetsReady = Promise.all(
-  [symbol, wordmark].map((src) => {
-    const image = new Image();
-    image.src = src;
-    return image.decode();
-  }),
-).catch(() => undefined);
+// Wait for the actual rendered bitmaps, not just independent prefetches.
+function decoded(image: HTMLImageElement): Promise<void> {
+  const loaded = image.complete
+    ? Promise.resolve()
+    : new Promise<void>((resolve, reject) => {
+        image.addEventListener("load", () => resolve(), { once: true });
+        image.addEventListener("error", () => reject(new Error("Logo")), {
+          once: true,
+        });
+      });
+  return loaded.then(async () => {
+    if (!image.naturalWidth) throw new Error("Logo");
+    if (typeof image.decode === "function") await image.decode();
+  });
+}
 
-export function StudGroupLogo() {
+export function StudGroupLogo({ onReady }: { onReady: () => void }) {
+  const mark = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "fallback">(
+    "loading",
+  );
+  useLayoutEffect(() => {
+    const node = mark.current;
+    if (!node) return;
+    let active = true;
+    const finish = (result: "ready" | "fallback") => {
+      if (!active) return;
+      active = false;
+      window.clearTimeout(timer);
+      setStatus(result);
+      onReady();
+    };
+    const timer = window.setTimeout(() => finish("fallback"), 4000);
+    void Promise.all(Array.from(node.querySelectorAll("img"), decoded)).then(
+      () => finish("ready"),
+      () => finish("fallback"),
+    );
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [onReady]);
   return (
-    <div className="reg-logo" role="img" aria-label="StudGroup">
+    <div
+      ref={mark}
+      className="reg-logo"
+      role="img"
+      aria-label="StudGroup"
+      data-logo-state={status}
+    >
       <div className="reg-symbol-wrap">
         <img
           className="reg-symbol-halo"
@@ -53,6 +93,7 @@ export function StudGroupLogo() {
       <div className="reg-word-window">
         <img className="reg-word" src={wordmark} alt="" draggable={false} />
       </div>
+      {status === "fallback" && <span className="reg-logo-text">StudGroup</span>}
     </div>
   );
 }
@@ -168,6 +209,8 @@ function RegistrationShell({
   interrupted = false,
   composed = false,
 }: RegistrationFrameProps) {
+  const [logoReady, setLogoReady] = useState(false);
+  const markReady = useCallback(() => setLogoReady(true), []);
   const screenRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -195,7 +238,7 @@ function RegistrationShell({
   const motion = useRegistrationIntro(
     intro,
     interrupted,
-    logoAssetsReady,
+    logoReady,
     introReady,
   );
   const stage = {
@@ -215,7 +258,7 @@ function RegistrationShell({
       style={motionStyle}
     >
       <header ref={headerRef} className="reg-header">
-        <StudGroupLogo />
+        <StudGroupLogo onReady={markReady} />
       </header>
       {composed ? (
         <FrameContext.Provider value={stage}>{children}</FrameContext.Provider>
@@ -353,6 +396,34 @@ export function PrimaryAction({
         <path d="M3 12h17m-7-7 7 7-7 7" />
       </svg>
     </button>
+  );
+}
+
+export function ActionRow({
+  children,
+  onPrevious,
+  disabled,
+}: {
+  children: ReactNode;
+  onPrevious?: () => void;
+  disabled?: boolean;
+}) {
+  if (!onPrevious) return <>{children}</>;
+  return (
+    <div className="reg-action-row">
+      <button
+        type="button"
+        className="reg-back"
+        aria-label="Назад"
+        disabled={disabled}
+        onClick={onPrevious}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 12H4m7-7-7 7 7 7" />
+        </svg>
+      </button>
+      {children}
+    </div>
   );
 }
 

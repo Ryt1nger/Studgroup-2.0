@@ -127,6 +127,14 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
   const testLogout = syntheticOnly()
     ? () => void controller.current?.logout()
     : undefined;
+  const [direction, setDirection] = useState<"forward" | "back">("forward");
+  const previous = !syntheticOnly()
+    ? () => {
+        setDirection("back");
+        void controller.current?.back();
+      }
+    : undefined;
+  const forward = () => setDirection("forward");
   const retry = () => void controller.current?.retry();
   const feedback = () => platform.hapticFeedback?.();
   let screen;
@@ -165,15 +173,20 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       screen = (
         <AcademicGroupStep
           onBack={testLogout}
+          onPrevious={previous}
           backLabel="Выйти"
           registration={view.registration}
           contextKey={view.contextKey}
           catalog={view.catalog}
           initialGroup={view.initialGroup}
+          editingGroup={view.editingGroup}
           submitting={view.submitting}
           issue={view.issue}
           onEdit={(group) => controller.current?.editGroup(group)}
-          onSubmit={(input) => void controller.current?.saveGroup(input)}
+          onSubmit={(input) => {
+            forward();
+            void controller.current?.saveGroup(input);
+          }}
           onResolve={(action) => void controller.current?.resolve(action)}
           onContinueSaved={retry}
           onFeedback={feedback}
@@ -183,16 +196,23 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     case "account":
       screen = (
         <UniversityAccountStep
+          onPrevious={previous}
           registration={view.registration}
           contextKey={view.contextKey}
           documents={view.documents}
           account={view.account}
           submitting={view.submitting}
           issue={view.issue}
-          onSubmit={(input) => void controller.current?.saveAccount(input)}
+          onSubmit={(input) => {
+            forward();
+            void controller.current?.saveAccount(input);
+          }}
           onRemove={() => void controller.current?.removeAccount()}
           onResolve={(action) => void controller.current?.resolve(action)}
-          onContinueSaved={retry}
+          onContinueSaved={() => {
+            forward();
+            void controller.current?.continueAccount();
+          }}
           onFeedback={feedback}
         />
       );
@@ -201,6 +221,8 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       screen = (
         <CompletionView
           state={view.state}
+          onPrevious={previous}
+          previousDisabled={view.busy}
           onOpenTelegram={() =>
             void controller.current?.connectionIntent("open")
           }
@@ -243,7 +265,10 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       screen = (
         <IdentityView
           state={view}
-          onSubmit={(name) => void controller.current?.save(name)}
+          onSubmit={(name) => {
+            forward();
+            void controller.current?.save(name);
+          }}
           onEdit={(name) => controller.current?.editName(name)}
           onRetry={retry}
           onFeedback={feedback}
@@ -253,6 +278,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
   return (
     <RegistrationFrame
       composed
+      direction={direction}
       intro
       introReady={view.kind !== "launching" && view.kind !== "loading"}
       stepKey={view.kind === "completion" ? view.state.kind : view.kind}

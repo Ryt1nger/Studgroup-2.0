@@ -44,19 +44,23 @@ export function createAcademicIntegration(
   }
 
   return {
-    loadGroup(request: AcademicRequest) {
+    loadGroup(request: AcademicRequest, review = false) {
       return current(request, async (check) => {
         const registration = await group.restore(request);
         check();
         const catalog =
-          registration.next_step === "academic_group"
+          registration.next_step === "academic_group" || review
             ? await group.institutions({ ...request, state: registration })
             : undefined;
         return { registration, catalog };
       });
     },
-    saveGroup(request: AcademicRequest, input: AcademicGroupInput) {
-      return current(request, () => group.save(request, input));
+    saveGroup(
+      request: AcademicRequest,
+      input: AcademicGroupInput,
+      allowGroupChange = false,
+    ) {
+      return current(request, () => group.save(request, input, allowGroupChange));
     },
     loadAccount(request: AcademicRequest) {
       return current(request, async (check) => {

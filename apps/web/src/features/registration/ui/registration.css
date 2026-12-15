@@ -5,6 +5,8 @@
   --reg-border: #d5d5d8;
   --reg-surface: #fff;
   --reg-motion: 220ms;
+  --reg-button-height: 56px;
+  --reg-button-radius: 19px;
   --reg-easing: cubic-bezier(0.22, 1, 0.36, 1);
   --reg-reveal-easing: cubic-bezier(0.28, 0.78, 0.26, 1);
   --reg-logo-width: 290px;
@@ -61,7 +63,7 @@
   white-space: nowrap;
 }
 .reg-header {
-  flex: 0 0 64px;
+  flex: 0 0 54px;
   display: flex;
   justify-content: center;
 }
@@ -77,9 +79,30 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%) translateY(var(--reg-dock-offset, 0px))
-    scale(0.63);
+    scale(0.55);
   transition: transform var(--reg-dock-duration, 520ms) var(--reg-easing);
   will-change: transform;
+}
+/* Docked logo has a stable top anchor; keyboard resize changes only the body. */
+.reg-screen[data-intro-phase="ready"] .reg-logo {
+  top: calc(var(--reg-pad-top) + 22px);
+  transform: translate(-50%, -50%) scale(0.55);
+  transition: none;
+  will-change: auto;
+}
+.reg-logo[data-logo-state="loading"] {
+  visibility: hidden;
+}
+.reg-logo[data-logo-state="fallback"] :is(.reg-symbol-wrap, .reg-word-window) {
+  display: none;
+}
+.reg-logo-text {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font-size: 40px;
+  font-weight: 750;
+  letter-spacing: -0.06em;
 }
 .reg-symbol-wrap {
   position: absolute;
@@ -293,9 +316,9 @@
   align-items: center;
   justify-content: space-between;
   inline-size: 100%;
-  min-block-size: 56px;
+  min-block-size: var(--reg-button-height);
   padding: 16px 21px;
-  border-radius: 19px;
+  border-radius: var(--reg-button-radius);
   border: 0;
   background: #111214;
   color: white;
@@ -304,6 +327,39 @@
   transition:
     transform 140ms var(--reg-easing),
     opacity 160ms;
+}
+.reg-action-row {
+  display: grid;
+  grid-template-columns: var(--reg-button-height) minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.reg-back {
+  display: grid;
+  place-items: center;
+  width: var(--reg-button-height);
+  height: var(--reg-button-height);
+  padding: 0;
+  border: 1px solid #111214;
+  border-radius: var(--reg-button-radius);
+  color: #111214;
+  background: #fff;
+  transition: transform 140ms var(--reg-easing), opacity 160ms;
+}
+.reg-back svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.reg-back:disabled {
+  opacity: 0.42;
+}
+.reg-back:not(:disabled):active {
+  transform: scale(0.976);
 }
 .reg-primary:disabled,
 .reg-clear:disabled {
@@ -394,7 +450,6 @@
 }
 @media (max-height: 510px) {
   .reg-screen {
-    --reg-top-spacing: 12px;
     --reg-bottom-spacing: 12px;
   }
   .reg-body {
@@ -428,8 +483,9 @@
 }
 @media (max-height: 680px) {
   .reg-screen {
-    --reg-top-spacing: 8px;
     --reg-bottom-spacing: 16px;
+    --reg-button-height: 48px;
+    --reg-button-radius: 16px;
   }
   .reg-header {
     flex-basis: 50px;
@@ -447,9 +503,7 @@
     line-height: 1.32;
   }
   .reg-primary {
-    min-block-size: 48px;
     padding-block: 12px;
-    border-radius: 16px;
   }
 }
 @media (max-height: 460px) {

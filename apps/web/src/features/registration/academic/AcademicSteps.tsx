@@ -1,6 +1,7 @@
 import { useId, useState, type ComponentProps, type FormEvent } from "react";
 import type { RegistrationState } from "../api";
 import {
+  ActionRow,
   PrimaryAction,
   RegistrationFrame,
   StepHeading,
@@ -25,6 +26,7 @@ interface CommonProps {
   issue?: AcademicIssue;
   onResolve: (action: IssueAction) => void;
   onBack?: () => void;
+  onPrevious?: () => void;
   backLabel?: string;
   onFeedback?: () => void;
   onContinueSaved: () => void;
@@ -76,12 +78,17 @@ function StatusStep({
     <RegistrationFrame
       {...props.frameProps}
       footer={
-        <PrimaryAction
-          busy={props.loading || props.submitting}
-          onClick={() => props.onResolve(action)}
+        <ActionRow
+          onPrevious={action === "reauthenticate" ? undefined : props.onPrevious}
+          disabled={props.loading || props.submitting}
         >
-          {props.loading ? loadingText : issueLabel(action)}
-        </PrimaryAction>
+          <PrimaryAction
+            busy={props.loading || props.submitting}
+            onClick={() => props.onResolve(action)}
+          >
+            {props.loading ? loadingText : issueLabel(action)}
+          </PrimaryAction>
+        </ActionRow>
       }
     >
       <div className="academic-form">
@@ -119,6 +126,7 @@ function InlineIssue({ issue }: { issue?: AcademicIssue }) {
 export interface AcademicGroupStepProps extends CommonProps {
   catalog?: InstitutionCatalog;
   initialGroup?: string;
+  editingGroup?: boolean;
   onEdit?: (group: string) => void;
   onSubmit: (input: AcademicGroupInput) => void;
 }
@@ -149,6 +157,8 @@ function GroupForm({
   registration,
   catalog,
   initialGroup = "",
+  editingGroup = false,
+  onPrevious,
   onEdit,
   submitting,
   frameProps,
@@ -160,7 +170,7 @@ function GroupForm({
   onContinueSaved,
 }: AcademicGroupStepProps) {
   const id = useId();
-  const saved = registration.academic_group;
+  const saved = editingGroup ? null : registration.academic_group;
   const institution = catalog?.institutions.find(
     (item) => item.id === "ranepa",
   );
@@ -189,9 +199,11 @@ function GroupForm({
     <RegistrationFrame
       {...frameProps}
       footer={
-        <PrimaryAction form={id} busy={submitting} disabled={!saved && empty}>
-          Продолжить
-        </PrimaryAction>
+        <ActionRow onPrevious={onPrevious} disabled={submitting}>
+          <PrimaryAction form={id} busy={submitting} disabled={!saved && empty}>
+            Продолжить
+          </PrimaryAction>
+        </ActionRow>
       }
     >
       <form className="academic-form" id={id} onSubmit={submit} noValidate>
@@ -317,6 +329,7 @@ function AccountForm({
   onSubmit,
   onRemove,
   onBack,
+  onPrevious,
   backLabel,
   onFeedback,
   onContinueSaved,
@@ -366,13 +379,21 @@ function AccountForm({
     <RegistrationFrame
       {...frameProps}
       footer={
-        <PrimaryAction
-          form={id}
-          disabled={confirmRemove || (showForm && !ready)}
-          busy={submitting}
+        <ActionRow
+          onPrevious={onPrevious && (() => {
+            clearSecret();
+            onPrevious();
+          })}
+          disabled={submitting || confirmRemove}
         >
-          {action}
-        </PrimaryAction>
+          <PrimaryAction
+            form={id}
+            disabled={confirmRemove || (showForm && !ready)}
+            busy={submitting}
+          >
+            {action}
+          </PrimaryAction>
+        </ActionRow>
       }
     >
       <form

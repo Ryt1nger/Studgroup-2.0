@@ -12,7 +12,7 @@ let introClaimed = false;
 export function useRegistrationIntro(
   requested: boolean,
   interrupted: boolean,
-  assetsReady?: Promise<unknown>,
+  assetsReady = true,
   contentReady = true,
 ) {
   const claimedHere = useRef(false);
@@ -31,6 +31,7 @@ export function useRegistrationIntro(
       if (requested) introClaimed = true;
       return;
     }
+    if (!assetsReady && !interrupted) return;
     if (interrupted || (introClaimed && !claimedHere.current)) {
       completed.current = true;
       setPhase("ready");
@@ -80,10 +81,7 @@ export function useRegistrationIntro(
       schedule(registrationMotion.wordAt, "word");
       schedule(registrationMotion.dockAt, "hold");
     };
-    if (assetsReady) {
-      timers.push(window.setTimeout(start, 500));
-      void assetsReady.then(start, start);
-    } else start();
+    start();
     reduced.addEventListener("change", onReduced);
     document.addEventListener("visibilitychange", onVisibility);
     return cleanup;
@@ -93,7 +91,7 @@ export function useRegistrationIntro(
   // and a real, server-confirmed screen is mounted behind it. Two frames
   // allow the already-mounted screen to settle before the dock movement.
   useLayoutEffect(() => {
-    if (!requested || interrupted || phase !== "hold" || !contentReady) return;
+    if (!requested || interrupted || !assetsReady || phase !== "hold" || !contentReady) return;
     if (
       snapped ||
       document.hidden ||
@@ -110,7 +108,7 @@ export function useRegistrationIntro(
       cancelAnimationFrame(first);
       cancelAnimationFrame(second);
     };
-  }, [requested, interrupted, phase, contentReady, snapped]);
+  }, [requested, interrupted, phase, assetsReady, contentReady, snapped]);
 
   useLayoutEffect(() => {
     if (phase === "ready") {

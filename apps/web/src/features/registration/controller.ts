@@ -44,6 +44,7 @@ export type RegistrationView =
       contextKey: number;
       catalog?: InstitutionCatalog;
       initialGroup: string;
+      editingGroup?: boolean;
       submitting: boolean;
       issue?: AcademicIssue;
     }
@@ -81,6 +82,7 @@ export function createRegistrationController(
   let active: AbortController | undefined;
   let draft: string | undefined;
   let groupDraft = "";
+  let review: "name" | "group" | "account" | undefined;
   let accountOperation: AccountOperation | undefined;
   let accountSnapshot: UniversityAccount | undefined;
   let connection: ConnectionState | undefined;
@@ -110,6 +112,7 @@ export function createRegistrationController(
     confirmed = undefined;
     draft = undefined;
     groupDraft = "";
+    review = undefined;
     accountOperation = undefined;
     accountSnapshot = undefined;
     entered = false;
@@ -131,11 +134,15 @@ export function createRegistrationController(
   };
   const current = (request: AbortController) =>
     !stopped && active === request && !request.signal.aborted;
-  const check = (result: RegistrationState, expected: RegistrationState) => {
+  const check = (
+    result: RegistrationState,
+    expected: RegistrationState,
+    allowGroupChange = false,
+  ) => {
     if (
       result.user_id !== expected.user_id ||
       result.registration_session_id !== expected.registration_session_id ||
-      (expected.academic_group &&
+      (!allowGroupChange && expected.academic_group &&
         (result.academic_group?.id !== expected.academic_group.id ||
           result.academic_group.group_code !==
             expected.academic_group.group_code ||
@@ -217,7 +224,7 @@ export function createRegistrationController(
     } else if (
       prior &&
       view.kind === "name" &&
-      confirmed?.next_step === "display_name" &&
+      (confirmed?.next_step === "display_name" || review === "name") &&
       adopt(prior)
     ) {
       emit({
@@ -306,7 +313,8 @@ export function createRegistrationController(
   ) {
     // Keep the submitted form mounted until the next complete view is ready.
     if (!current(request) || !adopt(state)) return;
-    if (state.next_step === "display_name") {
+    if (state.registration_complete || state.access_scope === "product") review = undefined;
+    if (state.next_step === "display_name" || review === "name") {
       active = undefined;
       emit({
         kind: "name",
@@ -317,13 +325,15 @@ export function createRegistrationController(
       return;
     }
     draft = undefined;
-    if (state.next_step === "academic_group") {
-      const result = await academic.loadGroup({
-        state,
-        signal: request.signal,
-      });
+    if (state.next_step === "academic_group" || review === "group") {
+      const scope = { state, signal: request.signal };
+      const result = review === "group"
+        ? await academic.loadGroup(scope, true)
+        : await academic.loadGroup(scope);
       if (!current(request) || !check(result.registration, state)) return;
-      if (result.registration.next_step !== "academic_group") {
+      if (result.registration.registration_complete ||
+          (review !== "group" && result.registration.next_step !== "academic_group")) {
+        review = undefined;
         await render(result.registration, request);
         return;
       }
@@ -335,6 +345,7 @@ export function createRegistrationController(
         contextKey: ++formKey,
         catalog: result.catalog,
         initialGroup: groupDraft,
+        editingGroup: review === "group",
         submitting: false,
         issue,
       });
@@ -344,6 +355,7 @@ export function createRegistrationController(
     if (
       accountOperation ||
       state.next_step === "university_account" ||
+      review === "account" ||
       forceAccount
     ) {
       await renderAccount(state, request, issue);
@@ -513,6 +525,31 @@ export function createRegistrationController(
   }
 
   const controller = {
+    async back() {
+      if (!clientLaunch || stopped || active || !confirmed || confirmed.registration_complete) return;
+      const prior = confirmed;
+      if (view.kind === "group" && !view.submitting) {
+        review = "name";
+        draft = prior.display_name ?? "";
+      } else if (view.kind === "account" && !view.submitting && prior.academic_group) {
+        review = "group";
+        groupDraft = prior.academic_group.group_code;
+      } else if (view.kind === "completion" && !view.busy &&
+                 (view.state.kind === "install" || view.state.kind === "membership")) {
+        review = "account";
+      } else return;
+      const request = start();
+      try {
+        await restore(prior, request);
+      } catch (error) {
+        failed(error, request, prior);
+      }
+    },
+    async continueAccount() {
+      if (stopped || active || view.kind !== "account") return;
+      review = undefined;
+      await controller.resume();
+    },
     async authenticate(proof: string) {
       if (stopped || active || view.kind !== "consent") return;
       clearPrivate();
@@ -610,6 +647,7 @@ export function createRegistrationController(
         if (!current(request) || !check(result, prior)) return;
         if (result.next_step === "display_name" || !result.display_name)
           throw new ApiFailure("invalid-response");
+        if (review === "name") review = result.academic_group ? "group" : undefined;
         await render(result, request);
       } catch (error) {
         failed(error, request, prior);
@@ -625,7 +663,7 @@ export function createRegistrationController(
         active ||
         !confirmed ||
         view.kind !== "group" ||
-        confirmed.next_step !== "academic_group" ||
+        (confirmed.next_step !== "academic_group" && review !== "group") ||
         !view.catalog?.institutions.some(
           (item) => item.id === input.institution_id,
         )
@@ -637,11 +675,16 @@ export function createRegistrationController(
       const request = start();
       emit({ ...old, submitting: true, issue: undefined });
       try {
-        const result = await academic.saveGroup(
-          { state: prior, signal: request.signal },
-          input,
-        );
-        if (!current(request) || !check(result, prior)) return;
+        const correcting = review === "group";
+        const scope = { state: prior, signal: request.signal };
+        const result = correcting
+          ? await academic.saveGroup(scope, input, true)
+          : await academic.saveGroup(scope, input);
+        if (!current(request) || !check(result, prior, correcting)) return;
+        if (correcting) {
+          review = result.next_step === "bot_connection" ? "account" : undefined;
+          accountSnapshot = undefined;
+        }
         await render(result, request);
       } catch (error) {
         await recoverWrite(prior, request, error, "group", old);
@@ -668,6 +711,7 @@ export function createRegistrationController(
         if (!current(request) || !check(recovered.registration, prior)) return;
         accountOperation = undefined;
         accountSnapshot = recovered.account;
+        review = undefined;
         await render(recovered.registration, request);
       } catch (error) {
         await recoverWrite(prior, request, error, "account", old);

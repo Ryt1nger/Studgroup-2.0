@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { LivingMatter } from "../ui/ParticleSphere";
 import {
+  ActionRow,
   PrimaryAction,
   RegistrationFrame,
   StepHeading,
@@ -95,6 +96,8 @@ export type CompletionState =
 export interface CompletionViewProps {
   state: CompletionState;
   onOpenTelegram: () => void;
+  onPrevious?: () => void;
+  previousDisabled?: boolean;
   onCheck: () => void;
   onConfirmChat: () => void;
   onCancelChat: () => void;
@@ -309,6 +312,8 @@ const blockedText = {
 export function CompletionView({
   state,
   onOpenTelegram,
+  onPrevious,
+  previousDisabled,
   onCheck,
   onConfirmChat,
   onCancelChat,
@@ -337,11 +342,13 @@ export function CompletionView({
       );
       footer = (
         <div className="completion-actions">
-          <TelegramAction
-            onClick={onOpenTelegram}
-            busy={state.opening}
-            synthetic={state.synthetic}
-          />
+          <ActionRow onPrevious={onPrevious} disabled={previousDisabled || state.opening}>
+            <TelegramAction
+              onClick={onOpenTelegram}
+              busy={state.opening}
+              synthetic={state.synthetic}
+            />
+          </ActionRow>
           <TextAction onClick={onCheck}>Я уже добавил(а) бота →</TextAction>
         </div>
       );
@@ -356,7 +363,9 @@ export function CompletionView({
         </div>
       );
       footer = (
-        <PrimaryAction onClick={onCheck}>Проверить членство</PrimaryAction>
+        <ActionRow onPrevious={onPrevious} disabled={previousDisabled}>
+          <PrimaryAction onClick={onCheck}>Проверить членство</PrimaryAction>
+        </ActionRow>
       );
       break;
     case "checking":
