@@ -195,9 +195,13 @@ test("Registration UI: readiness gates the intro and step transitions", async ({
   const geometry = await screen.evaluate((node) => {
     const frame = node.getBoundingClientRect();
     const mark = node.querySelector(".reg-logo")!.getBoundingClientRect();
-    return Math.abs(mark.top + mark.height / 2 - frame.top - frame.height / 2);
+    return {
+      x: Math.abs(mark.left + mark.width / 2 - frame.left - frame.width / 2),
+      y: Math.abs(mark.top + mark.height / 2 - frame.top - frame.height / 2),
+    };
   });
-  expect(geometry).toBeLessThan(3);
+  expect(geometry.x).toBeLessThan(3);
+  expect(geometry.y).toBeLessThan(3);
   const identity = await logo.elementHandle();
   await page.getByRole("button", { name: "Данные готовы" }).click();
   await expect(screen).toHaveAttribute("data-intro-phase", "dock");
@@ -217,4 +221,36 @@ test("Registration UI: readiness gates the intro and step transitions", async ({
     ),
   ).toBe(true);
   await identity?.dispose();
+});
+
+test("Registration UI: stale Telegram height cannot compress the form", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(fixture);
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty(
+      "--tg-viewport-height",
+      "480px",
+    );
+  });
+  const screen = page.locator(".reg-screen");
+  await expect(screen).toHaveAttribute("data-intro-phase", "ready");
+  const layout = await screen.evaluate((node) => {
+    const frame = node.getBoundingClientRect();
+    const body = node.querySelector(".reg-body")!.getBoundingClientRect();
+    const content = node.querySelector(".reg-content")!.getBoundingClientRect();
+    const footer = node.querySelector(".reg-footer")!.getBoundingClientRect();
+    return {
+      height: frame.height,
+      centered: Math.abs(
+        content.top + content.height / 2 - body.top - body.height / 2,
+      ),
+      footerBottom: frame.bottom - footer.bottom,
+    };
+  });
+  expect(layout.height).toBeGreaterThan(830);
+  expect(layout.centered).toBeLessThan(4);
+  expect(layout.footerBottom).toBeLessThan(90);
 });

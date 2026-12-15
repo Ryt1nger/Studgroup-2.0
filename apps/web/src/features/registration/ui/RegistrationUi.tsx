@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   type ReactNode,
 } from "react";
@@ -167,6 +168,30 @@ function RegistrationShell({
   interrupted = false,
   composed = false,
 }: RegistrationFrameProps) {
+  const screenRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const screen = screenRef.current;
+    const header = headerRef.current;
+    if (!screen || !header) return;
+    const measure = () => {
+      // Only a pixel offset is animated. No nested viewport calc inside
+      // transform: older Telegram WebViews may reject the entire transform.
+      const offset = header.offsetTop + 22 - screen.clientHeight / 2;
+      screen.style.setProperty("--reg-dock-offset", offset + "px");
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(screen);
+    observer.observe(header);
+    window.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("resize", measure);
+    };
+  }, []);
   const motion = useRegistrationIntro(
     intro,
     interrupted,
@@ -183,12 +208,13 @@ function RegistrationShell({
   };
   return (
     <div
+      ref={screenRef}
       className="reg-screen"
       data-intro-phase={motion.phase}
       data-motion-interrupted={stage.interrupted || undefined}
       style={motionStyle}
     >
-      <header className="reg-header">
+      <header ref={headerRef} className="reg-header">
         <StudGroupLogo />
       </header>
       {composed ? (
