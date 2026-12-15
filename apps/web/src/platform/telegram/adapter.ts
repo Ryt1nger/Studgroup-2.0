@@ -3,6 +3,7 @@ import {
   init,
   initData,
   miniApp,
+  openTelegramLink,
   retrieveLaunchParams,
   themeParams,
   viewport,
@@ -144,6 +145,16 @@ export function startTelegram(
     ready,
     getLaunchProof: () =>
       !disposed && purgeSdkLaunchCache() ? proof : undefined,
+    openTelegramLink: (url) => {
+      if (disposed || sdkReleased) return;
+      try {
+        openTelegramLink(url);
+      } catch {
+        window.location.assign(url);
+      } finally {
+        purgeSdkLaunchCache();
+      }
+    },
     hapticFeedback: () => {
       if (sdkReleased || disposed || !initialized) return;
       try {

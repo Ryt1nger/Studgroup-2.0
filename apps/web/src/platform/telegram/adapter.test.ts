@@ -14,10 +14,12 @@ const sdk = vi.hoisted(() => ({
   viewportBind: vi.fn(),
   ready: vi.fn(),
   haptic: vi.fn(),
+  open: vi.fn(),
 }));
 
 vi.mock("@tma.js/sdk", () => ({
   retrieveLaunchParams: sdk.launch,
+  openTelegramLink: sdk.open,
   init: sdk.init,
   initData: { restore: sdk.restore, raw: sdk.raw },
   themeParams: {
@@ -71,6 +73,17 @@ describe("Telegram host adapter", () => {
     expect(unbindTheme).toHaveBeenCalledOnce();
     expect(unbindViewport).toHaveBeenCalledOnce();
     expect(disposeBrowser).toHaveBeenCalledOnce();
+  });
+
+  it("uses native Telegram navigation while the host is active", async () => {
+    const host = startTelegram(vi.fn());
+    await host?.ready;
+    const url = "https://t.me/StudyBot?startgroup=fixture";
+    host?.openTelegramLink?.(url);
+    expect(sdk.open).toHaveBeenCalledWith(url);
+    host?.dispose();
+    host?.openTelegramLink?.(url);
+    expect(sdk.open).toHaveBeenCalledOnce();
   });
 
   it("uses optional haptics only while the host is active", async () => {
