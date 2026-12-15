@@ -141,3 +141,37 @@ describe("Telegram host adapter", () => {
     expect(sdk.viewportBind).not.toHaveBeenCalled();
   });
 });
+
+it("keeps the original proof if the SDK clears its cache after startup", async () => {
+  sdk.launch.mockReturnValue(undefined);
+  sdk.init.mockReturnValue(undefined);
+  sdk.restore.mockReturnValue(undefined);
+  sdk.viewportMount.mockResolvedValue(undefined);
+  sdk.raw.mockReturnValueOnce("current-proof").mockReturnValue(undefined);
+  const platform = startTelegram(vi.fn());
+  expect(await platform?.ready).toBe("ready");
+  expect(platform?.getLaunchProof()).toBe("current-proof");
+  platform?.dispose();
+  expect(platform?.getLaunchProof()).toBeUndefined();
+});
+
+it("recovers a desktop fragment when optional launch metadata fails", async () => {
+  const raw = "user=%7B%7D&auth_date=123&hash=example";
+  vi.stubGlobal("window", {
+    location: { hash: "#tgWebAppData=" + encodeURIComponent(raw) },
+  });
+  try {
+    sdk.launch.mockImplementationOnce(() => {
+      throw new Error("theme unavailable");
+    });
+    const dispose = vi.fn();
+    const host = startTelegram(dispose);
+    expect(await host?.ready).toBe("ready");
+    expect(host?.getLaunchProof()).toBe(raw);
+    host?.dispose();
+    expect(host?.getLaunchProof()).toBeUndefined();
+    expect(dispose).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -7,6 +7,7 @@ import {
   themeParams,
   viewport,
 } from "@tma.js/sdk";
+import { currentLaunchProof } from "./launchProof";
 import type { Platform } from "../types";
 
 // SDK 3.3.0 unbinds theme subscriptions but can leave inline variables behind.
@@ -56,10 +57,26 @@ function purgeSdkLaunchCache(): boolean {
 export function startTelegram(
   disposeViewport: () => void,
 ): Platform | undefined {
+  let proof =
+    typeof window === "undefined"
+      ? undefined
+      : currentLaunchProof(window.location.hash);
   try {
     retrieveLaunchParams();
   } catch {
-    return undefined;
+    // Desktop launches can carry intact initData with missing presentation
+    // parameters. Preserve the signed string only for server verification.
+    if (!proof || !purgeSdkLaunchCache()) return undefined;
+    return {
+      kind: "telegram",
+      ready: Promise.resolve("ready"),
+      getLaunchProof: () => proof,
+      dispose: () => {
+        if (!proof) return;
+        proof = undefined;
+        disposeViewport();
+      },
+    };
   }
   const restoreHostCss = captureHostCss();
   let cleanup: (() => void) | undefined;
@@ -67,12 +84,12 @@ export function startTelegram(
   let unbindViewport: (() => void) | undefined;
   let disposed = false;
   let initialized = false;
-  let proofRestored = false;
+
   let sdkReleased = false;
   const releaseSdk = () => {
     if (sdkReleased) return;
     sdkReleased = true;
-    proofRestored = false;
+    proof = undefined;
     try {
       unbindViewport?.();
       unbindTheme?.();
@@ -88,8 +105,8 @@ export function startTelegram(
       cleanup = init();
       initialized = true;
       initData.restore();
-      proofRestored = !!initData.raw();
-      if (!proofRestored) throw new Error("Launch proof unavailable");
+      proof ??= initData.raw();
+      if (!proof) throw new Error("Launch proof unavailable");
 
       // Presentation capabilities are not authentication requirements.
       // Desktop clients may omit viewport/safe-area replies. Keep the
@@ -117,6 +134,7 @@ export function startTelegram(
       if (!purgeSdkLaunchCache()) throw new Error("Launch cache unavailable");
       return "ready";
     } catch {
+      if (!disposed && proof && purgeSdkLaunchCache()) return "ready";
       releaseSdk();
       return "degraded";
     }
@@ -125,9 +143,7 @@ export function startTelegram(
     kind: "telegram",
     ready,
     getLaunchProof: () =>
-      proofRestored && !disposed && purgeSdkLaunchCache()
-        ? initData.raw()
-        : undefined,
+      !disposed && purgeSdkLaunchCache() ? proof : undefined,
     hapticFeedback: () => {
       if (sdkReleased || disposed || !initialized) return;
       try {
