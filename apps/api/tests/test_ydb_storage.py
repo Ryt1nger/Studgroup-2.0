@@ -3,6 +3,7 @@
 import asyncio
 import os
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from uuid import uuid4
 
 import pytest
@@ -259,3 +260,30 @@ async def test_registration_never_uses_postgres(app, monkeypatch):
             assert (await client.put("/registration/profile", json={"display_name": "Synthetic YDB only"}, headers=context(state))).status_code == 200
             assert (await client.get("/registration/state", headers=context(state))).status_code == 200
             assert (await client.delete("/auth/session", headers=context(state))).status_code == 200
+
+
+async def test_staging_reset_in_disposable_ydb_preserves_schema(app):
+    from studgroup_api.staging_reset import clear_accounts
+
+    store = app.state.registration_store
+    user = synthetic_id()
+    async with client_for(app) as client:
+        await login(client, launch(user))
+    now = datetime.now(UTC)
+    with pytest.raises(RuntimeError, match="Account set changed"):
+        store.transaction_once(lambda repo: clear_accounts(repo, now - timedelta(days=1), now), monotonic() + 30)
+    assert store.run_native(lambda repo: repo.one("telegram_accounts", user))
+    with pytest.raises(RuntimeError, match="proofs"):
+        store.transaction_once(lambda repo: clear_accounts(repo, now, now + timedelta(seconds=1)), monotonic() + 30)
+    # Exercise all DELETE statements in the isolated test DB without committing.
+    class Rollback(Exception):
+        pass
+
+    def exercise(repo):
+        assert clear_accounts(repo, now, now + timedelta(days=1)) > 0
+        raise Rollback
+
+    with pytest.raises(Rollback):
+        store.transaction_once(exercise, monotonic() + 45)
+    store.run_native(store.check_version)
+    assert store.run_native(lambda repo: repo.one("telegram_accounts", user))
