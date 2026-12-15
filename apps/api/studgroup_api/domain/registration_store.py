@@ -32,6 +32,9 @@ class RegistrationRepository(Protocol):
     def confirm_group_selection(
         self, user_id: UUID, group: AcademicGroup, now: datetime
     ) -> AcademicGroupSelection: ...
+    def replace_group_selection(
+        self, auth: AuthSession, expected: AcademicGroupSelection, group: AcademicGroup, now: datetime
+    ) -> AcademicGroupSelection: ...
     def university_account_state(self, user_id: UUID, institution_id: str) -> AccountState: ...
     def university_account_envelope(
         self, context: AuthorizedContext, expected_revision: int,

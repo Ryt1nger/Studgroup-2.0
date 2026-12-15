@@ -12,6 +12,7 @@ from studgroup_api.domain.academic_group import (
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import (
     AcademicGroup,
+    AcademicGroupSelection,
     RegistrationCode,
     RegistrationError,
     RegistrationState,
@@ -50,21 +51,28 @@ class AcademicGroupService:
         if token is None:
             raise RegistrationError(RegistrationCode.INVALID_SESSION)
 
-        def admission(repo: RegistrationRepository) -> tuple[str, RegistrationState | None]:
+        def admission(repo: RegistrationRepository) -> tuple[str, RegistrationState | None, AcademicGroupSelection | None]:
             auth = self.registration.require_session(repo, token, context)
             state = repo.state(auth)
             if not valid_institution_id(institution_id):
                 raise RegistrationError(RegistrationCode.INSTITUTION_NOT_SUPPORTED)
             code = normalize_group_code(group_code)
             if state.academic_group is not None:
-                if (state.academic_group.institution_id, state.academic_group.group_code) != (institution_id, code):
+                if (state.academic_group.institution_id, state.academic_group.group_code) == (institution_id, code):
+                    return code, state, None
+                if (self.registration.consent_version is not None or state.registration_complete
+                        or state.next_step not in {RegistrationStep.UNIVERSITY_ACCOUNT, RegistrationStep.BOT_CONNECTION}
+                        or state.academic_group.institution_id != institution_id):
                     raise RegistrationError(RegistrationCode.STEP_CONFLICT)
-                return code, state
+                selection = repo.get_group_selection(auth.user_id)
+                if selection is None:
+                    raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+                return code, None, selection
             if state.next_step != RegistrationStep.ACADEMIC_GROUP or state.display_name is None:
                 raise RegistrationError(RegistrationCode.STEP_CONFLICT)
-            return code, None
+            return code, None, None
 
-        code, prior = self.registration.database.run_transaction(admission, deadline=deadline)
+        code, prior, expected = self.registration.database.run_transaction(admission, deadline=deadline)
         if prior is not None:
             return prior
         group = self.catalog.resolve(institution_id, code, deadline=deadline)
@@ -76,7 +84,10 @@ class AcademicGroupService:
         def confirm(repo: RegistrationRepository) -> RegistrationState:
             # Recheck authorization after independent PG commit. Only YDB retries this callback.
             auth = self.registration.require_session(repo, token, context)
-            repo.confirm_group_selection(auth.user_id, group, utc_now())
+            if expected is None:
+                repo.confirm_group_selection(auth.user_id, group, utc_now())
+            else:
+                repo.replace_group_selection(auth, expected, group, utc_now())
             return repo.state(auth)
 
         return self.registration.database.run_transaction(confirm, deadline=deadline)

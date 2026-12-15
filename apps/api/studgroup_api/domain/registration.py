@@ -72,7 +72,7 @@ class AcademicGroup:
 
 @dataclass(frozen=True)
 class AcademicGroupSelection:
-    """Persisted selection, not membership or permission. Version 1 is immutable."""
+    """Persisted selection, not membership or permission. Corrections advance its revision."""
 
     group: AcademicGroup
     version: int

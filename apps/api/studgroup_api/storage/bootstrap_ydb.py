@@ -59,7 +59,7 @@ def replace_job(repo: YdbRepository, task: PersonalTask | None, user_id: UUID, n
 def task_from(row: Row) -> PersonalTask:
     if (
         row["institution_id"] != "ranepa"
-        or type(row["selection_version"]) is not int or row["selection_version"] != 1
+        or type(row["selection_version"]) is not int or not 1 <= row["selection_version"] <= (1 << 53) - 1
         or type(row["account_revision"]) is not int or row["account_revision"] <= 0
     ):
         raise broken()

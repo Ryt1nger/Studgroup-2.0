@@ -361,3 +361,25 @@ async def test_pg_has_only_catalog_no_personal_columns(app):
             "LATERAL aclexplode(n.nspacl) a WHERE n.nspname='studgroup_product' "
             "AND a.grantee=0 AND a.privilege_type='USAGE')"
         )).scalar_one()
+
+
+async def test_client_can_correct_group_before_connecting_bot(app, monkeypatch):
+    from studgroup_api.application.academic_group import AcademicGroupService
+
+    store = app.state.registration_store
+    monkeypatch.setattr(store, "consent_version", None)
+    service = RegistrationService(store, settings().registration_test_signing_key.get_secret_value(), consent_version=None)
+    groups = AcademicGroupService(service, AcademicGroupCatalog(app.state.database))
+    first, token = service.authenticate(launch(synthetic_id()), None, False, None, None)
+    ctx = str(first.registration_session_id)
+    assert token is not None
+    service.save_profile(token, ctx, "Synthetic correction")
+    old = groups.save(token, ctx, "ranepa", code())
+    updated = groups.save(token, ctx, "ranepa", code())
+    assert updated.user_id == old.user_id
+    assert updated.academic_group != old.academic_group
+    assert updated.next_step == "university_account"
+    selection = store.run_transaction(lambda repo: repo.get_group_selection(updated.user_id))
+    assert selection.version == 2
+    assert selection.group == updated.academic_group
+    assert service.state(token, ctx) == updated

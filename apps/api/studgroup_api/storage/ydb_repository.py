@@ -33,6 +33,7 @@ from studgroup_api.domain.university_account import (
     Operation,
     Purpose,
     check_revision,
+    next_revision,
     validate_owner,
     view,
 )
@@ -240,7 +241,7 @@ class YdbRepository:
         if (
             uuid_value(row["user_id"]) != user_id
             or not isinstance(institution, str) or not valid_institution_id(institution)
-            or not isinstance(code, str) or type(version) is not int or version != 1
+            or not isinstance(code, str) or type(version) is not int or not 1 <= version <= (1 << 53) - 1
         ):
             raise broken()
         try:
@@ -280,6 +281,72 @@ class YdbRepository:
             "updated_at": now,
         })
         return AcademicGroupSelection(group, 1, now)
+
+    def replace_group_selection(
+        self, auth: AuthSession, expected: AcademicGroupSelection, group: AcademicGroup, now: datetime,
+    ) -> AcademicGroupSelection:
+        """Correct a client selection before bot connection starts. One native commit.
+
+        LK ciphertext is bound to the old group and selection revision. Revoke
+        it using the ordinary consent/credential mutation, retain the audit,
+        and require fresh credentials for the new selection.
+        """
+        uid = auth.user_id
+        _, progress = self.identity(uid)
+        selected = self._selection(uid)
+        if (self.consent_version is not None or selected != expected
+                or progress["next_step"] not in {RegistrationStep.UNIVERSITY_ACCOUNT, RegistrationStep.BOT_CONNECTION}
+                or group.institution_id != expected.group.institution_id
+                or self.one("registration_completions", str(uid)) is not None
+                or self.one("telegram_onboarding", str(uid)) is not None
+                or self.select("telegram_connection_attempts", {"user_id": str(uid)})
+                or self.select("telegram_group_memberships", {"user_id": str(uid)})):
+            raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+        if group == expected.group:
+            return expected
+        if not valid_institution_id(group.institution_id) or normalize_group_code(group.group_code) != group.group_code:
+            raise broken()
+        account = self.university_account_state(uid, expected.group.institution_id)
+        if account.saved:
+            from studgroup_api.application.university_account import Mutation
+
+            context = AuthorizedContext(uid, expected.group.institution_id, auth.id,
+                                        expected.group.id, expected.version)
+            operation_id = uuid4()
+            revision = next_revision(account.revision)
+            events = []
+            for slot in (account.storage, account.access):
+                original = slot.acceptance
+                if original is None:
+                    raise broken()
+                events.append(ConsentEvent(
+                    uuid4(), uid, context.institution_id, auth.id,
+                    original.purpose, original.version, original.document_sha256,
+                    "withdrawn", now, operation_id, original.event_id, synthetic=False,
+                ))
+            withdrawn = ConsentSlot(ConsentStatus.WITHDRAWN)
+            self.apply_university_account(context, Mutation(
+                AccountState(revision, False, None, withdrawn, withdrawn),
+                Operation(operation_id, "delete", account.revision, revision),
+                tuple(events), None, "university_account",
+            ))
+        from studgroup_api.storage.bootstrap_ydb import replace_job
+
+        replace_job(self, None, uid, now)
+        for table in ("client_enrollment", "telegram_synthetic_prerequisites", "registration_academic_groups"):
+            decl, params = self.parameters(table, {"user_id": str(uid)})
+            self.rows(f"{decl} DELETE FROM {table} WHERE user_id = $user_id;", params)
+        version = next_revision(expected.version)
+        self.insert("registration_academic_groups", {
+            "user_id": str(uid), "academic_group_id": str(group.id),
+            "institution_id": group.institution_id, "normalized_group_code": group.group_code,
+            "selection_version": version, "selected_at": now,
+        })
+        self.update("registration_sessions", {
+            "user_id": str(uid), "next_step": RegistrationStep.UNIVERSITY_ACCOUNT.value,
+            "updated_at": now,
+        })
+        return AcademicGroupSelection(group, version, now)
 
     def auth(self, session_id: UUID) -> AuthSession:
         row = self.one("auth_sessions", str(session_id))
