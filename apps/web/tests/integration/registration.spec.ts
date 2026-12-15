@@ -251,3 +251,38 @@ test("Registration UI: stale Telegram height cannot compress the form", async ({
   expect(layout.centered).toBeLessThan(4);
   expect(layout.footerBottom).toBeLessThan(90);
 });
+
+test("Registration UI: action controls have no pointer highlight or press scaling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(fixture);
+  await expect(page.locator(".reg-screen")).toHaveAttribute(
+    "data-intro-phase",
+    "ready",
+  );
+  await page.getByRole("textbox", { name: "Имя" }).fill("Тест");
+  const button = page.getByRole("button", { name: "Продолжить" });
+  await expect(button).toBeEnabled();
+  const readStyle = () =>
+    button.evaluate((node) => {
+      const css = getComputedStyle(node);
+      return {
+        highlight: css.getPropertyValue("-webkit-tap-highlight-color"),
+        selection: css.userSelect,
+        transform: css.transform,
+        background: css.backgroundColor,
+        color: css.color,
+        opacity: css.opacity,
+      };
+    });
+  const before = await readStyle();
+  expect(before.highlight).toBe("rgba(0, 0, 0, 0)");
+  expect(before.selection).toBe("none");
+  const rect = (await button.boundingBox())!;
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await page.mouse.down();
+  expect(await readStyle()).toEqual(before);
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+});

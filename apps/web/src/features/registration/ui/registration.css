@@ -298,7 +298,6 @@
   background: transparent;
   border: 0;
   color: #555;
-  transition: transform 140ms var(--reg-easing);
 }
 .reg-clear svg,
 .reg-primary svg,
@@ -385,10 +384,6 @@
   opacity: 0.42;
   cursor: default;
 }
-.reg-clear:not(:disabled):active,
-.reg-text-action:active {
-  transform: scale(0.976);
-}
 .reg-text-action {
   border: 0;
   background: none;
@@ -396,7 +391,6 @@
   text-decoration: underline;
   text-underline-offset: 3px;
   min-block-size: 44px;
-  transition: transform 140ms var(--reg-easing);
 }
 .reg-error {
   font-size: 14px;
