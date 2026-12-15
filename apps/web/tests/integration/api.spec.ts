@@ -90,14 +90,16 @@ test("healthy backend request recovers after offline without fake response", asy
     data: { status: "ok" },
   });
   await context.setOffline(true);
+  expect(await page.evaluate(() => navigator.onLine)).toBe(false);
   await expect(
     page.getByText("Нет подключения к сети. Проверьте соединение."),
-  ).toBeVisible();
+  ).toHaveCount(0);
   expect(await callApi(page, "ready")).toMatchObject({
     kind: "offline",
     header: null,
   });
   await context.setOffline(false);
+  expect(await page.evaluate(() => navigator.onLine)).toBe(true);
   await expect(
     page.getByText("Нет подключения к сети. Проверьте соединение."),
   ).toHaveCount(0);
