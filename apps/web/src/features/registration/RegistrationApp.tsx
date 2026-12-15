@@ -182,6 +182,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           catalog={view.catalog}
           initialGroup={view.initialGroup}
           editingGroup={view.editingGroup}
+          pendingPrevious={view.pendingPrevious}
           submitting={view.submitting}
           issue={view.issue}
           onEdit={(group) => controller.current?.editGroup(group)}
@@ -203,6 +204,8 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           contextKey={view.contextKey}
           documents={view.documents}
           account={view.account}
+          pendingPrevious={view.pendingPrevious}
+          draftEntry={view.draftEntry}
           submitting={view.submitting}
           issue={view.issue}
           onSubmit={(input) => {

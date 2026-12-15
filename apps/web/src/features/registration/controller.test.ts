@@ -628,3 +628,39 @@ it("shows bot installation before waiting indefinitely for either source on clie
   );
   c.dispose();
 });
+
+
+it("opens the prepared group form before the name write resolves, without sending dependent writes", async () => {
+  const { initial, api, academic, publish, controller: unused } = setup();
+  unused.dispose();
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    vi.fn(),
+    () => true,
+  );
+  const controller = createRegistrationController(api, publish, {
+    academic,
+    client,
+    clientLaunch: true,
+  });
+  await controller.authenticate("signed");
+  let finish!: (value: RegistrationState) => void;
+  api.save.mockReturnValueOnce(
+    new Promise<RegistrationState>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const write = controller.save("Synthetic");
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({ kind: "group", pendingPrevious: true, registration: initial }),
+  );
+  await controller.saveGroup({ institution_id: "ranepa", group_code: "DEMO" });
+  expect(academic.saveGroup).not.toHaveBeenCalled();
+  controller.editGroup("DEMO");
+  finish(academicState(initial));
+  await write;
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({ kind: "group", initialGroup: "DEMO", submitting: false }),
+  );
+  controller.dispose();
+});

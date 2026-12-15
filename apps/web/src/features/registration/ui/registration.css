@@ -324,9 +324,19 @@
   color: white;
   font-size: 16px;
   font-weight: 500;
-  transition:
-    transform 140ms var(--reg-easing),
-    opacity 160ms;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  user-select: none;
+  touch-action: manipulation;
+  transition: none;
+}
+.reg-primary:focus:not(:focus-visible) {
+  outline: none;
+}
+.reg-primary:not(:disabled):active {
+  background: #111214;
+  color: #fff;
 }
 .reg-action-row {
   display: grid;
@@ -375,7 +385,6 @@
   opacity: 0.42;
   cursor: default;
 }
-.reg-primary:not(:disabled):active,
 .reg-clear:not(:disabled):active,
 .reg-text-action:active {
   transform: scale(0.976);

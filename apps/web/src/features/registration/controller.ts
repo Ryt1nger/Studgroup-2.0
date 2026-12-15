@@ -45,6 +45,7 @@ export type RegistrationView =
       catalog?: InstitutionCatalog;
       initialGroup: string;
       editingGroup?: boolean;
+      pendingPrevious?: boolean;
       submitting: boolean;
       issue?: AcademicIssue;
     }
@@ -54,6 +55,8 @@ export type RegistrationView =
       contextKey: number;
       account?: UniversityAccount;
       documents?: ConsentDocuments;
+      pendingPrevious?: boolean;
+      draftEntry?: boolean;
       submitting: boolean;
       issue?: AcademicIssue;
     }
@@ -82,6 +85,7 @@ export function createRegistrationController(
   let active: AbortController | undefined;
   let draft: string | undefined;
   let groupDraft = "";
+  let formCatalog: InstitutionCatalog | undefined;
   let review: "name" | "group" | "account" | undefined;
   let accountOperation: AccountOperation | undefined;
   let accountSnapshot: UniversityAccount | undefined;
@@ -112,6 +116,7 @@ export function createRegistrationController(
     confirmed = undefined;
     draft = undefined;
     groupDraft = "";
+    formCatalog = undefined;
     review = undefined;
     accountOperation = undefined;
     accountSnapshot = undefined;
@@ -293,14 +298,23 @@ export function createRegistrationController(
     )
       return;
     accountSnapshot = result.account;
+    const pendingForm = view.kind === "account" && view.pendingPrevious &&
+      view.registration.registration_session_id === result.registration.registration_session_id;
+    const sameDraft = view.kind === "account" && view.draftEntry &&
+      view.registration.registration_session_id === result.registration.registration_session_id &&
+      view.registration.academic_group?.id === result.registration.academic_group?.id &&
+      view.account?.revision === result.account.revision &&
+      JSON.stringify(view.documents) === JSON.stringify(result.documents);
     active = undefined;
     emit({
       kind: "account",
+      draftEntry: Boolean(pendingForm || sameDraft),
       registration: result.registration,
       contextKey:
         view.kind === "account" &&
-        view.registration.registration_session_id === result.registration.registration_session_id &&
-        view.registration.academic_group?.id === result.registration.academic_group?.id
+        (pendingForm || sameDraft || (!view.draftEntry &&
+          view.registration.registration_session_id === result.registration.registration_session_id &&
+          view.registration.academic_group?.id === result.registration.academic_group?.id))
           ? view.contextKey
           : ++formKey,
       account: result.account,
@@ -343,6 +357,7 @@ export function createRegistrationController(
         return;
       }
       if (!adopt(result.registration)) return;
+      formCatalog = result.catalog;
       active = undefined;
       emit({
         kind: "group",
@@ -595,6 +610,7 @@ export function createRegistrationController(
           try {
             const warmed = await academic.loadGroup({ state: restored, signal: request.signal }, true);
             if (!current(request) || !check(warmed.registration, restored)) return;
+            formCatalog = warmed.catalog;
           } catch (error) {
             if (!current(request)) return;
             if (sessionFailure(error)) throw error;
@@ -662,9 +678,26 @@ export function createRegistrationController(
     async save(name: string) {
       if (stopped || active || !confirmed || view.kind !== "name") return;
       const prior = confirmed;
+      const old = view;
       draft = name;
       const request = start();
-      emit({ ...view, submitting: true, error: undefined });
+      // A prepared form is presentation only. The canonical state remains
+      // unchanged until the server confirms the previous write.
+      if (clientLaunch && formCatalog && !prior.registration_complete &&
+          (prior.next_step === "display_name" || review === "name")) {
+        emit({
+          kind: "group",
+          registration: prior,
+          contextKey: ++formKey,
+          catalog: formCatalog,
+          initialGroup: groupDraft || prior.academic_group?.group_code || "",
+          editingGroup: Boolean(prior.academic_group),
+          pendingPrevious: true,
+          submitting: false,
+        });
+      } else {
+        emit({ ...old, submitting: true, error: undefined });
+      }
       try {
         const result = await api.save(
           prior.registration_session_id,
@@ -677,6 +710,11 @@ export function createRegistrationController(
         if (review === "name") review = result.academic_group ? "group" : undefined;
         await render(result, request);
       } catch (error) {
+        if (current(request) && view.kind === "group" && view.pendingPrevious && !sessionFailure(error)) {
+          active = undefined;
+          emit({ ...old, initialName: name, submitting: false, error: message(error) });
+          return;
+        }
         failed(error, request, prior);
       }
     },
@@ -700,7 +738,20 @@ export function createRegistrationController(
       const old = view;
       groupDraft = input.group_code;
       const request = start();
-      emit({ ...old, submitting: true, issue: undefined });
+      // The first LK form can accept local draft input while the group write
+      // completes. Consents and submission remain locked until authorized.
+      if (clientLaunch && !prior.academic_group && !prior.registration_complete) {
+        emit({
+          kind: "account",
+          registration: prior,
+          contextKey: ++formKey,
+          pendingPrevious: true,
+          draftEntry: true,
+          submitting: false,
+        });
+      } else {
+        emit({ ...old, submitting: true, issue: undefined });
+      }
       try {
         const correcting = review === "group";
         const scope = { state: prior, signal: request.signal };

@@ -22,6 +22,7 @@ interface CommonProps {
   contextKey?: string | number;
   loading?: boolean;
   submitting: boolean;
+  pendingPrevious?: boolean;
   frameProps?: Omit<FrameProps, "children" | "footer">;
   issue?: AcademicIssue;
   onResolve: (action: IssueAction) => void;
@@ -158,6 +159,7 @@ function GroupForm({
   catalog,
   initialGroup = "",
   editingGroup = false,
+  pendingPrevious = false,
   onPrevious,
   onEdit,
   submitting,
@@ -185,7 +187,7 @@ function GroupForm({
   }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || pendingPrevious) return;
     if (saved) {
       onContinueSaved();
       return;
@@ -199,8 +201,8 @@ function GroupForm({
     <RegistrationFrame
       {...frameProps}
       footer={
-        <ActionRow onPrevious={onPrevious} disabled={submitting}>
-          <PrimaryAction form={id} busy={submitting} disabled={!saved && empty}>
+        <ActionRow onPrevious={onPrevious} disabled={submitting || pendingPrevious}>
+          <PrimaryAction form={id} busy={submitting || pendingPrevious} disabled={!saved && empty}>
             Продолжить
           </PrimaryAction>
         </ActionRow>
@@ -266,11 +268,15 @@ export type AccountFormInput = Pick<
 export interface UniversityAccountStepProps extends CommonProps {
   documents?: ConsentDocuments;
   account?: UniversityAccount;
+  draftEntry?: boolean;
   onSubmit: (input: AccountFormInput) => void;
   onRemove: () => void;
 }
 
 export function UniversityAccountStep(props: UniversityAccountStepProps) {
+  if (props.pendingPrevious || (props.draftEntry && props.account && props.documents && !props.issue)) {
+    return <AccountForm key={formKey(props)} {...props} />;
+  }
   if (
     props.loading ||
     (props.issue && props.issue.action !== "edit") ||
@@ -330,19 +336,17 @@ function AccountForm({
   onRemove,
   onBack,
   onPrevious,
+  pendingPrevious = false,
   backLabel,
   onFeedback,
   onContinueSaved,
-}: UniversityAccountStepProps & {
-  account: UniversityAccount;
-  documents: ConsentDocuments;
-}) {
+}: UniversityAccountStepProps) {
   const id = useId();
   const canContinue =
     (registration.next_step === "bot_connection" ||
       registration.next_step === "preparation" ||
       registration.next_step === "completed") &&
-    account.credentials_status === "saved" &&
+    account?.credentials_status === "saved" &&
     account.storage_consent_status === "accepted" &&
     account.access_consent_status === "accepted";
   const [editing, setEditing] = useState(!canContinue);
@@ -360,7 +364,7 @@ function AccountForm({
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || confirmRemove) return;
+    if (submitting || confirmRemove || pendingPrevious || !account || !documents) return;
     if (!showForm && canContinue) {
       onContinueSaved();
       return;
@@ -384,12 +388,12 @@ function AccountForm({
             clearSecret();
             onPrevious();
           })}
-          disabled={submitting || confirmRemove}
+          disabled={submitting || confirmRemove || pendingPrevious}
         >
           <PrimaryAction
             form={id}
             disabled={confirmRemove || (showForm && !ready)}
-            busy={submitting}
+            busy={submitting || pendingPrevious}
           >
             {action}
           </PrimaryAction>
@@ -419,12 +423,12 @@ function AccountForm({
           Введите данные личного кабинета РАНХиГС
         </StepHeading>
         {import.meta.env.MODE !== "production" &&
-          documents.documents.some((d) => d.synthetic) && (
+          documents?.documents.some((d) => d.synthetic) && (
             <p className="academic-note">
               Тестовый режим. Не вводите реальные реквизиты.
             </p>
           )}
-        {(account.credentials_status === "saved" || account.revision > 0) && (
+        {account && (account.credentials_status === "saved" || account.revision > 0) && (
           <div className="academic-status" role="status">
             <p>{accountStatusText(account)}</p>
             <p>
@@ -484,7 +488,7 @@ function AccountForm({
               </button>
             </div>
             <div className="academic-consents">
-              {documents.documents.map((doc) => {
+              {documents?.documents.map((doc) => {
                 const storage = doc.purpose === "university_account_storage";
                 return (
                   <div className="academic-consent-row" key={doc.purpose}>
@@ -525,7 +529,7 @@ function AccountForm({
             </div>
           </>
         )}
-        {account.credentials_status === "saved" &&
+        {account?.credentials_status === "saved" &&
           (confirmRemove ? (
             <div className="academic-status">
               <p>Удалить реквизиты и отозвать оба согласия?</p>
