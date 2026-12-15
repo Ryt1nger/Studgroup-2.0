@@ -16,7 +16,9 @@ async function scenario(page: Page, name: string) {
 async function capture(page: Page, info: TestInfo, file: string) {
   // For review evidence only: let the entry animation settle before capturing.
   await page.locator(".reg-content").evaluate(async (element) => {
-    const animations = element.getAnimations({ subtree: true });
+    const animations = element
+      .getAnimations({ subtree: true })
+      .filter((a) => a.effect?.getTiming().iterations !== Infinity);
     await Promise.all(animations.map((animation) => animation.finished));
   });
   await page.screenshot({ path: info.outputPath(file) });
