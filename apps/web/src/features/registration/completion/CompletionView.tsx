@@ -582,7 +582,7 @@ export function CompletionView({
       if (state.failed) {
         footer = (
           <PrimaryAction onClick={onRetryPreparation}>
-            Проверить статус
+            Повторить подготовку
           </PrimaryAction>
         );
       } else if ("rows" in state) {

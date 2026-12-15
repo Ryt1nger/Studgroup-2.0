@@ -131,6 +131,9 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     };
   }, [platform]);
 
+  const testLogout = syntheticOnly()
+    ? () => void controller.current?.logout()
+    : undefined;
   const retry = () => void controller.current?.retry();
   const feedback = () => platform.hapticFeedback?.();
   let screen;
@@ -168,6 +171,8 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     case "group":
       screen = (
         <AcademicGroupStep
+          onBack={testLogout}
+          backLabel="Выйти"
           registration={view.registration}
           contextKey={view.contextKey}
           catalog={view.catalog}
@@ -227,7 +232,13 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       break;
     case "home":
       screen = (
-        <RegistrationFrame>
+        <RegistrationFrame
+          footer={
+            testLogout && (
+              <PrimaryAction onClick={testLogout}>Выйти</PrimaryAction>
+            )
+          }
+        >
           <div className="reg-heading">
             <h1>Главная</h1>
             <p>StudGroup</p>
