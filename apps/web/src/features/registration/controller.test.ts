@@ -369,6 +369,7 @@ it("does not grant access after saved credentials; reads canonical preparation",
   api.authenticate.mockResolvedValue(first);
   api.state.mockResolvedValue(first);
   await controller.authenticate("synthetic");
+  publish.mockClear();
   account.save.mockResolvedValueOnce({
     account: stored,
     registration: next,
@@ -380,6 +381,7 @@ it("does not grant access after saved credentials; reads canonical preparation",
     consents: [],
   });
   expect(account.save).toHaveBeenCalledTimes(1);
+  expect(publish.mock.calls.map(([v]) => v.kind)).not.toContain("loading");
   expect(publish).toHaveBeenLastCalledWith(
     expect.objectContaining({
       kind: "completion",
@@ -480,5 +482,40 @@ it("fresh proof restores home only with matching current preparation admission",
       state: expect.objectContaining({ kind: "preparing" }),
     }),
   );
+  controller.dispose();
+});
+
+it("keeps each form mounted while the next form loads and ignores duplicate submissions", async () => {
+  const { initial, api, academic, groupApi, publish, controller } = setup();
+  await controller.authenticate("synthetic");
+  publish.mockClear();
+  let resolveCatalog!: (value: {
+    institutions: { id: string; name: string }[];
+  }) => void;
+  groupApi.institutions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveCatalog = resolve;
+      }),
+  );
+  api.save.mockResolvedValue(academicState(initial));
+  const pending = controller.save("Synthetic");
+  await controller.save("Synthetic");
+  expect(api.save).toHaveBeenCalledTimes(1);
+  expect(publish.mock.calls.map(([v]) => v.kind)).toEqual(["name"]);
+  resolveCatalog({ institutions: [{ id: "ranepa", name: "РАНХиГС" }] });
+  await pending;
+  academic.saveGroup.mockResolvedValue(universityState(initial));
+  await controller.saveGroup({ institution_id: "ranepa", group_code: "DEMO" });
+  expect(publish.mock.calls.map(([v]) => v.kind)).toEqual([
+    "name",
+    "group",
+    "group",
+    "account",
+  ]);
+  publish.mockClear();
+  api.state.mockResolvedValue(universityState(initial));
+  await controller.resume();
+  expect(publish.mock.calls.map(([v]) => v.kind)).toEqual(["account"]);
   controller.dispose();
 });

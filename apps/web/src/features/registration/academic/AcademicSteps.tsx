@@ -189,7 +189,7 @@ function GroupForm({
       {...frameProps}
       footer={
         <PrimaryAction form={id} busy={submitting} disabled={!saved && empty}>
-          {submitting ? "Сохранение…" : "Продолжить"}
+          Продолжить
         </PrimaryAction>
       }
     >
@@ -362,9 +362,7 @@ function AccountForm({
     onFeedback?.();
     onSubmit({ login, password, consents });
   };
-  let action = "Продолжить";
-  if (submitting) action = "Сохранение…";
-  else if (issue) action = "Повторить";
+  const action = issue ? "Повторить" : "Продолжить";
   return (
     <RegistrationFrame
       {...frameProps}

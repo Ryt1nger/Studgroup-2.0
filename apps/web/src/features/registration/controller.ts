@@ -197,7 +197,12 @@ export function createRegistrationController(
         message: "Не удалось выйти. " + message(error),
         retryable: true,
       });
-    } else if (prior && view.kind === "name" && adopt(prior)) {
+    } else if (
+      prior &&
+      view.kind === "name" &&
+      confirmed?.next_step === "display_name" &&
+      adopt(prior)
+    ) {
       emit({
         kind: "name",
         contextKey: epoch,
@@ -282,6 +287,7 @@ export function createRegistrationController(
     issue?: AcademicIssue,
     forceAccount = false,
   ) {
+    // Keep the submitted form mounted until the next complete view is ready.
     if (!current(request) || !adopt(state)) return;
     if (state.next_step === "display_name") {
       active = undefined;
@@ -429,7 +435,6 @@ export function createRegistrationController(
       emit({ ...old, initialGroup: groupDraft, submitting: false, issue });
       return;
     }
-    emit({ kind: "loading" });
     try {
       await restore(prior, request, issue, kind === "account");
     } catch (recoveryError) {
@@ -477,7 +482,6 @@ export function createRegistrationController(
       if (stopped || logoutContext || !accepted || !confirmed) return;
       const prior = confirmed;
       const request = start();
-      emit({ kind: "loading" });
       try {
         await restore(prior, request);
       } catch (error) {
@@ -536,7 +540,6 @@ export function createRegistrationController(
         if (!current(request) || !check(result, prior)) return;
         if (result.next_step === "display_name" || !result.display_name)
           throw new ApiFailure("invalid-response");
-        emit({ kind: "loading" });
         await render(result, request);
       } catch (error) {
         failed(error, request, prior);
@@ -569,7 +572,6 @@ export function createRegistrationController(
           input,
         );
         if (!current(request) || !check(result, prior)) return;
-        emit({ kind: "loading" });
         await render(result, request);
       } catch (error) {
         await recoverWrite(prior, request, error, "group", old);
@@ -596,7 +598,6 @@ export function createRegistrationController(
         if (!current(request) || !check(recovered.registration, prior)) return;
         accountOperation = undefined;
         accountSnapshot = recovered.account;
-        emit({ kind: "loading" });
         await render(recovered.registration, request);
       } catch (error) {
         await recoverWrite(prior, request, error, "account", old);
@@ -712,7 +713,6 @@ export function createRegistrationController(
         return;
       }
       const request = start();
-      emit({ kind: "loading" });
       try {
         const result = await createPreparationApi(
           client,
