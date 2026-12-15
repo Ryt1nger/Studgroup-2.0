@@ -181,3 +181,39 @@ test("Registration UI: Living Matter mobile rendering budget", async ({
     await context.close();
   }
 });
+
+
+test("Registration UI: centered intro waits for a complete view, then animates steps", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(fixture + "?readiness-test");
+  const screen = page.locator(".reg-screen");
+  const logo = page.locator(".reg-logo");
+  await expect(screen).toHaveAttribute("data-intro-phase", "hold");
+  await page.waitForTimeout(1100);
+  await expect(screen).toHaveAttribute("data-intro-phase", "hold");
+  const geometry = await screen.evaluate((node) => {
+    const frame = node.getBoundingClientRect();
+    const mark = node.querySelector(".reg-logo")!.getBoundingClientRect();
+    return Math.abs(mark.top + mark.height / 2 - frame.top - frame.height / 2);
+  });
+  expect(geometry).toBeLessThan(3);
+  const identity = await logo.elementHandle();
+  await page.getByRole("button", { name: "Данные готовы" }).click();
+  await expect(screen).toHaveAttribute("data-intro-phase", "dock");
+  await expect(screen).toHaveAttribute("data-intro-phase", "ready");
+  const first = page.getByRole("heading", { name: "Готовый шаг 1" });
+  await expect(first).toBeVisible();
+  await page.getByRole("button", { name: "Следующий шаг" }).click();
+  await expect(first).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Готовый шаг 2" })).toBeVisible();
+  await expect(screen).toHaveAttribute("data-intro-phase", "ready");
+  await expect(page.locator("canvas")).toHaveCount(0);
+  expect(
+    await identity?.evaluate(
+      (node) => node.isConnected && document.querySelector(".reg-logo") === node,
+    ),
+  ).toBe(true);
+  await identity?.dispose();
+});

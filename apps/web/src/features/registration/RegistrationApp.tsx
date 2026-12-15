@@ -254,6 +254,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     <RegistrationFrame
       composed
       intro
+      introReady={view.kind !== "launching" && view.kind !== "loading"}
       stepKey={view.kind === "completion" ? view.state.kind : view.kind}
       phase={
         view.kind === "launching" || view.kind === "loading" ? "idle" : "enter"

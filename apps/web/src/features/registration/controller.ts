@@ -549,7 +549,7 @@ export function createRegistrationController(
       }
     },
     async resume() {
-      if (stopped || logoutContext || !accepted || !confirmed) return;
+      if (stopped || active || logoutContext || !accepted || !confirmed) return;
       const prior = confirmed;
       const request = start();
       try {

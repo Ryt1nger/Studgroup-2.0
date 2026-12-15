@@ -59,13 +59,14 @@ export function StudGroupLogo() {
 type StageProps = Pick<
   RegistrationFrameProps,
   "stepKey" | "direction" | "phase" | "interrupted"
-> & { playing: boolean };
+> & { playing: boolean; revealing: boolean };
 const FrameContext = createContext<StageProps | null>(null);
 
 function RegistrationStage({
   children,
   footer,
   playing,
+  revealing,
   stepKey,
   direction,
   phase,
@@ -118,14 +119,16 @@ function RegistrationStage({
           stepKey={stepKey}
           direction={direction}
           phase={phase}
-          interrupted={interrupted || playing}
+          interrupted={interrupted || !revealing}
         >
           {children}
         </RegistrationStepTransition>
       </main>
       {footer && (
         <footer
+          key={stepKey}
           className="reg-footer"
+          data-motion={interrupted || !revealing ? "idle" : phase}
           inert={playing}
           aria-hidden={playing || undefined}
         >
@@ -157,18 +160,25 @@ function RegistrationShell({
   children,
   footer,
   intro = false,
+  introReady = true,
   stepKey,
   direction,
   phase,
   interrupted = false,
   composed = false,
 }: RegistrationFrameProps) {
-  const motion = useRegistrationIntro(intro, interrupted, logoAssetsReady);
+  const motion = useRegistrationIntro(
+    intro,
+    interrupted,
+    logoAssetsReady,
+    introReady,
+  );
   const stage = {
     playing: motion.phase !== "ready",
+    revealing: motion.phase === "dock" || motion.phase === "ready",
     stepKey,
     direction,
-    phase: phase ?? (intro ? "idle" : "enter"),
+    phase: phase ?? "enter",
     interrupted: motion.interrupted || interrupted,
   };
   return (

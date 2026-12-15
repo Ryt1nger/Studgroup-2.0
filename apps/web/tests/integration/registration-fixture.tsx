@@ -148,10 +148,39 @@ function Fixture() {
   );
 }
 
+function ReadinessProbe() {
+  const [ready, setReady] = useState(false);
+  const [step, setStep] = useState(1);
+  return (
+    <>
+      <button onClick={() => setReady(true)}>Данные готовы</button>
+      <RegistrationFrame
+        intro
+        introReady={ready}
+        stepKey={step}
+        phase="enter"
+        footer={
+          ready && (
+            <button
+              onClick={() => window.setTimeout(() => setStep(2), 900)}
+            >
+              Следующий шаг
+            </button>
+          )
+        }
+      >
+        {ready && <h1>Готовый шаг {step}</h1>}
+      </RegistrationFrame>
+    </>
+  );
+}
+
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing test root");
 createRoot(root).render(
-  new URLSearchParams(location.search).has("motion-test") ? (
+  new URLSearchParams(location.search).has("readiness-test") ? (
+    <ReadinessProbe />
+  ) : new URLSearchParams(location.search).has("motion-test") ? (
     <MotionProbe />
   ) : (
     <Fixture />

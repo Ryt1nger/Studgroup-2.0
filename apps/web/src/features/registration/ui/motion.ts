@@ -8,7 +8,6 @@ export const registrationMotion = {
   iconAt: 50,
   wordAt: 440,
   dockAt: 1180,
-  readyAt: 1700,
   iconDuration: 380,
   revealDuration: 700,
   dockDuration: 520,
@@ -33,6 +32,8 @@ export interface RegistrationFrameProps {
   composed?: boolean;
   /** Only request on the first step; playback is once per mounted app instance. */
   intro?: boolean;
+  /** Keep the fully revealed logo centered until the initial view is ready. */
+  introReady?: boolean;
   stepKey?: string | number;
   direction?: MotionDirection;
   phase?: MotionPhase;
