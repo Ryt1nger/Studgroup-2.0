@@ -28,6 +28,15 @@ export type {
   MotionPhase,
 } from "./motion";
 
+// Start image decoding as soon as the registration module is loaded.
+const logoAssetsReady = Promise.all(
+  [symbol, wordmark].map((src) => {
+    const image = new Image();
+    image.src = src;
+    return image.decode();
+  }),
+).catch(() => undefined);
+
 export function StudGroupLogo() {
   return (
     <div className="reg-logo" role="img" aria-label="StudGroup">
@@ -154,7 +163,7 @@ function RegistrationShell({
   interrupted = false,
   composed = false,
 }: RegistrationFrameProps) {
-  const motion = useRegistrationIntro(intro, interrupted);
+  const motion = useRegistrationIntro(intro, interrupted, logoAssetsReady);
   const stage = {
     playing: motion.phase !== "ready",
     stepKey,

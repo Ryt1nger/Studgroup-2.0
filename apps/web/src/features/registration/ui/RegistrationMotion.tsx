@@ -10,7 +10,11 @@ export type IntroPhase = "initial" | "icon" | "word" | "dock" | "ready";
 // reconnecting must not replay the decorative intro or retain old fields.
 let introClaimed = false;
 
-export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
+export function useRegistrationIntro(
+  requested: boolean,
+  interrupted: boolean,
+  assetsReady?: Promise<unknown>,
+) {
   const claimedHere = useRef(false);
   const [phase, setPhase] = useState<IntroPhase>(() =>
     requested &&
@@ -37,8 +41,6 @@ export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
     introClaimed = true;
     claimedHere.current = true;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const viewport = window.visualViewport;
-    const height = viewport?.height ?? window.innerHeight;
     const timers: number[] = [];
     let cancelled = false;
     const cleanup = () => {
@@ -46,8 +48,6 @@ export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
       timers.forEach(window.clearTimeout);
       reduced.removeEventListener("change", onReduced);
       document.removeEventListener("visibilitychange", onVisibility);
-      viewport?.removeEventListener("resize", onResize);
-      window.removeEventListener("resize", onResize);
     };
     const finish = (snap: boolean) => {
       if (cancelled) return;
@@ -59,13 +59,10 @@ export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
     const onVisibility = () => {
       if (document.hidden) finish(true);
     };
-    const onResize = () => {
-      if ((viewport?.height ?? window.innerHeight) < height - 80) finish(true);
-    };
     const onReduced = () => {
       if (reduced.matches) finish(true);
     };
-    if (reduced.matches || document.hidden || height < 400) {
+    if (reduced.matches || document.hidden) {
       finish(true);
       return cleanup;
     }
@@ -79,18 +76,27 @@ export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
         }, ms),
       );
     };
-    schedule(registrationMotion.iconAt, "icon");
-    schedule(registrationMotion.wordAt, "word");
-    schedule(registrationMotion.dockAt, "dock");
-    schedule(registrationMotion.readyAt, "ready");
+    // Decode the logo before starting its timeline. A bounded fallback avoids
+    // hanging on asset errors; late viewport replies do not cancel the intro.
+    let started = false;
+    const start = () => {
+      if (cancelled || started) return;
+      started = true;
+      schedule(registrationMotion.iconAt, "icon");
+      schedule(registrationMotion.wordAt, "word");
+      schedule(registrationMotion.dockAt, "dock");
+      schedule(registrationMotion.readyAt, "ready");
+    };
+    if (assetsReady) {
+      timers.push(window.setTimeout(start, 500));
+      void assetsReady.then(start, start);
+    } else start();
     reduced.addEventListener("change", onReduced);
     document.addEventListener("visibilitychange", onVisibility);
-    viewport?.addEventListener("resize", onResize);
-    window.addEventListener("resize", onResize);
     return cleanup;
     // One schedule per mount. Phase updates must not restart the timeline.
     // The effect is re-run only for explicit interruption or request change.
-  }, [requested, interrupted]);
+  }, [requested, interrupted, assetsReady]);
   return {
     phase: !requested || interrupted ? ("ready" as const) : phase,
     interrupted: interrupted || snapped,

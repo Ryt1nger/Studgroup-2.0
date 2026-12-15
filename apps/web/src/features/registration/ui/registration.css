@@ -90,12 +90,10 @@
   place-items: center;
   transform: translate(0, -50%) scale(1);
   opacity: 1;
-  filter: blur(0);
   isolation: isolate;
   transition:
     transform var(--reg-reveal-duration, 700ms) var(--reg-reveal-easing),
-    opacity var(--reg-icon-duration, 380ms) ease-out,
-    filter 420ms ease-out;
+    opacity var(--reg-icon-duration, 380ms) ease-out;
 }
 .reg-symbol {
   display: block;
@@ -167,7 +165,6 @@
 }
 .reg-screen[data-intro-phase="initial"] .reg-symbol-wrap {
   opacity: 0;
-  filter: blur(4px);
 }
 .reg-screen:is([data-intro-phase="initial"], [data-intro-phase="icon"])
   .reg-word-window {

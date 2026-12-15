@@ -323,7 +323,12 @@ class YdbRepository:
         row = self.one("consumed_proofs", digest(proof_digest))
         if row is None:
             return None
-        auth = self.auth(uuid_value(row["session_id"]))
+        session_id = uuid_value(row["session_id"])
+        # Staging account reset removes sessions but retains unexpired proof
+        # digests to prevent replay of a previously signed launch.
+        if self.allow_prior_pilot and self.one("auth_sessions", str(session_id)) is None:
+            raise RegistrationError(RegistrationCode.REPLAY)
+        auth = self.auth(session_id)
         if auth.proof_digest != proof_digest:
             raise broken()
         return auth

@@ -8,7 +8,7 @@ export const registrationMotion = {
   iconAt: 50,
   wordAt: 440,
   dockAt: 1180,
-  readyAt: 1490,
+  readyAt: 1700,
   iconDuration: 380,
   revealDuration: 700,
   dockDuration: 520,
