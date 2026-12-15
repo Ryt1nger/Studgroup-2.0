@@ -61,7 +61,7 @@ function decodeDocuments(value: unknown): ConsentDocuments {
       !digestPattern.test(document_sha256) ||
       typeof text !== "string" ||
       !text.trim() ||
-      synthetic !== true
+      synthetic !== (import.meta.env.MODE !== "production")
     ) {
       throw new Error("Invalid consent document");
     }

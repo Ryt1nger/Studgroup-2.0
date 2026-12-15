@@ -16,7 +16,7 @@ from studgroup_api.adapters.ranepa_registration import PageFactory
 from studgroup_api.adapters.synthetic_telegram_connection import SyntheticTelegram
 from studgroup_api.adapters.telegram_bot_api import TelegramBotAPI
 from studgroup_api.adapters.telegram_live_config import TelegramLiveSettings
-from studgroup_api.adapters.university_account_crypto import EnvelopeCipher, SyntheticKeyProvider
+from studgroup_api.adapters.university_account_crypto import ClientKeyProvider, EnvelopeCipher, SyntheticKeyProvider
 from studgroup_api.api.academic_group import router as academic_group_router
 from studgroup_api.api.bootstrap import router as bootstrap_router
 from studgroup_api.api.errors import error_response, request_id
@@ -82,6 +82,11 @@ def create_app(
                 if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled
                 else None
             )
+            if resolved_settings.registration_client_origin:
+                client_keys = resolved_settings.registration_client_lk_keyring
+                if client_keys is None or ranepa_test_page is not None:
+                    raise RuntimeError("Client LK configuration unavailable")
+                cipher = EnvelopeCipher(ClientKeyProvider(client_keys.get_secret_value()))
             database = Database(resolved_settings)
             try:
                 user_store = YdbStore(resolved_settings)

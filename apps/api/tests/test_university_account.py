@@ -373,3 +373,47 @@ def test_revision_rechecked_after_encryption(setup, monkeypatch):
     assert service.state(PROOF).revision == 2
     assert service.state(PROOF).credentials_status == "not_saved"
     assert store.repo.accounts[USER].envelope is None
+
+
+def test_client_account_requires_real_documents_and_separate_restart_stable_keys():
+    import base64
+    import json
+
+    from studgroup_api.adapters.university_account_crypto import ClientKeyProvider, SyntheticKeyProvider
+
+    raw = json.dumps({"active_version": "a", "keys": {"a": base64.urlsafe_b64encode(urandom(32)).decode()}})
+    cipher = EnvelopeCipher(ClientKeyProvider(raw))
+    store = Store()
+    service = UniversityAccountService(store, cipher, environment="production", enabled=True)
+    with pytest.raises(AccountError, match="university_consent_required"):
+        service.save(PROOF, CREDS, CONSENTS, 0, uuid4())
+    docs = service.documents(PROOF)
+    accepts = tuple(ConsentInput(d.purpose, d.version, d.digest, True) for d in docs)
+    saved = service.save(PROOF, CREDS, accepts, 0, uuid4())
+    assert saved.storage_consent_status == saved.access_consent_status == ConsentStatus.ACCEPTED
+    assert saved.verification_status == "not_verified"
+    assert store.repo.progress == "bot_connection"
+    assert all(not e.synthetic for e in store.repo.events)
+    sealed = cipher.seal(CREDS, CONTEXT, 1)
+    assert EnvelopeCipher(ClientKeyProvider(raw)).open(sealed, CONTEXT, 1) == CREDS
+    with pytest.raises(AccountError):
+        EnvelopeCipher(SyntheticKeyProvider(raw, environment="test")).open(sealed, CONTEXT, 1)
+    service.delete(PROOF, 1, uuid4())
+    assert all(not e.synthetic for e in store.repo.events)
+
+
+def test_client_exchange_never_accepts_pilot_consent_or_invalid_signature():
+    from unittest.mock import Mock
+
+    from studgroup_api.application.registration import RegistrationService
+    from studgroup_api.domain.registration import PILOT_CONSENT_VERSION, RegistrationCode, RegistrationError
+
+    store = Mock()
+    service = RegistrationService(store, "fixture", consent_version=None)
+    with pytest.raises(RegistrationError) as exc:
+        service.authenticate("invalid", PILOT_CONSENT_VERSION, True, None, None)
+    assert exc.value.code == RegistrationCode.CONSENT_REQUIRED
+    with pytest.raises(RegistrationError) as exc:
+        service.authenticate("invalid", None, False, None, None)
+    assert exc.value.code == RegistrationCode.INVALID_PROOF
+    store.run_transaction.assert_not_called()

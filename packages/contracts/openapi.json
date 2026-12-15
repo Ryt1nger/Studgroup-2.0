@@ -244,7 +244,6 @@
             "$ref": "#/components/schemas/Purpose"
           },
           "synthetic": {
-            "const": true,
             "title": "Synthetic",
             "type": "boolean"
           },
@@ -678,12 +677,18 @@
             "type": "string"
           },
           "test_consent": {
-            "$ref": "#/components/schemas/TestConsent"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestConsent"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "init_data",
-          "test_consent"
+          "init_data"
         ],
         "title": "TelegramAuthRequest",
         "type": "object"

@@ -90,9 +90,9 @@ def telegram_id(value: object) -> int:
 class YdbRepository:
     def __init__(
         self, tx: Any, request_settings: Callable[[], Any],
-        consent_version: str = TEST_CONSENT_VERSION,
+        consent_version: str | None = TEST_CONSENT_VERSION,
     ) -> None:
-        if consent_version not in {TEST_CONSENT_VERSION, PILOT_CONSENT_VERSION}:
+        if consent_version not in {None, TEST_CONSENT_VERSION, PILOT_CONSENT_VERSION}:
             raise broken()
         self.tx = tx
         self.request_settings = request_settings
@@ -116,6 +116,8 @@ class YdbRepository:
             kind = spec.columns[name]
             optional = value is None
             if optional and (table, name) not in {
+                ("registration_sessions", "test_consent_at"),
+                ("registration_sessions", "test_consent_version"),
                 ("users", "display_name"), ("auth_sessions", "revoked_at"),
                 ("university_account_state", "verified_revision"),
                 ("university_account_state", "storage_consent_event_id"),
@@ -190,7 +192,10 @@ class YdbRepository:
         for row in (user, progress):
             timestamp(row["created_at"])
             timestamp(row["updated_at"])
-        timestamp(progress["test_consent_at"])
+        if self.consent_version is not None:
+            timestamp(progress["test_consent_at"])
+        elif progress["test_consent_at"] is not None:
+            raise broken()
         if progress["test_consent_version"] != self.consent_version:
             raise broken()
         name = user["display_name"]
@@ -343,7 +348,7 @@ class YdbRepository:
         })
         self.insert("registration_sessions", {
             "user_id": str(user_id), "next_step": RegistrationStep.DISPLAY_NAME.value,
-            "test_consent_version": self.consent_version, "test_consent_at": now,
+            "test_consent_version": self.consent_version, "test_consent_at": now if self.consent_version else None,
             "created_at": now, "updated_at": now,
         })
         return user_id
@@ -415,7 +420,7 @@ class YdbRepository:
         if event_id is None:
             return ConsentSlot(status)
         event = self.one("consent_records", str(uuid_value(event_id)))
-        if event is None or event["synthetic"] != 1:
+        if event is None or event["synthetic"] != int(self.consent_version is not None):
             raise broken()
         return ConsentSlot(status, ConsentEvent(
             uuid_value(event["event_id"]), uuid_value(event["user_id"]),
@@ -424,7 +429,7 @@ class YdbRepository:
             event["event_type"], timestamp(event["recorded_at"]),
             uuid_value(event["operation_id"]),
             None if event["related_acceptance_id"] is None else uuid_value(event["related_acceptance_id"]),
-            True,
+            bool(event["synthetic"]),
         ))
 
     def university_account_state(self, user_id: UUID, institution_id: str) -> AccountState:
@@ -545,7 +550,7 @@ class YdbRepository:
         for event in mutation.events:
             if (event.user_id != user_id or event.institution_id != context.institution_id
                     or event.session_id != context.session_id or event.operation_id != op.operation_id
-                    or event.synthetic is not True
+                    or event.synthetic is not (self.consent_version is not None)
                     or event.event_type != ("accepted" if state.saved else "withdrawn")):
                 raise broken()
             self.insert("consent_records", {
@@ -555,7 +560,7 @@ class YdbRepository:
                 "document_sha256": event.document_sha256, "event_type": event.event_type,
                 "recorded_at": event.recorded_at, "operation_id": str(event.operation_id),
                 "related_acceptance_id": None if event.related_acceptance_id is None else str(event.related_acceptance_id),
-                "synthetic": 1,
+                "synthetic": int(event.synthetic),
             })
         # Replace rows only within the same serializable transaction; no independent commit.
         self._lk_delete("university_account_secrets", user_id)

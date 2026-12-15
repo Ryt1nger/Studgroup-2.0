@@ -12,6 +12,7 @@ from studgroup_api.application.registration import RegistrationService
 from studgroup_api.domain.registration import RegistrationCode, RegistrationError
 from studgroup_api.domain.registration_store import RegistrationRepository
 from studgroup_api.domain.university_account import (
+    CLIENT_DOCUMENTS,
     DOCUMENTS,
     AccountError,
     AccountState,
@@ -87,16 +88,19 @@ class UniversityAccountService:
         self, store: UniversityAccountStore, cipher: EnvelopeCipher,
         *, environment: str, enabled: bool, login_page: PageFactory | None = None,
     ) -> None:
-        if environment != "test" or enabled is not True:
+        if (environment not in {"test", "production"} or enabled is not True
+                or cipher.environment != environment or (environment == "production" and login_page is not None)):
             raise AccountError("registration_disabled")
         self._store = store
         self._cipher = cipher
         self._login_page = login_page
+        self._synthetic = environment == "test"
+        self._documents = DOCUMENTS if self._synthetic else CLIENT_DOCUMENTS
 
     def documents(self, proof: SessionProof) -> tuple[Document, ...]:
         def read(repo: UniversityAccountRepository) -> tuple[Document, ...]:
             repo.authorize(proof)
-            return DOCUMENTS
+            return self._documents
         return self._store.run_transaction(read)
 
     def state(self, proof: SessionProof) -> AccountView:
@@ -119,7 +123,7 @@ class UniversityAccountService:
     ) -> AccountView:
         self._check_request(expected, operation_id)
         credentials.validate()
-        validate_consents(consents)
+        validate_consents(consents, self._documents)
 
         def preflight(
             repo: UniversityAccountRepository,
@@ -150,13 +154,13 @@ class UniversityAccountService:
                 raise AccountError("session_context_mismatch")
             if repeated:
                 return view(current)
-            validate_consents(consents)
+            validate_consents(consents, self._documents)
             now = datetime.now(UTC)
             events = tuple(
                 ConsentEvent(uuid4(), context.user_id, context.institution_id,
                              context.session_id, doc.purpose, doc.version, doc.digest,
-                             "accepted", now, operation_id)
-                for doc in DOCUMENTS
+                             "accepted", now, operation_id, synthetic=self._synthetic)
+                for doc in self._documents
             )
             accepted = {event.purpose: ConsentSlot(ConsentStatus.ACCEPTED, event)
                         for event in events}
@@ -199,7 +203,7 @@ class UniversityAccountService:
                 events.append(ConsentEvent(
                     uuid4(), context.user_id, context.institution_id, context.session_id,
                     original.purpose, original.version, original.document_sha256,
-                    "withdrawn", now, operation_id, original.event_id,
+                    "withdrawn", now, operation_id, original.event_id, synthetic=self._synthetic,
                 ))
             withdrawn = ConsentSlot(ConsentStatus.WITHDRAWN)
             updated = AccountState(revision, False, None, withdrawn, withdrawn)

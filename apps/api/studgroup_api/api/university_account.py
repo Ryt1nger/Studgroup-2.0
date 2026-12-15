@@ -46,7 +46,7 @@ class ConsentDocumentResponse(BaseModel):
     version: str
     document_sha256: str
     text: str
-    synthetic: Literal[True]
+    synthetic: bool
 
 
 class ConsentDocumentsResponse(BaseModel):
@@ -110,7 +110,7 @@ def account_service(request: Request) -> UniversityAccountService:
     return UniversityAccountService(
         RegistrationAccountStore(service(request)), cipher,
         login_page=request.app.state.ranepa_test_page,
-        environment=settings.environment, enabled=settings.registration_test_enabled,
+        environment=settings.environment, enabled=settings.registration_test_enabled or bool(settings.registration_client_origin),
     )
 
 
@@ -159,7 +159,7 @@ def documents(request: Request) -> ConsentDocumentsResponse:
     docs = safe_call(lambda: account_service(request).documents(proof(request)))
     return ConsentDocumentsResponse(documents=[
         ConsentDocumentResponse(purpose=d.purpose, version=d.version,
-                                document_sha256=d.digest, text=d.text, synthetic=True)
+                                document_sha256=d.digest, text=d.text, synthetic=not bool(gate(request).registration_client_origin))
         for d in docs
     ])
 
