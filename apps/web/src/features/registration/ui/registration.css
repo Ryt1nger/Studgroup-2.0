@@ -232,7 +232,7 @@
 }
 @keyframes reg-footer-enter {
   from {
-    opacity: 0.4;
+    opacity: 1;
     transform: translateY(8px);
   }
   to {

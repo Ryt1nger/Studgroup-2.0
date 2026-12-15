@@ -664,3 +664,54 @@ it("opens the prepared group form before the name write resolves, without sendin
   );
   controller.dispose();
 });
+
+
+it("opens the LK draft before the group write resolves and blocks credential submission", async () => {
+  const { initial, api, academic, publish, controller: unused } = setup();
+  unused.dispose();
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    vi.fn(),
+    () => true,
+  );
+  const controller = createRegistrationController(api, publish, {
+    academic,
+    client,
+    clientLaunch: true,
+  });
+  const named = academicState(initial);
+  api.authenticate.mockResolvedValue(named);
+  api.state.mockResolvedValue(named);
+  await controller.authenticate("signed");
+  let finish!: (value: RegistrationState) => void;
+  academic.saveGroup.mockReturnValueOnce(
+    new Promise<RegistrationState>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const pending = controller.saveGroup({
+    institution_id: "ranepa",
+    group_code: group.group_code,
+  });
+  const draft = publish.mock.lastCall?.[0];
+  expect(draft).toMatchObject({
+    kind: "account",
+    registration: named,
+    pendingPrevious: true,
+    draftEntry: true,
+  });
+  await controller.saveAccount({ login: "synthetic", password: "synthetic", consents: [] });
+  expect(academic.saveAccount).not.toHaveBeenCalled();
+  finish(universityState(initial));
+  await pending;
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    kind: "account",
+    registration: universityState(initial),
+    account: absent,
+    documents,
+    draftEntry: true,
+  });
+  const ready = publish.mock.lastCall?.[0];
+  expect(ready?.kind === "account" && draft?.kind === "account" && ready.contextKey === draft.contextKey).toBe(true);
+  controller.dispose();
+});

@@ -683,8 +683,9 @@ export function createRegistrationController(
       const request = start();
       // A prepared form is presentation only. The canonical state remains
       // unchanged until the server confirms the previous write.
-      if (clientLaunch && formCatalog && !prior.registration_complete &&
-          (prior.next_step === "display_name" || review === "name")) {
+      const optimistic = clientLaunch && formCatalog && !prior.registration_complete &&
+        (prior.next_step === "display_name" || review === "name");
+      if (optimistic && formCatalog) {
         emit({
           kind: "group",
           registration: prior,
@@ -710,7 +711,7 @@ export function createRegistrationController(
         if (review === "name") review = result.academic_group ? "group" : undefined;
         await render(result, request);
       } catch (error) {
-        if (current(request) && view.kind === "group" && view.pendingPrevious && !sessionFailure(error)) {
+        if (current(request) && optimistic && !sessionFailure(error)) {
           active = undefined;
           emit({ ...old, initialName: name, submitting: false, error: message(error) });
           return;
