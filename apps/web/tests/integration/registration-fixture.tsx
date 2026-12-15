@@ -161,9 +161,7 @@ function ReadinessProbe() {
         phase="enter"
         footer={
           ready && (
-            <button
-              onClick={() => window.setTimeout(() => setStep(2), 900)}
-            >
+            <button onClick={() => window.setTimeout(() => setStep(2), 900)}>
               Следующий шаг
             </button>
           )

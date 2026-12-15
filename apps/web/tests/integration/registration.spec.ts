@@ -182,8 +182,7 @@ test("Registration UI: Living Matter mobile rendering budget", async ({
   }
 });
 
-
-test("Registration UI: centered intro waits for a complete view, then animates steps", async ({
+test("Registration UI: readiness gates the intro and step transitions", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -207,7 +206,9 @@ test("Registration UI: centered intro waits for a complete view, then animates s
   await expect(first).toBeVisible();
   await page.getByRole("button", { name: "Следующий шаг" }).click();
   await expect(first).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Готовый шаг 2" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Готовый шаг 2" }),
+  ).toBeVisible();
   await expect(screen).toHaveAttribute("data-intro-phase", "ready");
   await expect(page.locator("canvas")).toHaveCount(0);
   expect(

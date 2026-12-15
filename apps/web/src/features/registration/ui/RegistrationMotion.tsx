@@ -4,13 +4,7 @@ import {
   type RegistrationStepTransitionProps,
 } from "./motion";
 
-export type IntroPhase =
-  | "initial"
-  | "icon"
-  | "word"
-  | "hold"
-  | "dock"
-  | "ready";
+export type IntroPhase = "initial" | "icon" | "word" | "hold" | "dock" | "ready";
 
 // One intro per app instance; never replay when the session or step changes.
 let introClaimed = false;
@@ -24,10 +18,8 @@ export function useRegistrationIntro(
   const claimedHere = useRef(false);
   const [phase, setPhase] = useState<IntroPhase>(() => {
     if (!requested || introClaimed || interrupted) return "ready";
-    return document.hidden ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "hold"
-      : "initial";
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    return document.hidden || reduced.matches ? "hold" : "initial";
   });
   const completed = useRef(phase === "ready");
   const [snapped, setSnapped] = useState(false);
@@ -101,8 +93,7 @@ export function useRegistrationIntro(
   // and a real, server-confirmed screen is mounted behind it. Two frames
   // allow the already-mounted screen to settle before the dock movement.
   useLayoutEffect(() => {
-    if (!requested || interrupted || phase !== "hold" || !contentReady)
-      return;
+    if (!requested || interrupted || phase !== "hold" || !contentReady) return;
     if (
       snapped ||
       document.hidden ||
