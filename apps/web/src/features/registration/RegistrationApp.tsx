@@ -34,7 +34,15 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
   > | null>(null);
   useEffect(() => {
     let alive = true;
+    let waitingForBot = false;
     const setView = (next: RegistrationView) => {
+      const waiting =
+        next.kind === "completion" && next.state.kind === "awaiting-bot";
+      if (waiting && !waitingForBot) {
+        delay = 3000;
+        schedule();
+      }
+      waitingForBot = waiting;
       if (alive) setSnapshot({ owner: platform, view: next });
     };
     if (!syntheticOnly() && import.meta.env.MODE !== "production") {
@@ -86,19 +94,34 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
         else void instance.authenticate(proof);
       })
       .catch(unavailable);
+    let timer: number | undefined;
+    let delay = 4000;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!alive || document.hidden) return;
+      timer = window.setTimeout(async () => {
+        if (!alive || document.hidden) return;
+        try {
+          await instance.poll();
+          delay = Math.min(waitingForBot ? 6000 : 30000, delay * 1.5);
+        } finally {
+          schedule();
+        }
+      }, delay);
+    };
     const resume = () => {
+      delay = 4000;
+      schedule();
       if (!document.hidden) void instance.resume();
     };
-    const poll = window.setInterval(() => {
-      if (!document.hidden) void instance.poll();
-    }, 5000);
+    schedule();
     window.addEventListener("online", resume);
     window.addEventListener("focus", resume);
     window.addEventListener("pageshow", resume);
     document.addEventListener("visibilitychange", resume);
     return () => {
       alive = false;
-      window.clearInterval(poll);
+      window.clearTimeout(timer);
       instance.dispose();
       controller.current = null;
       window.removeEventListener("online", resume);

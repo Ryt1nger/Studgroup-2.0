@@ -79,3 +79,30 @@ def test_existing_group_needs_membership_only(scenario):
     assert svc.state(sid).action == "verify"
     assert svc.verify(sid).status == "verified"
     bot.member.assert_called_once_with(-55, event.actor_id)
+
+
+def test_real_admission_needs_current_independent_enrollment_and_matching_chat():
+    from studgroup_api.application.client_admission import fresh_chat, valid_enrollment
+
+    now = datetime.now(UTC)
+    uid, group = uuid4(), uuid4()
+    storage = SimpleNamespace(event_id=uuid4(), synthetic=False)
+    access = SimpleNamespace(event_id=uuid4(), synthetic=False)
+    account = SimpleNamespace(saved=True, revision=2, verified_revision=2,
+                              storage=SimpleNamespace(acceptance=storage),
+                              access=SimpleNamespace(acceptance=access))
+    job = dict(verification_revision="v", enrollment_revision="e")
+    proof = dict(user_id=str(uid), group_id=str(group), selection_revision=1, account_revision=2,
+                 valid_until=now + timedelta(minutes=1), storage_event_id=str(storage.event_id),
+                 access_event_id=str(access.event_id), **job)
+    assert valid_enrollment(proof, job, account, uid, group, 1, now)
+    for invalid in [None, dict(proof, valid_until=now), dict(proof, enrollment_revision="other"),
+                    dict(proof, account_revision=3), dict(proof, access_event_id=str(uuid4()))]:
+        assert not valid_enrollment(invalid, job, account, uid, group, 1, now)
+    access.synthetic = True
+    assert not valid_enrollment(proof, job, account, uid, group, 1, now)
+    chat = dict(user_id=str(uid), group_id=str(group), selection_revision=1, account_revision=2,
+                bot_namespace="telegram:123", confirmed=True, checked_at=now, chat_id=-5)
+    assert fresh_chat(chat, "telegram:123", uid, group, 1, 2, -5, now)
+    assert not fresh_chat(chat, "telegram:123", uid, group, 1, 2, -6, now)
+    assert not fresh_chat(chat, "telegram:123", uid, group, 1, 2, -5, now + timedelta(minutes=5))

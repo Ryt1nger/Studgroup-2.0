@@ -81,6 +81,7 @@ export type CompletionState =
       kind: "preparing";
       rows: PreparationRows;
       telegram?: PreparationTaskState;
+      offline?: boolean;
       canComplete?: boolean;
       refreshing?: boolean;
       failed?: boolean;
@@ -564,6 +565,9 @@ export function CompletionView({
             </h1>
             <PreparationList state={state} />
           </div>
+          {"rows" in state && state.offline && (
+            <p role="status">Восстанавливаем соединение…</p>
+          )}
           {state.failed && (
             <p className="reg-error" role="alert">
               Не удалось завершить подготовку приложения.

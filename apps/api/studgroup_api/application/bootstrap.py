@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, TypeVar
 from uuid import UUID
 
+from studgroup_api.application.client_admission import fresh_chat, valid_enrollment
 from studgroup_api.application.registration import RegistrationService
 from studgroup_api.application.telegram_connection_budget import phase_deadline, request_budget
 from studgroup_api.domain.bootstrap import RECEIPT, JobStatus, JobView
@@ -35,7 +36,7 @@ from studgroup_api.storage.bootstrap_ydb import (
 from studgroup_api.storage.telegram_connection_pg import PostgresTelegramGroups
 from studgroup_api.storage.telegram_connection_ydb import YdbTelegramTransaction
 from studgroup_api.storage.ydb import YdbStore
-from studgroup_api.storage.ydb_repository import YdbRepository
+from studgroup_api.storage.ydb_repository import YdbRepository, timestamp
 from studgroup_api.telegram_connection_boundary import current_prerequisites
 
 T = TypeVar("T")
@@ -132,43 +133,61 @@ class BootstrapService:
                 blockers.append("university_consent_required")
             if not account.saved or account.verified_revision != account.revision:
                 blockers.append("university_verification_required")
-            proof = None
-            try:
-                # Synthetic enrollment rows are never authorization for a client launch.
-                if self.registration.consent_version is None:
-                    raise ConnectionError(ConnectionCode.ENROLLMENT_REQUIRED)
-                proof = current_prerequisites(repo, auth.user_id, group_id, selection.version)
-            except ConnectionError as exc:
-                if exc.code not in {ConnectionCode.CONSENTS_REQUIRED, ConnectionCode.LK_REQUIRED,
-                                    ConnectionCode.ENROLLMENT_REQUIRED}:
-                    raise
-                blockers.append("academic_enrollment_required")
-            # Tie the successful personal preparation to the same trusted
-            # verification and enrollment generation consumed by Agent 06.
-            if row is not None and personal.status == JobStatus.SUCCEEDED:
-                evidence_rows = repo.select("telegram_synthetic_prerequisites", {
-                    "user_id": str(auth.user_id), "group_id": str(group_id),
-                })
-                if (not RECEIPT.fullmatch(row["data_revision"]) or len(evidence_rows) != 1
-                        or evidence_rows[0]["verification_revision"] != row["verification_revision"]
-                        or evidence_rows[0]["enrollment_revision"] != row["enrollment_revision"]):
-                    blockers.append("personal_evidence_changed")
-            membership_valid = False
-            binding = shared.binding
-            if binding is not None and binding.installation == Installation.ACTIVE and proof is not None:
-                membership = YdbTelegramTransaction(repo, no_session_resolution, no_session_resolution)
-                e = membership.evidence(auth.user_id, group_id)
+            if self.registration.consent_version is None:
+                # The worker must publish independent proof for this exact user,
+                # selection, account revision and both active consents.
                 now = datetime.now(UTC)
+                academic = repo.one("client_enrollment", str(auth.user_id))
+                if academic:
+                    academic = {**academic, "valid_until": timestamp(academic["valid_until"])}
+                if not valid_enrollment(academic, row, account, auth.user_id, group_id, selection.version, now):
+                    blockers.append("academic_enrollment_required")
+                if personal.status == JobStatus.SUCCEEDED and (not row or not RECEIPT.fullmatch(row["data_revision"])):
+                    blockers.append("personal_evidence_changed")
+                chat = repo.one("telegram_onboarding", str(auth.user_id))
+                if chat:
+                    chat = {**chat, "checked_at": timestamp(chat["checked_at"])}
+                namespace = "telegram:" + self.registration.signing_key.partition(":")[0]
                 membership_valid = (
-                    e is not None
-                    and e.selection_revision == selection.version
-                    and e.authorization_revision == proof.authorization_revision
-                    and e.binding_revision == binding.revision and e.epoch == binding.epoch
-                    and e.checked_at <= now < e.expires_at
-                    and e.expires_at - e.checked_at <= timedelta(minutes=5)
-                    and e.member_epoch == membership.member_epoch(auth.user_id, group_id)
-                    and not membership.pending_changes(binding.chat_id)
+                    shared.binding is not None and shared.binding.installation == Installation.ACTIVE
+                    and fresh_chat(chat, namespace, auth.user_id, group_id, selection.version,
+                                   account.revision, shared.binding.chat_id, now)
                 )
+            else:
+                proof = None
+                try:
+                    proof = current_prerequisites(repo, auth.user_id, group_id, selection.version)
+                except ConnectionError as exc:
+                    if exc.code not in {ConnectionCode.CONSENTS_REQUIRED, ConnectionCode.LK_REQUIRED,
+                                        ConnectionCode.ENROLLMENT_REQUIRED}:
+                        raise
+                    blockers.append("academic_enrollment_required")
+                # Tie the successful personal preparation to the same trusted
+                # verification and enrollment generation consumed by Agent 06.
+                if row is not None and personal.status == JobStatus.SUCCEEDED:
+                    evidence_rows = repo.select("telegram_synthetic_prerequisites", {
+                        "user_id": str(auth.user_id), "group_id": str(group_id),
+                    })
+                    if (not RECEIPT.fullmatch(row["data_revision"]) or len(evidence_rows) != 1
+                            or evidence_rows[0]["verification_revision"] != row["verification_revision"]
+                            or evidence_rows[0]["enrollment_revision"] != row["enrollment_revision"]):
+                        blockers.append("personal_evidence_changed")
+                membership_valid = False
+                binding = shared.binding
+                if binding is not None and binding.installation == Installation.ACTIVE and proof is not None:
+                    membership = YdbTelegramTransaction(repo, no_session_resolution, no_session_resolution)
+                    e = membership.evidence(auth.user_id, group_id)
+                    now = datetime.now(UTC)
+                    membership_valid = (
+                        e is not None
+                        and e.selection_revision == selection.version
+                        and e.authorization_revision == proof.authorization_revision
+                        and e.binding_revision == binding.revision and e.epoch == binding.epoch
+                        and e.checked_at <= now < e.expires_at
+                        and e.expires_at - e.checked_at <= timedelta(minutes=5)
+                        and e.member_epoch == membership.member_epoch(auth.user_id, group_id)
+                        and not membership.pending_changes(binding.chat_id)
+                    )
             if not membership_valid:
                 blockers.append("telegram_membership_required")
             ready = not blockers

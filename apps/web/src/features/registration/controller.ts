@@ -192,6 +192,22 @@ export function createRegistrationController(
       reset("Сессия недействительна. Откройте приложение заново.");
       return;
     }
+    if (
+      view.kind === "completion" &&
+      view.state.kind === "preparing" &&
+      "rows" in view.state &&
+      error instanceof ApiFailure &&
+      (error.kind === "network" ||
+        error.kind === "offline" ||
+        error.status === 503)
+    ) {
+      // Keep the last statuses, but never trust stale admission.
+      emit({
+        kind: "completion",
+        state: { ...view.state, canComplete: false, offline: true },
+      });
+      return;
+    }
     if (logoutContext) {
       emit({
         kind: "auth-error",
@@ -337,18 +353,30 @@ export function createRegistrationController(
     // A provisional chat observation is not enrollment or product admission.
     // Fetch it before waiting for either independent source.
     let checkedChat = false;
-    if (clientLaunch && !state.registration_complete) {
+    if (clientLaunch && state.access_scope !== "product") {
       const chatApi = createCompletionApi(client, scope);
       try {
         let status = await chatApi.read(request.signal);
         if (!current(request)) return;
         if (
           status.action === "verify" &&
-          view.kind === "completion" &&
-          view.state.kind === "preparing"
+          (state.registration_complete ||
+            (view.kind === "completion" && view.state.kind === "preparing"))
         ) {
           status = await chatApi.verify(request.signal);
           if (!current(request)) return;
+          if (state.registration_complete && status.status === "verified") {
+            const refreshed = await api.state(
+              state.registration_session_id,
+              request.signal,
+            );
+            if (!current(request) || !check(refreshed, state)) return;
+            if (refreshed.access_scope === "product") {
+              entered = true;
+              await render(refreshed, request);
+              return;
+            }
+          }
         }
         connection = status;
         if (status.status !== "verified") {
@@ -358,7 +386,16 @@ export function createRegistrationController(
         checkedChat = true;
       } catch (error) {
         if (!current(request)) return;
-        if (sessionFailure(error)) failed(error, request, state);
+        if (
+          sessionFailure(error) ||
+          (view.kind === "completion" &&
+            view.state.kind === "preparing" &&
+            error instanceof ApiFailure &&
+            (error.kind === "network" ||
+              error.kind === "offline" ||
+              error.status === 503))
+        )
+          failed(error, request, state);
         else publishCompletion(connectionFailure(error));
         return;
       }
@@ -418,7 +455,16 @@ export function createRegistrationController(
         publishCompletion(connectionView(result));
       } catch (error) {
         if (!current(request)) return;
-        if (sessionFailure(error)) failed(error, request, state);
+        if (
+          sessionFailure(error) ||
+          (view.kind === "completion" &&
+            view.state.kind === "preparing" &&
+            error instanceof ApiFailure &&
+            (error.kind === "network" ||
+              error.kind === "offline" ||
+              error.status === 503))
+        )
+          failed(error, request, state);
         else publishCompletion(connectionFailure(error));
       }
       return;
