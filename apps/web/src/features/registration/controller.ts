@@ -720,6 +720,8 @@ export function createRegistrationController(
           decodeState,
         ).complete(p, request.signal);
         if (!current(request) || !check(result, prior)) return;
+        // One tap requests entry. Restore still requires fresh product admission.
+        entered = true;
         await restore(result, request);
       } catch (error) {
         if (!current(request)) return;

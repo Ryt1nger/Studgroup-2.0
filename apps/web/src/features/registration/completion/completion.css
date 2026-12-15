@@ -240,3 +240,23 @@
   color: var(--reg-muted);
   font-size: 12px;
 }
+
+.completion-preparation h1 {
+  text-align: center;
+  font-size: clamp(20px, 5vw, 26px);
+  margin: 0 0 24px;
+}
+.completion-preparation .completion-task-pending {
+  border: 1.5px dashed var(--reg-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .completion-preparation
+    :is(.completion-task-running, .completion-task-pending) {
+    animation: preparation-wait 2.4s linear infinite;
+  }
+}
+@keyframes preparation-wait {
+  to {
+    transform: rotate(360deg);
+  }
+}

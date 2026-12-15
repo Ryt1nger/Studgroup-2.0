@@ -12,11 +12,7 @@ import "./completion.css";
 // None of these types is a proposed server DTO or evidence of authorization.
 export type ConnectionPath = "install" | "membership";
 export type PreparationTaskState =
-  | "pending"
-  | "running"
-  | "done"
-  | "error"
-  | "reused";
+  "pending" | "running" | "done" | "error" | "reused";
 export type PreparationTasks = readonly [
   PreparationTaskState,
   PreparationTaskState,
@@ -84,6 +80,7 @@ export type CompletionState =
   | {
       kind: "preparing";
       rows: PreparationRows;
+      telegram?: PreparationTaskState;
       canComplete?: boolean;
       refreshing?: boolean;
       failed?: boolean;
@@ -214,15 +211,6 @@ function PreparationRing({ ready }: { ready: boolean }) {
   );
 }
 
-const preparationLabels: Record<PreparationKey, string> = {
-  lk: "Подключение к ЛК",
-  "group-schedule": "Общее расписание",
-  "personal-schedule": "Индивидуальное расписание",
-  attendance: "Посещаемость",
-  performance: "Успеваемость",
-  admission: "Готовность приложения",
-};
-
 function PreparationList({
   state,
 }: {
@@ -230,10 +218,14 @@ function PreparationList({
 }) {
   const named = "rows" in state;
   const rows = named
-    ? Object.entries(preparationLabels).map(([key, label]) => ({
-        label,
-        status: state.rows[key as PreparationKey],
-      }))
+    ? [
+        {
+          label: "Подключение бота",
+          status: state.telegram ?? ("pending" as const),
+        },
+        { label: "Общее расписание", status: state.rows["group-schedule"] },
+        { label: "Личный кабинет", status: state.rows["personal-schedule"] },
+      ]
     : taskLabels.map((label, index) => ({
         label,
         status: state.tasks[index] ?? "pending",
@@ -365,7 +357,7 @@ export function CompletionView({
     case "checking":
       body = (
         <div className="completion-centered" role="status" aria-busy="true">
-          <StepHeading step={5}>
+          <StepHeading step={4}>
             {state.path === "install"
               ? "Проверяем добавление бота"
               : "Проверяем ваше членство в чате"}
@@ -378,7 +370,7 @@ export function CompletionView({
     case "check-error":
       body = (
         <div className="completion-centered">
-          <StepHeading step={5}>Не удалось подтвердить подключение</StepHeading>
+          <StepHeading step={4}>Не удалось подтвердить подключение</StepHeading>
           <p role="alert">{errorText[state.reason]}</p>
         </div>
       );
@@ -397,7 +389,7 @@ export function CompletionView({
       const displayTitle = title || "Название чата недоступно";
       body = (
         <>
-          <StepHeading step={5}>
+          <StepHeading step={4}>
             Подтвердите выбранный чат вашей академической группы
           </StepHeading>
           <div className="completion-chat">
@@ -449,7 +441,7 @@ export function CompletionView({
     case "attempt-expired":
       body = (
         <div className="completion-centered">
-          <StepHeading step={5}>Время подключения истекло</StepHeading>
+          <StepHeading step={4}>Время подключения истекло</StepHeading>
           <p role="status">
             Начните новую попытку, чтобы безопасно подключить чат группы.
           </p>
@@ -487,7 +479,7 @@ export function CompletionView({
     case "awaiting-bot":
       body = (
         <div className="completion-centered" role="status">
-          <StepHeading step={5}>Ожидаем добавление бота</StepHeading>
+          <StepHeading step={4}>Ожидаем добавление бота</StepHeading>
           <Matter />
           <p>
             В тестовом режиме переход в Telegram недоступен. Проверьте статус
@@ -514,7 +506,7 @@ export function CompletionView({
     case "recovery":
       body = (
         <div className="completion-centered" role="status">
-          <StepHeading step={5}>Уточняем статус подключения</StepHeading>
+          <StepHeading step={4}>Уточняем статус подключения</StepHeading>
           <Matter />
           <p>
             {state.message ??
@@ -531,7 +523,7 @@ export function CompletionView({
     case "blocked":
       body = (
         <div className="completion-centered">
-          <StepHeading step={5}>Регистрация не завершена</StepHeading>
+          <StepHeading step={4}>Регистрация не завершена</StepHeading>
           <p role="alert">{blockedText[state.reason]}</p>
         </div>
       );
@@ -564,9 +556,16 @@ export function CompletionView({
     case "preparing":
       body = (
         <div className="completion-preparation">
-          <div role="status" aria-busy={!state.failed}>
-            <PreparationRing ready={false} />
-            <h1 className="reg-sr-only">Подготовка приложения</h1>
+          <div
+            role="status"
+            aria-busy={!state.failed && !("rows" in state && state.canComplete)}
+          >
+            <Matter confirmed={"rows" in state && state.canComplete} />
+            <h1>
+              {"rows" in state && state.canComplete
+                ? "Всё готово"
+                : "Подготовка приложения"}
+            </h1>
             <PreparationList state={state} />
           </div>
           {state.failed && (
@@ -576,19 +575,20 @@ export function CompletionView({
           )}
         </div>
       );
-      if ("rows" in state) {
-        footer = (
-          <PrimaryAction
-            onClick={state.canComplete ? onContinue : onRetryPreparation}
-            busy={state.refreshing}
-          >
-            {state.canComplete ? "Завершить регистрацию" : "Проверить статус"}
-          </PrimaryAction>
-        );
-      } else if (state.failed) {
+      if (state.failed) {
         footer = (
           <PrimaryAction onClick={onRetryPreparation}>
-            Повторить подготовку
+            Проверить статус
+          </PrimaryAction>
+        );
+      } else if ("rows" in state) {
+        footer = (
+          <PrimaryAction
+            onClick={onContinue}
+            disabled={!state.canComplete}
+            busy={state.refreshing}
+          >
+            Перейти в приложение
           </PrimaryAction>
         );
       }
@@ -602,7 +602,7 @@ export function CompletionView({
         </div>
       );
       footer = (
-        <PrimaryAction onClick={onEnterApp}>Открыть приложение</PrimaryAction>
+        <PrimaryAction onClick={onEnterApp}>Перейти в приложение</PrimaryAction>
       );
       break;
   }
