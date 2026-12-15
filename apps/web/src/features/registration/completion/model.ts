@@ -3,12 +3,7 @@ import type { CompletionApi, ConnectionState } from "./api";
 import type { CompletionState, ConnectionErrorReason } from "./CompletionView";
 
 export type ConnectionIntent =
-  | "refresh"
-  | "open"
-  | "check"
-  | "confirm"
-  | "cancel"
-  | "restart";
+  "refresh" | "open" | "check" | "confirm" | "cancel" | "restart";
 
 // No independent flow/controller: Agent 01 owns the snapshot, busy lock,
 // abort/epoch handling and transitions. Each call performs at most one
@@ -18,14 +13,18 @@ export async function executeConnectionIntent(
   snapshot: ConnectionState | undefined,
   intent: ConnectionIntent,
   signal: AbortSignal,
+  openLink?: (url: string) => void,
 ): Promise<ConnectionState> {
   if (!snapshot || snapshot.group_id !== api.groupId || intent === "refresh")
     return api.read(signal);
   switch (intent) {
     case "open":
     case "restart":
-      if (snapshot.action === "install")
-        return (await api.issue(signal)).connection;
+      if (snapshot.action === "install") {
+        const issued = await api.issue(signal);
+        if (!signal.aborted && issued.launch_url) openLink?.(issued.launch_url);
+        return issued.connection;
+      }
       break;
     case "confirm":
       if (snapshot.action === "confirm" && snapshot.candidate)
@@ -56,7 +55,7 @@ export function connectionView(
     case "install":
       return state.status === "expired"
         ? { kind: "attempt-expired" }
-        : { kind: "install", synthetic: true };
+        : { kind: "install", synthetic: import.meta.env.MODE !== "production" };
     case "wait_for_installer":
       return { kind: "waiting-for-participant" };
     case "await_bot":

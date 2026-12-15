@@ -69,10 +69,12 @@ export function createRegistrationController(
     academic,
     client,
     clientLaunch = false,
+    openLink,
   }: {
     academic: Academic;
     client: ReturnType<typeof createApiClient>;
     clientLaunch?: boolean;
+    openLink?: (url: string) => void;
   },
 ) {
   let confirmed: RegistrationState | undefined;
@@ -332,6 +334,35 @@ export function createRegistrationController(
       return;
     }
     const scope = context(state);
+    // A provisional chat observation is not enrollment or product admission.
+    // Fetch it before waiting for either independent source.
+    let checkedChat = false;
+    if (clientLaunch && !state.registration_complete) {
+      const chatApi = createCompletionApi(client, scope);
+      try {
+        let status = await chatApi.read(request.signal);
+        if (!current(request)) return;
+        if (
+          status.action === "verify" &&
+          view.kind === "completion" &&
+          view.state.kind === "preparing"
+        ) {
+          status = await chatApi.verify(request.signal);
+          if (!current(request)) return;
+        }
+        connection = status;
+        if (status.status !== "verified") {
+          publishCompletion(connectionView(status));
+          return;
+        }
+        checkedChat = true;
+      } catch (error) {
+        if (!current(request)) return;
+        if (sessionFailure(error)) failed(error, request, state);
+        else publishCompletion(connectionFailure(error));
+        return;
+      }
+    }
     const p = await createPreparationApi(client, scope, decodeState).read(
       request.signal,
     );
@@ -355,6 +386,13 @@ export function createRegistrationController(
     if (p.blockers.includes("university_consent_required")) {
       await renderAccount(state, request, issue);
       return;
+    }
+    if (checkedChat) {
+      const next = preparationView({ ...p, admitted: false });
+      if (next.kind === "preparing" && "rows" in next) {
+        publishCompletion({ ...next, telegram: "done" });
+        return;
+      }
     }
     // Personal receipt must precede Telegram prerequisites. Waiting here is
     // actual server job state, not an artificial completion or percent.
@@ -637,12 +675,12 @@ export function createRegistrationController(
       }
       const request = start();
       emit({
-        kind: "completion",
-        state: {
-          kind: "checking",
-          path: snapshot.mode === "install" ? "install" : "membership",
-        },
+        ...view,
         busy: true,
+        state:
+          view.state.kind === "install"
+            ? { ...view.state, opening: true }
+            : view.state,
       });
       try {
         const result = await executeConnectionIntent(
@@ -650,6 +688,7 @@ export function createRegistrationController(
           snapshot,
           intent,
           request.signal,
+          openLink,
         );
         if (!current(request)) return;
         const restored = await api.state(
@@ -659,6 +698,7 @@ export function createRegistrationController(
         if (!current(request) || !check(restored, prior) || !adopt(restored))
           return;
         if (
+          (clientLaunch && result.status === "verified") ||
           restored.next_step === "university_account" ||
           restored.access_scope === "product"
         ) {

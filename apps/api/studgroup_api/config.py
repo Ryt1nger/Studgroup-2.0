@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     staging_initialize_schema: bool = False
     staging_identity_enabled: bool = False
     staging_allowed_telegram_ids: str = ""
+    registration_client_bot_username: str | None = None
+    registration_client_webhook_secret: SecretStr | None = None
     registration_client_origin: str | None = None
     registration_client_bot_token: SecretStr | None = None
     registration_client_lk_keyring: SecretStr | None = None
@@ -79,12 +81,14 @@ class Settings(BaseSettings):
             if (self.environment != "production" or not self.ydb_endpoint
                     or self.registration_test_enabled or self.registration_test_signing_key
                     or self.staging_identity_enabled or token is None
+                    or not self.registration_client_bot_username or not self.registration_client_webhook_secret
                     or not re.fullmatch(r"[1-9][0-9]{0,15}:[A-Za-z0-9_-]{20,128}", token.get_secret_value())
                     or not re.fullmatch(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+", self.registration_client_origin)
                     or self.registration_client_lk_keyring is None):
                 raise ValueError("Client registration requires dedicated production settings")
             validate_test_keyring(self.registration_client_lk_keyring.get_secret_value())
-        elif self.registration_client_bot_token is not None or self.registration_client_lk_keyring is not None:
+        elif any(x is not None for x in (self.registration_client_bot_token, self.registration_client_lk_keyring,
+                                         self.registration_client_bot_username, self.registration_client_webhook_secret)):
             raise ValueError("Client secrets require an explicit client origin")
         if self.staging_identity_enabled:
             if (

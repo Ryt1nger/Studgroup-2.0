@@ -478,14 +478,10 @@ export function CompletionView({
       break;
     case "awaiting-bot":
       body = (
-        <div className="completion-centered" role="status">
-          <StepHeading step={4}>Ожидаем добавление бота</StepHeading>
-          <Matter />
-          <p>
-            В тестовом режиме переход в Telegram недоступен. Проверьте статус
-            после подтверждения тестовым адаптером.
-          </p>
-        </div>
+        <>
+          <StepHeading step={4}>Подключите бота к чату группы</StepHeading>
+          <InstallInstructions />
+        </>
       );
       footer = (
         <div className="completion-actions">
@@ -498,7 +494,7 @@ export function CompletionView({
             disabled={state.busy}
             onClick={onCancelChat}
           >
-            Отменить попытку
+            Выбрать другой чат
           </button>
         </div>
       );

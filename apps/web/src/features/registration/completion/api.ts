@@ -134,19 +134,32 @@ export function decodeConnection(
   };
 }
 
+export function validTelegramLaunch(value: string) {
+  return (
+    /^https:\/\/t\.me\/[a-z][a-z0-9_]{1,28}bot\?startgroup=[A-Za-z0-9_-]{43}&admin=manage_chat$/i.test(
+      value,
+    ) && !/\s/.test(value)
+  );
+}
+
 function decodeAttempt(value: unknown, groupId: string): AttemptIssued {
   const data = record(value);
   const connection = decodeConnection(data.connection, groupId);
-  // The accepted backend is synthetic only. A live launch URL is outside
-  // this contract's enabled environment and must not be navigated to.
+  const launch = data.launch_url;
   if (
-    data.launch_url !== null ||
+    (import.meta.env.MODE === "production"
+      ? typeof launch !== "string" || !validTelegramLaunch(launch)
+      : launch !== null) ||
     !timestamp(data.expires_at) ||
     connection.status !== "awaiting_bot" ||
     connection.attempt_expires_at !== data.expires_at
   )
     throw new Error("Invalid connection attempt");
-  return { connection, expires_at: data.expires_at, launch_url: null };
+  return {
+    connection,
+    expires_at: data.expires_at,
+    launch_url: typeof launch === "string" ? launch : null,
+  };
 }
 
 // Scope is provided by Agent 01 from an authenticated RegistrationState.

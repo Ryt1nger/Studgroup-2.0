@@ -542,3 +542,89 @@ it("client launch exchanges signed data without pretending to accept test consen
   expect(publish.mock.calls.map(([view]) => view.kind)).toEqual(["name"]);
   controller.dispose();
 });
+
+it("shows bot installation before waiting indefinitely for either source on client launch", async () => {
+  const { initial, api, academic, publish, controller: unused } = setup();
+  unused.dispose();
+  const next = {
+    ...universityState(initial),
+    next_step: "bot_connection",
+  } satisfies RegistrationState;
+  api.authenticate.mockResolvedValue(next);
+  api.state.mockResolvedValue(next);
+  let verified = false;
+  const transport = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+    const chat = String(url).endsWith("/telegram-connection");
+    const waiting = {
+      status: "queued",
+      stage: "waiting",
+      attempts: 0,
+      error_code: null,
+    };
+    return Response.json(
+      chat
+        ? {
+            group_id: group.id,
+            mode: verified ? "verify" : "install",
+            status: verified ? "verified" : "not_started",
+            action: verified ? "none" : "install",
+            verified_at: verified ? new Date().toISOString() : null,
+            attempt_expires_at: null,
+            candidate: null,
+            registration_complete: false,
+            access_scope: "registration",
+          }
+        : {
+            shared: waiting,
+            personal: waiting,
+            registration_complete: false,
+            access_scope: "registration",
+            can_complete: false,
+            blockers: [
+              "telegram_membership_required",
+              "university_verification_required",
+              "public_data_pending",
+              "personal_data_pending",
+            ],
+          },
+    );
+  });
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  const c = createRegistrationController(api, publish, {
+    client,
+    academic,
+    clientLaunch: true,
+  });
+  await c.authenticate("signed");
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      state: expect.objectContaining({ kind: "install" }),
+    }),
+  );
+  expect(transport).toHaveBeenCalledOnce();
+  verified = true;
+  await c.resume();
+  await c.poll();
+  await c.continueCompletion();
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      state: expect.objectContaining({
+        kind: "preparing",
+        telegram: "done",
+        failed: false,
+        canComplete: false,
+      }),
+    }),
+  );
+  expect(
+    transport.mock.calls.some(([url]) => String(url).endsWith("/complete")),
+  ).toBe(false);
+  expect(publish.mock.calls.every(([view]) => view.kind === "completion")).toBe(
+    true,
+  );
+  c.dispose();
+});

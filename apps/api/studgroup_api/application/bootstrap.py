@@ -134,6 +134,9 @@ class BootstrapService:
                 blockers.append("university_verification_required")
             proof = None
             try:
+                # Synthetic enrollment rows are never authorization for a client launch.
+                if self.registration.consent_version is None:
+                    raise ConnectionError(ConnectionCode.ENROLLMENT_REQUIRED)
                 proof = current_prerequisites(repo, auth.user_id, group_id, selection.version)
             except ConnectionError as exc:
                 if exc.code not in {ConnectionCode.CONSENTS_REQUIRED, ConnectionCode.LK_REQUIRED,

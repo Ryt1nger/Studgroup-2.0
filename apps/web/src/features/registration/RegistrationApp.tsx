@@ -53,6 +53,18 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
         academic: createAcademicIntegration(client),
         client,
         clientLaunch: !syntheticOnly(),
+        openLink: (url) => {
+          if (!alive) return;
+          const host = (
+            window as Window & {
+              Telegram?: {
+                WebApp?: { openTelegramLink?: (link: string) => void };
+              };
+            }
+          ).Telegram?.WebApp;
+          if (host?.openTelegramLink) host.openTelegramLink(url);
+          else window.open(url, "_blank", "noopener,noreferrer");
+        },
       },
     );
     controller.current = instance;
