@@ -230,10 +230,7 @@ test("Registration UI: stale Telegram height cannot compress the form", async ({
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(fixture);
   await page.evaluate(() => {
-    document.documentElement.style.setProperty(
-      "--tg-viewport-height",
-      "480px",
-    );
+    document.documentElement.style.setProperty("--tg-viewport-height", "480px");
   });
   const screen = page.locator(".reg-screen");
   await expect(screen).toHaveAttribute("data-intro-phase", "ready");
