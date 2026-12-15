@@ -12,7 +12,11 @@ import "./completion.css";
 // None of these types is a proposed server DTO or evidence of authorization.
 export type ConnectionPath = "install" | "membership";
 export type PreparationTaskState =
-  "pending" | "running" | "done" | "error" | "reused";
+  | "pending"
+  | "running"
+  | "done"
+  | "error"
+  | "reused";
 export type PreparationTasks = readonly [
   PreparationTaskState,
   PreparationTaskState,

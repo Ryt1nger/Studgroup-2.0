@@ -48,7 +48,7 @@ class RegistrationService:
     ) -> None:
         if (
             consent_version not in {None, TEST_CONSENT_VERSION, PILOT_CONSENT_VERSION}
-            or (consent_version == PILOT_CONSENT_VERSION) != (allowed_ids is not None)
+            or (consent_version is not None and (consent_version == PILOT_CONSENT_VERSION) != (allowed_ids is not None))
             or (allowed_ids is not None and not allowed_ids)
         ):
             raise RegistrationError(RegistrationCode.DISABLED)

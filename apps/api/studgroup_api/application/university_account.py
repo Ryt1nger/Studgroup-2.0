@@ -88,8 +88,8 @@ class UniversityAccountService:
         self, store: UniversityAccountStore, cipher: EnvelopeCipher,
         *, environment: str, enabled: bool, login_page: PageFactory | None = None,
     ) -> None:
-        if (environment not in {"test", "production"} or enabled is not True
-                or cipher.environment != environment or (environment == "production" and login_page is not None)):
+        if (environment not in {"test", "production", "staging"} or enabled is not True
+                or cipher.environment != environment or (environment != "test" and login_page is not None)):
             raise AccountError("registration_disabled")
         self._store = store
         self._cipher = cipher

@@ -3,7 +3,12 @@ import type { CompletionApi, ConnectionState } from "./api";
 import type { CompletionState, ConnectionErrorReason } from "./CompletionView";
 
 export type ConnectionIntent =
-  "refresh" | "open" | "check" | "confirm" | "cancel" | "restart";
+  | "refresh"
+  | "open"
+  | "check"
+  | "confirm"
+  | "cancel"
+  | "restart";
 
 // No independent flow/controller: Agent 01 owns the snapshot, busy lock,
 // abort/epoch handling and transitions. Each call performs at most one

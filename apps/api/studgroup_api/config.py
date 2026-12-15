@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     database_ca_file: str | None = None
     staging_initialize_schema: bool = False
     staging_identity_enabled: bool = False
+    staging_client_keyring: SecretStr | None = None
+
+    @property
+    def staging_client(self) -> bool:
+        return self.staging_client_keyring is not None
     staging_allowed_telegram_ids: str = ""
     registration_client_bot_username: str | None = None
     registration_client_webhook_secret: SecretStr | None = None
@@ -90,6 +95,10 @@ class Settings(BaseSettings):
         elif any(x is not None for x in (self.registration_client_bot_token, self.registration_client_lk_keyring,
                                          self.registration_client_bot_username, self.registration_client_webhook_secret)):
             raise ValueError("Client secrets require an explicit client origin")
+        if self.staging_client_keyring is not None:
+            if not self.staging_identity_enabled or self.environment != "staging":
+                raise ValueError("Client staging requires restricted identity settings")
+            validate_test_keyring(self.staging_client_keyring.get_secret_value())
         if self.staging_identity_enabled:
             if (
                 self.environment != "staging" or self.staging_initialize_schema

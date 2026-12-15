@@ -88,7 +88,10 @@ def create_app(
                 live = TelegramLiveSettings()
                 if not live.test_bot_enabled or live.username().lower() != PILOT_BOT:
                     raise RuntimeError("Dedicated pilot bot unavailable")
-                TelegramBotAPI(live).verify_identity(startup=True)
+                staging_bot = TelegramBotAPI(live)
+                staging_bot.verify_identity(startup=True)
+                if resolved_settings.staging_client:
+                    client_bot = staging_bot
             lk_keyring = resolved_settings.registration_test_lk_keyring
             cipher = (
                 EnvelopeCipher(SyntheticKeyProvider(
@@ -98,11 +101,11 @@ def create_app(
                 if resolved_settings.environment == "test" and resolved_settings.registration_test_enabled
                 else None
             )
-            if resolved_settings.registration_client_origin:
-                client_keys = resolved_settings.registration_client_lk_keyring
+            if resolved_settings.registration_client_origin or resolved_settings.staging_client:
+                client_keys = resolved_settings.registration_client_lk_keyring or resolved_settings.staging_client_keyring
                 if client_keys is None or ranepa_test_page is not None:
                     raise RuntimeError("Client LK configuration unavailable")
-                cipher = EnvelopeCipher(ClientKeyProvider(client_keys.get_secret_value()))
+                cipher = EnvelopeCipher(ClientKeyProvider(client_keys.get_secret_value(), environment=resolved_settings.environment))
             database = Database(resolved_settings)
             try:
                 user_store = YdbStore(resolved_settings)
@@ -124,7 +127,10 @@ def create_app(
         if client_bot is not None:
             def now() -> datetime:
                 return datetime.now(UTC)
-            client_auth = RegistrationService(user_store, client_bot.config.token(), consent_version=None)
+            client_auth = RegistrationService(
+                user_store, client_bot.config.token(), consent_version=None,
+                allowed_ids=resolved_settings.pilot_telegram_ids() if resolved_settings.staging_client else None,
+            )
             private_chat = OnboardingBoundary(client_auth, client_bot, PostgresTelegramGroups(database, now))
             app.state.telegram_connection_factory = private_chat.for_request
             app.state.onboarding_updates = TelegramUpdateHandler(client_bot.config, private_chat, now)

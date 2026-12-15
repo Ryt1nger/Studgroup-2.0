@@ -521,7 +521,7 @@ export function createRegistrationController(
       if (!clientLaunch) emit({ kind: "loading" });
       try {
         const state = await api.authenticate(
-          clientLaunch
+          import.meta.env.MODE === "production" || clientLaunch
             ? { init_data: proof }
             : {
                 init_data: proof,

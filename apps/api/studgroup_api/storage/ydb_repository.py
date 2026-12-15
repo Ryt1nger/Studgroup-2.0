@@ -90,13 +90,14 @@ def telegram_id(value: object) -> int:
 class YdbRepository:
     def __init__(
         self, tx: Any, request_settings: Callable[[], Any],
-        consent_version: str | None = TEST_CONSENT_VERSION,
+        consent_version: str | None = TEST_CONSENT_VERSION, *, allow_prior_pilot: bool = False,
     ) -> None:
         if consent_version not in {None, TEST_CONSENT_VERSION, PILOT_CONSENT_VERSION}:
             raise broken()
         self.tx = tx
         self.request_settings = request_settings
         self.consent_version = consent_version
+        self.allow_prior_pilot = allow_prior_pilot
 
     def rows(self, statement: str, params: dict[str, tuple[Any, Any]] | None = None) -> list[Row]:
         with self.tx.execute(statement, parameters=params, settings=self.request_settings()) as results:
@@ -192,11 +193,13 @@ class YdbRepository:
         for row in (user, progress):
             timestamp(row["created_at"])
             timestamp(row["updated_at"])
-        if self.consent_version is not None:
+        prior_pilot = (self.allow_prior_pilot and self.consent_version is None
+                       and progress["test_consent_version"] == PILOT_CONSENT_VERSION)
+        if self.consent_version is not None or prior_pilot:
             timestamp(progress["test_consent_at"])
         elif progress["test_consent_at"] is not None:
             raise broken()
-        if progress["test_consent_version"] != self.consent_version:
+        if not prior_pilot and progress["test_consent_version"] != self.consent_version:
             raise broken()
         name = user["display_name"]
         step = progress["next_step"]

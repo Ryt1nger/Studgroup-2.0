@@ -40,9 +40,11 @@ export function IdentityView({
       return (
         <RegistrationFrame>
           <RegistrationStatus kind="error">
-            Ошибка. Перезапустите приложение.
+            {import.meta.env.MODE === "production"
+              ? "Ошибка. Перезапустите приложение."
+              : state.message}
           </RegistrationStatus>
-          {state.retryable && (
+          {state.retryable !== false && (
             <TextAction onClick={onRetry}>Повторить</TextAction>
           )}
         </RegistrationFrame>
@@ -60,6 +62,8 @@ export function IdentityView({
         />
       );
     case "saved":
-      return null;
+      return import.meta.env.MODE === "development" ? (
+        <span role="status">Сохранено</span>
+      ) : null;
   }
 }

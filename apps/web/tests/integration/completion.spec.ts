@@ -30,7 +30,7 @@ test("Registration UI completion install", async ({ page }, info) => {
   const fixture = page.getByTestId("completion-fixture");
   await expect(fixture).toHaveAttribute("data-action", "telegram");
   await page.getByRole("button", { name: /Я уже добавил/ }).click();
-  await expect(page.getByRole("heading", { name: "Шаг 5" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
   await expect(page.locator("canvas")).toBeVisible();
   await expect(page.getByText("Бот добавлен")).toHaveCount(0);
   await capture(page, info, "02-checking.png");
@@ -99,7 +99,7 @@ test("Registration UI completion errors", async ({ page }, info) => {
 test("Registration UI completion readiness", async ({ page }) => {
   await page.goto(route + "all-tasks");
   await expect(page.getByText("Загрузка расписания")).toBeVisible();
-  const enter = page.getByRole("button", { name: "Открыть приложение" });
+  const enter = page.getByRole("button", { name: "Перейти в приложение" });
   await expect(enter).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
   await scenario(page, "ready");
@@ -137,7 +137,7 @@ test("Registration UI completion chat choice", async ({ page }, info) => {
   const cancel = page.getByRole("button", { name: "Отменить выбор" });
   const title = page.getByText("Бизнес-информатика • Учебная группа");
   await expect(title).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Шаг 5" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
   await confirm.click();
   await expect(fixture).toHaveAttribute("data-action", "confirm-chat");
   await expect(cancel).toBeDisabled();

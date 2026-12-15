@@ -130,7 +130,8 @@ def dto(state: RegistrationState) -> RegistrationStateResponse:
 def projected_dto(
     request: Request, state: RegistrationState, token: str | None = None,
 ) -> RegistrationStateResponse:
-    if cast(Settings, request.app.state.settings).staging_identity_enabled:
+    settings = cast(Settings, request.app.state.settings)
+    if settings.staging_identity_enabled and not settings.staging_client:
         if state.registration_complete or state.preparation_receipt or state.access_scope != "registration":
             raise RegistrationError(RegistrationCode.DISABLED)
         return dto(state)
@@ -156,7 +157,7 @@ def gate(request: Request) -> Settings:
         return settings
     if settings.environment == "staging" and settings.staging_identity_enabled:
         path = getattr(request.scope.get("route"), "path", None)
-        if path not in PILOT_PATHS or getattr(request.app.state, "pilot_telegram_config", None) is None:
+        if path not in (REGISTRATION_PATHS if settings.staging_client else PILOT_PATHS) or getattr(request.app.state, "pilot_telegram_config", None) is None:
             raise RegistrationError(RegistrationCode.DISABLED)
         return settings
     if (
@@ -245,7 +246,8 @@ def service(request: Request) -> RegistrationService:
         live = cast(TelegramLiveSettings, request.app.state.pilot_telegram_config)
         return RegistrationService(
             cast(RegistrationStore, request.app.state.registration_store), live.token(),
-            consent_version=PILOT_CONSENT_VERSION, allowed_ids=settings.pilot_telegram_ids(),
+            consent_version=None if settings.staging_client else PILOT_CONSENT_VERSION,
+            allowed_ids=settings.pilot_telegram_ids(),
         )
     key = settings.registration_test_signing_key
     if key is None:

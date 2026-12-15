@@ -397,11 +397,12 @@ function AccountForm({
         <StepHeading step={3}>
           Введите данные личного кабинета РАНХиГС
         </StepHeading>
-        {documents.documents.some((d) => d.synthetic) && (
-          <p className="academic-note">
-            Тестовый режим. Не вводите реальные реквизиты.
-          </p>
-        )}
+        {import.meta.env.MODE !== "production" &&
+          documents.documents.some((d) => d.synthetic) && (
+            <p className="academic-note">
+              Тестовый режим. Не вводите реальные реквизиты.
+            </p>
+          )}
         {(account.credentials_status === "saved" || account.revision > 0) && (
           <div className="academic-status" role="status">
             <p>{accountStatusText(account)}</p>

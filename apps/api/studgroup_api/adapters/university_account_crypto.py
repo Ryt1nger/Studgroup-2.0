@@ -50,7 +50,7 @@ class EnvelopeCipher:
 
     def __init__(self, provider: KeyProvider) -> None:
         self._provider = provider
-        self.environment = "production" if isinstance(provider, ClientKeyProvider) else "test"
+        self.environment = provider.environment if isinstance(provider, ClientKeyProvider) else "test"
 
     def seal(self, credentials: Credentials, context: AuthorizedContext, revision: int) -> Envelope:
         credentials.validate()
@@ -213,7 +213,10 @@ class SyntheticKeyProvider(_ConfiguredProvider):
 class ClientKeyProvider(_ConfiguredProvider):
     key_id = "studgroup-client-lk"
 
-    def __init__(self, raw: str) -> None:
+    def __init__(self, raw: str, *, environment: str = "production") -> None:
+        if environment not in {"staging", "production"}:
+            raise ValueError("Unexpected client environment")
+        self.environment = environment
         self._active, self._keys = _parse_keyring(raw)
 
     @staticmethod

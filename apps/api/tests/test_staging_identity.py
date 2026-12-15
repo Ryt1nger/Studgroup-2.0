@@ -71,3 +71,50 @@ def test_pilot_rejects_nonmember_and_synthetic_consent():
     with pytest.raises(RegistrationError) as error:
         service.authenticate(raw, TEST_CONSENT_VERSION, True, None, None)
     assert error.value.code == RegistrationCode.CONSENT_REQUIRED
+
+
+def test_staging_client_keeps_the_telegram_allowlist():
+    import base64
+    import json
+    from secrets import token_bytes
+
+    keyring = SecretStr(json.dumps({"active_version": "v1", "keys": {
+        "v1": base64.urlsafe_b64encode(token_bytes(32)).decode(),
+    }}))
+    settings = approved(staging_client_keyring=keyring)
+    assert settings.staging_client
+    with pytest.raises(ValidationError):
+        approved(staging_client_keyring=keyring, staging_allowed_telegram_ids="")
+    with pytest.raises(ValidationError):
+        approved(staging_client_keyring=keyring, staging_identity_enabled=False)
+    with pytest.raises(ValidationError):
+        approved(staging_client_keyring=keyring, ydb_database="/other")
+
+
+def test_release_only_upgrades_approved_db_and_never_steals_webhooks(monkeypatch):
+    from unittest.mock import Mock
+
+    from studgroup_api import staging_release as release
+    from studgroup_api.adapters.telegram_live_config import TelegramLiveSettings
+    from studgroup_api.staging_targets import PILOT_BOT
+
+    settings = approved(staging_client_keyring=SecretStr(
+        '{"active_version":"v1","keys":{"v1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}'
+    ))
+    bot = TelegramLiveSettings(test_bot_enabled=True, bot_token=SecretStr("123:" + "t" * 36),
+                               bot_username=PILOT_BOT, webhook_secret=SecretStr("x" * 40))
+    store, telegram = Mock(), Mock()
+    monkeypatch.setattr(release, "TelegramBotAPI", Mock())
+    monkeypatch.setattr(release, "Database", Mock())
+    monkeypatch.setattr(release, "YdbStore", Mock(return_value=store))
+    monkeypatch.setattr(release, "telegram", telegram)
+    telegram.return_value = {"url": "https://other.invalid/webhook"}
+    with pytest.raises(RuntimeError, match="Another webhook"):
+        release.release(settings, bot)
+    store.migrate.assert_not_called()
+    telegram.reset_mock()
+    telegram.side_effect = [{"url": ""}, True, {"url": release.URL, "allowed_updates": release.ALLOWED_UPDATES}]
+    store.run_native.side_effect = [5, 7]
+    release.release(settings, bot)
+    store.migrate.assert_called_once_with(through=7)
+    assert telegram.call_args_list[1].args[2]["drop_pending_updates"] is False
