@@ -9,7 +9,7 @@ from studgroup_api.storage.ydb_schema import TABLES
 
 # Do not touch the migration ledger, public academic data or group-level
 # Telegram event deduplication. Retain proof digests until their expiry.
-RESET_ID = "owner-reset-20261218"
+RESET_ID = "owner-reset-20261218-b"
 RESET_TABLES = (
     "registration_completions",
     "client_enrollment",
