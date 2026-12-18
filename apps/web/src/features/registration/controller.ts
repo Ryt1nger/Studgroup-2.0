@@ -147,7 +147,8 @@ export function createRegistrationController(
     if (
       result.user_id !== expected.user_id ||
       result.registration_session_id !== expected.registration_session_id ||
-      (!allowGroupChange && expected.academic_group &&
+      (!allowGroupChange &&
+        expected.academic_group &&
         (result.academic_group?.id !== expected.academic_group.id ||
           result.academic_group.group_code !==
             expected.academic_group.group_code ||
@@ -298,11 +299,18 @@ export function createRegistrationController(
     )
       return;
     accountSnapshot = result.account;
-    const pendingForm = view.kind === "account" && view.pendingPrevious &&
-      view.registration.registration_session_id === result.registration.registration_session_id;
-    const sameDraft = view.kind === "account" && view.draftEntry &&
-      view.registration.registration_session_id === result.registration.registration_session_id &&
-      view.registration.academic_group?.id === result.registration.academic_group?.id &&
+    const pendingForm =
+      view.kind === "account" &&
+      view.pendingPrevious &&
+      view.registration.registration_session_id ===
+        result.registration.registration_session_id;
+    const sameDraft =
+      view.kind === "account" &&
+      view.draftEntry &&
+      view.registration.registration_session_id ===
+        result.registration.registration_session_id &&
+      view.registration.academic_group?.id ===
+        result.registration.academic_group?.id &&
       view.account?.revision === result.account.revision &&
       JSON.stringify(view.documents) === JSON.stringify(result.documents);
     active = undefined;
@@ -312,9 +320,13 @@ export function createRegistrationController(
       registration: result.registration,
       contextKey:
         view.kind === "account" &&
-        (pendingForm || sameDraft || (!view.draftEntry &&
-          view.registration.registration_session_id === result.registration.registration_session_id &&
-          view.registration.academic_group?.id === result.registration.academic_group?.id))
+        (pendingForm ||
+          sameDraft ||
+          (!view.draftEntry &&
+            view.registration.registration_session_id ===
+              result.registration.registration_session_id &&
+            view.registration.academic_group?.id ===
+              result.registration.academic_group?.id))
           ? view.contextKey
           : ++formKey,
       account: result.account,
@@ -332,7 +344,8 @@ export function createRegistrationController(
   ) {
     // Keep the submitted form mounted until the next complete view is ready.
     if (!current(request) || !adopt(state)) return;
-    if (state.registration_complete || state.access_scope === "product") review = undefined;
+    if (state.registration_complete || state.access_scope === "product")
+      review = undefined;
     if (state.next_step === "display_name" || review === "name") {
       active = undefined;
       emit({
@@ -346,12 +359,16 @@ export function createRegistrationController(
     draft = undefined;
     if (state.next_step === "academic_group" || review === "group") {
       const scope = { state, signal: request.signal };
-      const result = review === "group"
-        ? await academic.loadGroup(scope, true)
-        : await academic.loadGroup(scope);
+      const result =
+        review === "group"
+          ? await academic.loadGroup(scope, true)
+          : await academic.loadGroup(scope);
       if (!current(request) || !check(result.registration, state)) return;
-      if (result.registration.registration_complete ||
-          (review !== "group" && result.registration.next_step !== "academic_group")) {
+      if (
+        result.registration.registration_complete ||
+        (review !== "group" &&
+          result.registration.next_step !== "academic_group")
+      ) {
         review = undefined;
         await render(result.registration, request);
         return;
@@ -364,7 +381,8 @@ export function createRegistrationController(
         registration: result.registration,
         contextKey:
           view.kind === "group" &&
-          view.registration.registration_session_id === result.registration.registration_session_id &&
+          view.registration.registration_session_id ===
+            result.registration.registration_session_id &&
           view.editingGroup === (review === "group")
             ? view.contextKey
             : ++formKey,
@@ -551,16 +569,30 @@ export function createRegistrationController(
 
   const controller = {
     async back() {
-      if (!clientLaunch || stopped || active || !confirmed || confirmed.registration_complete) return;
+      if (
+        !clientLaunch ||
+        stopped ||
+        active ||
+        !confirmed ||
+        confirmed.registration_complete
+      )
+        return;
       const prior = confirmed;
       if (view.kind === "group" && !view.submitting) {
         review = "name";
         draft = prior.display_name ?? "";
-      } else if (view.kind === "account" && !view.submitting && prior.academic_group) {
+      } else if (
+        view.kind === "account" &&
+        !view.submitting &&
+        prior.academic_group
+      ) {
         review = "group";
         groupDraft = prior.academic_group.group_code;
-      } else if (view.kind === "completion" && !view.busy &&
-                 (view.state.kind === "install" || view.state.kind === "membership")) {
+      } else if (
+        view.kind === "completion" &&
+        !view.busy &&
+        (view.state.kind === "install" || view.state.kind === "membership")
+      ) {
         review = "account";
       } else return;
       const request = start();
@@ -608,8 +640,12 @@ export function createRegistrationController(
         if (clientLaunch && restored.next_step === "display_name") {
           // Warm the next step while the launch logo is still on screen.
           try {
-            const warmed = await academic.loadGroup({ state: restored, signal: request.signal }, true);
-            if (!current(request) || !check(warmed.registration, restored)) return;
+            const warmed = await academic.loadGroup(
+              { state: restored, signal: request.signal },
+              true,
+            );
+            if (!current(request) || !check(warmed.registration, restored))
+              return;
             formCatalog = warmed.catalog;
           } catch (error) {
             if (!current(request)) return;
@@ -683,7 +719,10 @@ export function createRegistrationController(
       const request = start();
       // A prepared form is presentation only. The canonical state remains
       // unchanged until the server confirms the previous write.
-      const optimistic = clientLaunch && formCatalog && !prior.registration_complete &&
+      const optimistic =
+        clientLaunch &&
+        formCatalog &&
+        !prior.registration_complete &&
         (prior.next_step === "display_name" || review === "name");
       if (optimistic && formCatalog) {
         emit({
@@ -708,12 +747,18 @@ export function createRegistrationController(
         if (!current(request) || !check(result, prior)) return;
         if (result.next_step === "display_name" || !result.display_name)
           throw new ApiFailure("invalid-response");
-        if (review === "name") review = result.academic_group ? "group" : undefined;
+        if (review === "name")
+          review = result.academic_group ? "group" : undefined;
         await render(result, request);
       } catch (error) {
         if (current(request) && optimistic && !sessionFailure(error)) {
           active = undefined;
-          emit({ ...old, initialName: name, submitting: false, error: message(error) });
+          emit({
+            ...old,
+            initialName: name,
+            submitting: false,
+            error: message(error),
+          });
           return;
         }
         failed(error, request, prior);
@@ -741,7 +786,11 @@ export function createRegistrationController(
       const request = start();
       // The first LK form can accept local draft input while the group write
       // completes. Consents and submission remain locked until authorized.
-      if (clientLaunch && !prior.academic_group && !prior.registration_complete) {
+      if (
+        clientLaunch &&
+        !prior.academic_group &&
+        !prior.registration_complete
+      ) {
         emit({
           kind: "account",
           registration: prior,
@@ -761,7 +810,8 @@ export function createRegistrationController(
           : await academic.saveGroup(scope, input);
         if (!current(request) || !check(result, prior, correcting)) return;
         if (correcting) {
-          review = result.next_step === "bot_connection" ? "account" : undefined;
+          review =
+            result.next_step === "bot_connection" ? "account" : undefined;
           accountSnapshot = undefined;
         }
         await render(result, request);

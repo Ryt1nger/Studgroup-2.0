@@ -342,7 +342,10 @@ export function CompletionView({
       );
       footer = (
         <div className="completion-actions">
-          <ActionRow onPrevious={onPrevious} disabled={previousDisabled || state.opening}>
+          <ActionRow
+            onPrevious={onPrevious}
+            disabled={previousDisabled || state.opening}
+          >
             <TelegramAction
               onClick={onOpenTelegram}
               busy={state.opening}

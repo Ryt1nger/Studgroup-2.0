@@ -58,7 +58,11 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       createRegistrationApi(client),
       setView,
       {
-        academic: createAcademicIntegration(client, undefined, !syntheticOnly()),
+        academic: createAcademicIntegration(
+          client,
+          undefined,
+          !syntheticOnly(),
+        ),
         client,
         clientLaunch: !syntheticOnly(),
         openLink: (url) => {

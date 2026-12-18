@@ -59,15 +59,30 @@ export function createAcademicIntegration(
         if (registration.next_step !== "academic_group" && !review) {
           return { registration, catalog: undefined };
         }
-        const owner = registration.user_id + ":" + registration.registration_session_id;
-        if (useConfirmedState && cachedCatalog?.owner === owner &&
-            Date.now() < cachedCatalog.expires && Date.parse(registration.session_expires_at) > Date.now()) {
+        const owner =
+          registration.user_id + ":" + registration.registration_session_id;
+        if (
+          useConfirmedState &&
+          cachedCatalog?.owner === owner &&
+          Date.now() < cachedCatalog.expires &&
+          Date.parse(registration.session_expires_at) > Date.now()
+        ) {
           return { registration, catalog: cachedCatalog.value };
         }
-        const catalog = await group.institutions({ ...request, state: registration });
+        const catalog = await group.institutions({
+          ...request,
+          state: registration,
+        });
         check();
         if (useConfirmedState) {
-          cachedCatalog = { owner, expires: Math.min(Date.now() + 300_000, Date.parse(registration.session_expires_at)), value: catalog };
+          cachedCatalog = {
+            owner,
+            expires: Math.min(
+              Date.now() + 300_000,
+              Date.parse(registration.session_expires_at),
+            ),
+            value: catalog,
+          };
         }
         return { registration, catalog };
       });
@@ -77,7 +92,9 @@ export function createAcademicIntegration(
       input: AcademicGroupInput,
       allowGroupChange = false,
     ) {
-      return current(request, () => group.save(request, input, allowGroupChange));
+      return current(request, () =>
+        group.save(request, input, allowGroupChange),
+      );
     },
     loadAccount(request: AcademicRequest) {
       return current(request, async (check) => {
@@ -106,7 +123,11 @@ export function createAcademicIntegration(
       return current(request, async (check) => {
         const saved = await account.save(request, operation, input);
         check();
-        return account.recover(request, operation, useConfirmedState ? saved : undefined);
+        return account.recover(
+          request,
+          operation,
+          useConfirmedState ? saved : undefined,
+        );
       });
     },
     removeAccount(request: AcademicRequest, operation: AccountOperation) {

@@ -629,7 +629,6 @@ it("shows bot installation before waiting indefinitely for either source on clie
   c.dispose();
 });
 
-
 it("opens the prepared group form before the name write resolves, without sending dependent writes", async () => {
   const { initial, api, academic, publish, controller: unused } = setup();
   unused.dispose();
@@ -652,7 +651,11 @@ it("opens the prepared group form before the name write resolves, without sendin
   );
   const write = controller.save("Synthetic");
   expect(publish).toHaveBeenLastCalledWith(
-    expect.objectContaining({ kind: "group", pendingPrevious: true, registration: initial }),
+    expect.objectContaining({
+      kind: "group",
+      pendingPrevious: true,
+      registration: initial,
+    }),
   );
   await controller.saveGroup({ institution_id: "ranepa", group_code: "DEMO" });
   expect(academic.saveGroup).not.toHaveBeenCalled();
@@ -660,11 +663,14 @@ it("opens the prepared group form before the name write resolves, without sendin
   finish(academicState(initial));
   await write;
   expect(publish).toHaveBeenLastCalledWith(
-    expect.objectContaining({ kind: "group", initialGroup: "DEMO", submitting: false }),
+    expect.objectContaining({
+      kind: "group",
+      initialGroup: "DEMO",
+      submitting: false,
+    }),
   );
   controller.dispose();
 });
-
 
 it("opens the LK draft before the group write resolves and blocks credential submission", async () => {
   const { initial, api, academic, publish, controller: unused } = setup();
@@ -700,7 +706,11 @@ it("opens the LK draft before the group write resolves and blocks credential sub
     pendingPrevious: true,
     draftEntry: true,
   });
-  await controller.saveAccount({ login: "synthetic", password: "synthetic", consents: [] });
+  await controller.saveAccount({
+    login: "synthetic",
+    password: "synthetic",
+    consents: [],
+  });
   expect(academic.saveAccount).not.toHaveBeenCalled();
   finish(universityState(initial));
   await pending;
@@ -712,6 +722,10 @@ it("opens the LK draft before the group write resolves and blocks credential sub
     draftEntry: true,
   });
   const ready = publish.mock.lastCall?.[0];
-  expect(ready?.kind === "account" && draft?.kind === "account" && ready.contextKey === draft.contextKey).toBe(true);
+  expect(
+    ready?.kind === "account" &&
+      draft?.kind === "account" &&
+      ready.contextKey === draft.contextKey,
+  ).toBe(true);
   controller.dispose();
 });

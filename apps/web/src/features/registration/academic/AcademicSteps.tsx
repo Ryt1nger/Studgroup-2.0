@@ -80,7 +80,9 @@ function StatusStep({
       {...props.frameProps}
       footer={
         <ActionRow
-          onPrevious={action === "reauthenticate" ? undefined : props.onPrevious}
+          onPrevious={
+            action === "reauthenticate" ? undefined : props.onPrevious
+          }
           disabled={props.loading || props.submitting}
         >
           <PrimaryAction
@@ -201,8 +203,15 @@ function GroupForm({
     <RegistrationFrame
       {...frameProps}
       footer={
-        <ActionRow onPrevious={onPrevious} disabled={submitting || pendingPrevious}>
-          <PrimaryAction form={id} busy={submitting || pendingPrevious} disabled={!saved && empty}>
+        <ActionRow
+          onPrevious={onPrevious}
+          disabled={submitting || pendingPrevious}
+        >
+          <PrimaryAction
+            form={id}
+            busy={submitting || pendingPrevious}
+            disabled={!saved && empty}
+          >
             Продолжить
           </PrimaryAction>
         </ActionRow>
@@ -274,7 +283,10 @@ export interface UniversityAccountStepProps extends CommonProps {
 }
 
 export function UniversityAccountStep(props: UniversityAccountStepProps) {
-  if (props.pendingPrevious || (props.draftEntry && props.account && props.documents && !props.issue)) {
+  if (
+    props.pendingPrevious ||
+    (props.draftEntry && props.account && props.documents && !props.issue)
+  ) {
     return <AccountForm key={formKey(props)} {...props} />;
   }
   if (
@@ -364,7 +376,14 @@ function AccountForm({
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || confirmRemove || pendingPrevious || !account || !documents) return;
+    if (
+      submitting ||
+      confirmRemove ||
+      pendingPrevious ||
+      !account ||
+      !documents
+    )
+      return;
     if (!showForm && canContinue) {
       onContinueSaved();
       return;
@@ -384,10 +403,13 @@ function AccountForm({
       {...frameProps}
       footer={
         <ActionRow
-          onPrevious={onPrevious && (() => {
-            clearSecret();
-            onPrevious();
-          })}
+          onPrevious={
+            onPrevious &&
+            (() => {
+              clearSecret();
+              onPrevious();
+            })
+          }
           disabled={submitting || confirmRemove || pendingPrevious}
         >
           <PrimaryAction
@@ -428,25 +450,26 @@ function AccountForm({
               Тестовый режим. Не вводите реальные реквизиты.
             </p>
           )}
-        {account && (account.credentials_status === "saved" || account.revision > 0) && (
-          <div className="academic-status" role="status">
-            <p>{accountStatusText(account)}</p>
-            <p>
-              Обработка данных: {consentLabel(account.storage_consent_status)}
-            </p>
-            <p>Доступ к ЛК: {consentLabel(account.access_consent_status)}</p>
-            {!showForm && account.credentials_status === "saved" && (
-              <button
-                type="button"
-                className="reg-text-action"
-                disabled={submitting || confirmRemove}
-                onClick={() => setEditing(true)}
-              >
-                Заменить реквизиты
-              </button>
-            )}
-          </div>
-        )}
+        {account &&
+          (account.credentials_status === "saved" || account.revision > 0) && (
+            <div className="academic-status" role="status">
+              <p>{accountStatusText(account)}</p>
+              <p>
+                Обработка данных: {consentLabel(account.storage_consent_status)}
+              </p>
+              <p>Доступ к ЛК: {consentLabel(account.access_consent_status)}</p>
+              {!showForm && account.credentials_status === "saved" && (
+                <button
+                  type="button"
+                  className="reg-text-action"
+                  disabled={submitting || confirmRemove}
+                  onClick={() => setEditing(true)}
+                >
+                  Заменить реквизиты
+                </button>
+              )}
+            </div>
+          )}
         {showForm && (
           <>
             <div className="reg-field academic-field">
