@@ -80,7 +80,9 @@ function StatusStep({
       {...props.frameProps}
       footer={
         <ActionRow
-          onPrevious={action === "reauthenticate" ? undefined : props.onPrevious}
+          onPrevious={
+            action === "reauthenticate" ? undefined : props.onPrevious
+          }
           disabled={props.loading || props.submitting}
         >
           <PrimaryAction
@@ -201,8 +203,12 @@ function GroupForm({
     <RegistrationFrame
       {...frameProps}
       footer={
-        <ActionRow onPrevious={onPrevious} disabled={submitting || pendingPrevious}>
-          <PrimaryAction form={id} busy={submitting || pendingPrevious} disabled={!saved && empty}>
+        <ActionRow onPrevious={onPrevious} disabled={submitting}>
+          <PrimaryAction
+            form={id}
+            busy={submitting || pendingPrevious}
+            disabled={!saved && empty}
+          >
             Продолжить
           </PrimaryAction>
         </ActionRow>
@@ -269,12 +275,16 @@ export interface UniversityAccountStepProps extends CommonProps {
   documents?: ConsentDocuments;
   account?: UniversityAccount;
   draftEntry?: boolean;
+  savedInput?: { login: string; password: string };
   onSubmit: (input: AccountFormInput) => void;
   onRemove: () => void;
 }
 
 export function UniversityAccountStep(props: UniversityAccountStepProps) {
-  if (props.pendingPrevious || (props.draftEntry && props.account && props.documents && !props.issue)) {
+  if (
+    props.pendingPrevious ||
+    (props.draftEntry && props.account && props.documents && !props.issue)
+  ) {
     return <AccountForm key={formKey(props)} {...props} />;
   }
   if (
@@ -309,23 +319,8 @@ export function UniversityAccountStep(props: UniversityAccountStepProps) {
   );
 }
 
-function consentLabel(status: UniversityAccount["storage_consent_status"]) {
-  if (status === "accepted") return "Принято";
-  if (status === "withdrawn") return "Отозвано";
-  return "Требуется";
-}
-
-function accountStatusText(account: UniversityAccount) {
-  if (account.credentials_status === "not_saved") {
-    return "Реквизиты не сохранены.";
-  }
-  if (account.verification_status === "verified") {
-    return "Университетский аккаунт подтверждён.";
-  }
-  return "Реквизиты сохранены. Вход в ЛК не подтверждён.";
-}
-
 function AccountForm({
+  savedInput,
   registration,
   account,
   documents,
@@ -349,23 +344,34 @@ function AccountForm({
     account?.credentials_status === "saved" &&
     account.storage_consent_status === "accepted" &&
     account.access_consent_status === "accepted";
-  const [editing, setEditing] = useState(!canContinue);
-  const [login, setLogin] = useState("");
-  const [password, setPassword] = useState("");
+  const [login, setLogin] = useState(savedInput?.login ?? "");
+  const [password, setPassword] = useState(savedInput?.password ?? "");
   const [visible, setVisible] = useState(false);
-  const [processing, setProcessing] = useState(false);
-  const [access, setAccess] = useState(false);
+  const [processing, setProcessing] = useState(canContinue);
+  const [access, setAccess] = useState(canContinue);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const showForm = editing || !canContinue;
-  const ready = !!login.trim() && !!password && processing && access;
+  const unchanged =
+    canContinue &&
+    login === (savedInput?.login ?? "") &&
+    password === (savedInput?.password ?? "");
+  const ready =
+    (unchanged || (!!login.trim() && !!password)) && processing && access;
+  const storedOnly = unchanged && !savedInput;
   const clearSecret = () => {
     setPassword("");
     setVisible(false);
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || confirmRemove || pendingPrevious || !account || !documents) return;
-    if (!showForm && canContinue) {
+    if (
+      submitting ||
+      confirmRemove ||
+      pendingPrevious ||
+      !account ||
+      !documents
+    )
+      return;
+    if (unchanged && ready) {
       onContinueSaved();
       return;
     }
@@ -384,15 +390,18 @@ function AccountForm({
       {...frameProps}
       footer={
         <ActionRow
-          onPrevious={onPrevious && (() => {
-            clearSecret();
-            onPrevious();
-          })}
-          disabled={submitting || confirmRemove || pendingPrevious}
+          onPrevious={
+            onPrevious &&
+            (() => {
+              clearSecret();
+              onPrevious();
+            })
+          }
+          disabled={submitting || confirmRemove}
         >
           <PrimaryAction
             form={id}
-            disabled={confirmRemove || (showForm && !ready)}
+            disabled={confirmRemove || !ready}
             busy={submitting || pendingPrevious}
           >
             {action}
@@ -428,145 +437,126 @@ function AccountForm({
               Тестовый режим. Не вводите реальные реквизиты.
             </p>
           )}
-        {account && (account.credentials_status === "saved" || account.revision > 0) && (
-          <div className="academic-status" role="status">
-            <p>{accountStatusText(account)}</p>
-            <p>
-              Обработка данных: {consentLabel(account.storage_consent_status)}
-            </p>
-            <p>Доступ к ЛК: {consentLabel(account.access_consent_status)}</p>
-            {!showForm && account.credentials_status === "saved" && (
-              <button
-                type="button"
-                className="reg-text-action"
-                disabled={submitting || confirmRemove}
-                onClick={() => setEditing(true)}
-              >
-                Заменить реквизиты
-              </button>
-            )}
-          </div>
-        )}
-        {showForm && (
-          <>
-            <div className="reg-field academic-field">
-              <input
-                aria-label="Логин ЛК/СДО"
-                placeholder="Логин ЛК/СДО"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={login}
-                disabled={submitting || confirmRemove}
-                onChange={(event) => setLogin(event.target.value)}
-              />
-            </div>
-            <div className="reg-field academic-field">
-              <input
-                aria-label="Пароль ЛК/СДО"
-                placeholder="Пароль ЛК/СДО"
-                type={visible ? "text" : "password"}
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={password}
-                disabled={submitting || confirmRemove}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-              <button
-                className="reg-clear"
-                type="button"
-                aria-label={visible ? "Скрыть пароль" : "Показать пароль"}
-                disabled={submitting || confirmRemove}
-                onClick={() => setVisible((value) => !value)}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z" />
-                  <circle cx="12" cy="12" r="3" />
-                  {!visible && <path d="M3 3l18 18" />}
-                </svg>
-              </button>
-            </div>
-            <div className="academic-consents">
-              {documents?.documents.map((doc) => {
-                const storage = doc.purpose === "university_account_storage";
-                return (
-                  <div className="academic-consent-row" key={doc.purpose}>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={storage ? processing : access}
-                        disabled={submitting || confirmRemove}
-                        onChange={(event) =>
-                          (storage ? setProcessing : setAccess)(
-                            event.target.checked,
-                          )
-                        }
-                      />
-                      <span>
-                        <strong>
-                          {storage
-                            ? "Согласен на хранение и обработку данных"
-                            : "Разрешаю доступ к личному кабинету"}
-                        </strong>
-                      </span>
-                    </label>
-                    <details>
-                      <summary
-                        aria-label={
-                          storage
-                            ? "Условия хранения данных"
-                            : "Условия доступа к ЛК"
-                        }
-                      >
-                        ⓘ
-                      </summary>
-                      <p className="academic-document">{doc.text}</p>
-                    </details>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-        {account?.credentials_status === "saved" &&
-          (confirmRemove ? (
-            <div className="academic-status">
-              <p>Удалить реквизиты и отозвать оба согласия?</p>
+        <div className="reg-field academic-field">
+          <input
+            aria-label="Логин ЛК/СДО"
+            placeholder={storedOnly ? "Логин сохранён" : "Логин ЛК/СДО"}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={login}
+            disabled={submitting || confirmRemove}
+            onChange={(event) => setLogin(event.target.value)}
+          />
+        </div>
+        <div className="reg-field academic-field">
+          <input
+            aria-label="Пароль ЛК/СДО"
+            placeholder={storedOnly ? "••••••••" : "Пароль ЛК/СДО"}
+            type={visible ? "text" : "password"}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={password}
+            disabled={submitting || confirmRemove}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          <button
+            className="reg-clear"
+            type="button"
+            aria-label={visible ? "Скрыть пароль" : "Показать пароль"}
+            disabled={submitting || confirmRemove || !password}
+            onClick={() => setVisible((value) => !value)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z" />
+              <circle cx="12" cy="12" r="3" />
+              {!visible && <path d="M3 3l18 18" />}
+            </svg>
+          </button>
+        </div>
+        <div className="academic-consents">
+          {documents?.documents.map((doc) => {
+            const storage = doc.purpose === "university_account_storage";
+            return (
+              <div className="academic-consent-row" key={doc.purpose}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={storage ? processing : access}
+                    disabled={submitting || confirmRemove}
+                    onChange={(event) =>
+                      (storage ? setProcessing : setAccess)(
+                        event.target.checked,
+                      )
+                    }
+                  />
+                  <span>
+                    <strong>
+                      {storage
+                        ? "Согласен на хранение и обработку данных"
+                        : "Разрешаю доступ к личному кабинету"}
+                    </strong>
+                  </span>
+                </label>
+                <details>
+                  <summary
+                    aria-label={
+                      storage
+                        ? "Условия хранения данных"
+                        : "Условия доступа к ЛК"
+                    }
+                  >
+                    ⓘ
+                  </summary>
+                  <p className="academic-document">{doc.text}</p>
+                </details>
+              </div>
+            );
+          })}
+        </div>
+        {account?.credentials_status === "saved" && (
+          <details className="academic-manage">
+            <summary>Управление согласиями</summary>
+            {confirmRemove ? (
+              <div className="academic-status">
+                <p>Удалить реквизиты и отозвать оба согласия?</p>
+                <button
+                  type="button"
+                  className="reg-text-action"
+                  disabled={submitting}
+                  onClick={() => {
+                    clearSecret();
+                    setConfirmRemove(false);
+                    onRemove();
+                  }}
+                >
+                  Подтвердить удаление
+                </button>
+                <button
+                  type="button"
+                  className="reg-text-action"
+                  disabled={submitting}
+                  onClick={() => setConfirmRemove(false)}
+                >
+                  Отмена
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
                 className="reg-text-action"
                 disabled={submitting}
                 onClick={() => {
                   clearSecret();
-                  setConfirmRemove(false);
-                  onRemove();
+                  setConfirmRemove(true);
                 }}
               >
-                Подтвердить удаление
+                Удалить реквизиты
               </button>
-              <button
-                type="button"
-                className="reg-text-action"
-                disabled={submitting}
-                onClick={() => setConfirmRemove(false)}
-              >
-                Отмена
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="reg-text-action"
-              disabled={submitting}
-              onClick={() => {
-                clearSecret();
-                setConfirmRemove(true);
-              }}
-            >
-              Удалить реквизиты
-            </button>
-          ))}
+            )}
+          </details>
+        )}
         {!submitting && <InlineIssue issue={issue} />}
       </form>
     </RegistrationFrame>

@@ -217,7 +217,8 @@ test("Registration UI: readiness gates the intro and step transitions", async ({
   await expect(page.locator("canvas")).toHaveCount(0);
   expect(
     await identity?.evaluate(
-      (node) => node.isConnected && document.querySelector(".reg-logo") === node,
+      (node) =>
+        node.isConnected && document.querySelector(".reg-logo") === node,
     ),
   ).toBe(true);
   await identity?.dispose();
