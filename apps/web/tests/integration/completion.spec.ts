@@ -86,8 +86,9 @@ test("Registration UI completion errors", async ({ page }, info) => {
     await expect(page.getByText("Проверка…")).toBeVisible();
   }
   await scenario(page, "opening");
-  const opening = page.getByRole("button", { name: /Открываем/ });
+  const opening = page.getByRole("button", { name: "Открыть Telegram" });
   await expect(opening).toBeDisabled();
+  await expect(page.locator(".completion-preparation")).toHaveCount(0);
   await scenario(page, "open-error");
   await expect(page.getByRole("alert")).toBeVisible();
   await scenario(page, "prep-error");
