@@ -173,9 +173,7 @@ function TelegramAction({
           ? busy
             ? "Создаём попытку…"
             : "Начать подключение"
-          : busy
-            ? "Открываем Telegram…"
-            : "Открыть Telegram"}
+          : "Открыть Telegram"}
       </span>
       <Glyph kind="arrow" />
     </button>
@@ -342,10 +340,7 @@ export function CompletionView({
       );
       footer = (
         <div className="completion-actions">
-          <ActionRow
-            onPrevious={onPrevious}
-            disabled={previousDisabled || state.opening}
-          >
+          <ActionRow onPrevious={onPrevious} disabled={previousDisabled}>
             <TelegramAction
               onClick={onOpenTelegram}
               busy={state.opening}

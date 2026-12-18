@@ -843,3 +843,160 @@ it("returns to the masked account draft and shows preparation before a delayed b
   c.dispose();
   expect(c.savedFields()).toBeUndefined();
 });
+
+it.each(["ready", "waiting", "check", "back"])(
+  "keeps the Telegram chooser separate from preparation (%s)",
+  async (scenario) => {
+    const { initial, api, academic, publish, transport } = setup();
+    const next = {
+      ...universityState(initial),
+      next_step: "bot_connection",
+    } satisfies RegistrationState;
+    api.authenticate.mockResolvedValue(next);
+    api.state.mockResolvedValue(next);
+    const install = {
+      group_id: group.id,
+      mode: "install",
+      status: "not_started",
+      action: "install",
+      candidate: null,
+      attempt_expires_at: null,
+      verified_at: null,
+      registration_complete: false,
+      access_scope: "registration",
+    } as const;
+    const expires = new Date(Date.now() + 60000).toISOString();
+    const pending = {
+      ...install,
+      status: "awaiting_bot",
+      action: "await_bot",
+      attempt_expires_at: expires,
+    } as const;
+    const client = createApiClient(
+      new URL("https://studgroup.test/api/"),
+      transport,
+      () => true,
+    );
+    const openLink = vi.fn();
+    const completion = await import("./completion/api");
+    const chat = completion.createCompletionApi(client, {
+      groupId: group.id,
+      sessionId: initial.registration_session_id,
+    });
+    const factory = vi
+      .spyOn(completion, "createCompletionApi")
+      .mockReturnValue(chat);
+    const url =
+      "https://t.me/StudyBot?startgroup=" +
+      "x".repeat(43) +
+      "&admin=manage_chat";
+    const issued = {
+      connection: pending,
+      expires_at: expires,
+      launch_url: url,
+    };
+    let resolve!: (value: typeof issued) => void;
+    const issue = vi.spyOn(chat, "issue").mockImplementation(
+      () =>
+        new Promise<typeof issued>((done) => {
+          resolve = done;
+        }),
+    );
+    vi.spyOn(chat, "read")
+      .mockResolvedValueOnce(install)
+      .mockResolvedValue(pending);
+    const c = createRegistrationController(api, publish, {
+      client,
+      academic,
+      clientLaunch: true,
+      openLink,
+    });
+    try {
+      await c.authenticate("signed");
+      if (scenario === "ready") {
+        resolve(issued);
+        await Promise.resolve();
+      }
+      const opening = c.connectionIntent("open");
+      expect(publish.mock.lastCall?.[0]).toMatchObject({
+        kind: "completion",
+        state: { kind: "install" },
+      });
+      expect(
+        publish.mock.calls.some(
+          ([v]) => v.kind === "completion" && v.state.kind === "preparing",
+        ),
+      ).toBe(false);
+      if (scenario === "check") await c.connectionIntent("check");
+      if (scenario === "back") await c.back();
+      resolve(issued);
+      await opening;
+      expect(issue).toHaveBeenCalledOnce();
+      if (scenario === "check" || scenario === "back") {
+        expect(openLink).not.toHaveBeenCalled();
+        expect(publish.mock.lastCall?.[0]).toMatchObject(
+          scenario === "back"
+            ? { kind: "account" }
+            : { kind: "completion", state: { kind: "preparing" } },
+        );
+      } else {
+        expect(openLink).toHaveBeenCalledExactlyOnceWith(url);
+        expect(publish.mock.lastCall?.[0]).toMatchObject({
+          state: { kind: "install" },
+        });
+      }
+    } finally {
+      c.dispose();
+      factory.mockRestore();
+    }
+  },
+);
+
+it("queues opening while the account write settles without navigating to preparation", async () => {
+  const { initial, api, academic, publish, transport } = setup();
+  const current = universityState(initial);
+  api.authenticate.mockResolvedValue(current);
+  api.state.mockResolvedValue(current);
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  const c = createRegistrationController(api, publish, {
+    client,
+    academic,
+    clientLaunch: true,
+    openLink: vi.fn(),
+  });
+  try {
+    await c.authenticate("signed");
+    let finish!: () => void;
+    academic.saveAccount.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              account: stored,
+              registration: { ...current, next_step: "bot_connection" },
+            });
+        }),
+    );
+    const saving = c.saveAccount({
+      login: "synthetic",
+      password: "synthetic",
+      consents: [],
+    });
+    await c.connectionIntent("open");
+    expect(publish.mock.lastCall?.[0]).toMatchObject({
+      kind: "completion",
+      state: { kind: "install", opening: true },
+    });
+    await c.back();
+    finish();
+    await saving;
+    expect(publish.mock.lastCall?.[0].kind).toBe("account");
+    expect(transport).not.toHaveBeenCalled();
+  } finally {
+    c.dispose();
+  }
+});
