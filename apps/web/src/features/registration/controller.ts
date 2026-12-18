@@ -556,11 +556,25 @@ export function createRegistrationController(
           publishCompletion(connectionView(status));
           return;
         }
+        const openingChooser =
+          pendingIntent === "open" ||
+          (view.kind === "completion" &&
+            view.state.kind === "install" &&
+            view.state.opening);
         forgetLaunch();
+        if (openingChooser) {
+          publishCompletion({ kind: "membership" });
+          return;
+        }
         savedInput = undefined;
         checkedChat = true;
       } catch (error) {
         if (!current(request)) return;
+        if (pendingIntent === "open" && !sessionFailure(error)) {
+          pendingIntent = undefined;
+          publishCompletion({ kind: "install", openError: true });
+          return;
+        }
         if (
           sessionFailure(error) ||
           (view.kind === "completion" &&
@@ -1190,6 +1204,9 @@ export function createRegistrationController(
       if (stopped || !confirmed || view.kind !== "completion") return;
       const prior = confirmed;
       const snapshot = connection;
+      // Opening the chooser and confirming installation are separate gestures.
+      // A late link must never open over a check or change its result.
+      if (clientLaunch && intent === "check") opening++;
       if (
         clientLaunch &&
         (intent === "open" || intent === "check") &&
@@ -1198,7 +1215,12 @@ export function createRegistrationController(
       ) {
         pendingIntent = intent;
         checkingBot = intent === "check";
-        emit({ kind: "completion", state: preparingBot() });
+        if (checkingBot) emit({ kind: "completion", state: preparingBot() });
+        else
+          emit({
+            kind: "completion",
+            state: { kind: "install", opening: true },
+          });
         return;
       }
       if (active) return;
@@ -1211,7 +1233,11 @@ export function createRegistrationController(
         const entry = prepareLaunch(prior);
         const ticket = ++opening;
         checkingBot = false;
-        if (!entry.issued) emit({ kind: "completion", state: preparingBot() });
+        if (!entry.issued || view.state.kind !== "install")
+          emit({
+            kind: "completion",
+            state: { kind: "install", opening: true },
+          });
         try {
           const issued = entry.issued ?? (await entry.promise);
           if (
@@ -1220,7 +1246,7 @@ export function createRegistrationController(
             entry !== launch ||
             confirmed !== prior ||
             !issued.launch_url ||
-            (view.state.kind !== "install" && view.state.kind !== "preparing")
+            view.state.kind !== "install"
           )
             return;
           connection = issued.connection;
@@ -1241,6 +1267,13 @@ export function createRegistrationController(
       }
       // A retry after a failed read always starts from canonical state.
       if (intent === "refresh" || !snapshot) {
+        if (clientLaunch && intent === "open") {
+          pendingIntent = "open";
+          emit({
+            kind: "completion",
+            state: { kind: "install", opening: true },
+          });
+        }
         await controller.resume();
         return;
       }

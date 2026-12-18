@@ -86,8 +86,9 @@ test("Registration UI completion errors", async ({ page }, info) => {
     await expect(page.getByText("Проверка…")).toBeVisible();
   }
   await scenario(page, "opening");
-  const opening = page.getByRole("button", { name: /Открываем/ });
+  const opening = page.getByRole("button", { name: "Открыть Telegram" });
   await expect(opening).toBeDisabled();
+  await expect(page.locator(".completion-preparation")).toHaveCount(0);
   await scenario(page, "open-error");
   await expect(page.getByRole("alert")).toBeVisible();
   await scenario(page, "prep-error");
@@ -106,7 +107,8 @@ test("Registration UI completion readiness", async ({ page }) => {
   await expect(page.getByText("Всё готово")).toHaveCount(0);
   await scenario(page, "ready");
   await expect(page.getByText("Всё готово")).toBeVisible();
-  await expect(page.getByText(/\d+%/)).toHaveCount(0);
+  await expect(page.locator("canvas")).toHaveAttribute("data-percent", "100");
+  await expect(page.locator(".completion-ring")).toHaveCount(0);
   await enter.click();
   await expect(page.getByTestId("completion-fixture")).toHaveAttribute(
     "data-action",
