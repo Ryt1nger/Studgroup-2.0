@@ -43,7 +43,7 @@ export function NameStep({
       stepKey={1}
       footer={
         <PrimaryAction form={formId} busy={submitting} disabled={!name.trim()}>
-          {submitting ? "Сохранение…" : "Продолжить"}
+          Продолжить
         </PrimaryAction>
       }
     >

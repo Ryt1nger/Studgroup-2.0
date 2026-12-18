@@ -1,9 +1,10 @@
 name: Backend foundation
 on:
   pull_request:
-    branches: [main, docs/architecture-baseline, chore/integration-registration-ydb, backend/agent-06-telegram-integration]
+    branches: [main, docs/architecture-baseline, chore/integration-registration-ydb, backend/agent-06-telegram-integration, frontend/registration-final, backend/ranepa-registration-check]
     paths:
       - 'apps/api/**'
+      - 'apps/backend/src/studgroup/**'
       - 'docs/BACKEND_FOUNDATION.md'
       - 'apps/worker/**'
       - 'packages/contracts/**'
@@ -32,6 +33,7 @@ jobs:
           --health-retries 12
     env:
       SG_ENVIRONMENT: test
+      PYTHONDONTWRITEBYTECODE: '1'
       SG_DATABASE_URL: postgresql+psycopg://studgroup@127.0.0.1:5432/studgroup_test
       SG_YDB_ENDPOINT: grpc://127.0.0.1:2136
       SG_YDB_DATABASE: /local

@@ -59,7 +59,7 @@ def replace_job(repo: YdbRepository, task: PersonalTask | None, user_id: UUID, n
 def task_from(row: Row) -> PersonalTask:
     if (
         row["institution_id"] != "ranepa"
-        or type(row["selection_version"]) is not int or row["selection_version"] != 1
+        or type(row["selection_version"]) is not int or not 1 <= row["selection_version"] <= (1 << 53) - 1
         or type(row["account_revision"]) is not int or row["account_revision"] <= 0
     ):
         raise broken()
@@ -154,11 +154,19 @@ class PersonalQueue:
     @staticmethod
     def _owns(repo: YdbRepository, lease: PersonalLease, now: datetime) -> bool:
         row = repo.one(TABLE, str(lease.task.user_id))
-        return (
-            row is not None and task_from(row) == lease.task
-            and row["status"] == "running" and row["lease_token"] == str(lease.token)
-            and row["attempts"] == lease.attempts and timestamp(row["lease_until"]) > now
-        )
+        if (row is None or row["status"] != "running" or row["lease_token"] != str(lease.token)
+                or row["attempts"] != lease.attempts or timestamp(row["lease_until"]) <= now):
+            return False
+        current = task_from(row)
+        if current == lease.task:
+            return True
+        # A group correction preserves the existing personal scan, but cannot
+        # carry an old enrollment result into the new group.
+        return (repo.consent_version is None and current.user_id == lease.task.user_id
+                and current.institution_id == lease.task.institution_id
+                and current.account_revision == lease.task.account_revision
+                and current.selection_version > lease.task.selection_version
+                and current_task(repo, current.user_id) == current)
 
     def persisting(self, lease: PersonalLease, now: datetime | None = None) -> bool:
         instant = now or datetime.now(UTC)
@@ -166,8 +174,12 @@ class PersonalQueue:
         def mark(repo: YdbRepository) -> bool:
             if not self._owns(repo, lease, instant):
                 return False
-            if current_task(repo, lease.task.user_id) != lease.task:
+            if repo.consent_version is not None and current_task(repo, lease.task.user_id) != lease.task:
                 return False
+            if repo.consent_version is None:
+                row = repo.one(TABLE, str(lease.task.user_id))
+                if not row or current_task(repo, lease.task.user_id) != task_from(row):
+                    return False
             update_job(repo, lease.task.user_id, stage="persisting", updated_at=instant)
             return True
 
@@ -181,7 +193,17 @@ class PersonalQueue:
             task = lease.task
             if not self._owns(repo, lease, instant):
                 return False
-            if current_task(repo, task.user_id) != task:
+            current = current_task(repo, task.user_id)
+            if current != task and repo.consent_version is None and current is not None:
+                row = repo.one(TABLE, str(task.user_id))
+                if row and task_from(row) == current:
+                    # Data is personal. Enrollment must be proven independently
+                    # for the current group, including on a change back to A.
+                    update_job(repo, task.user_id, status="succeeded", stage="done",
+                               data_revision=result.data_revision, verification_revision=result.verification_revision,
+                               enrollment_revision="", error_code="", lease_token="", updated_at=instant)
+                    return True
+            if current != task:
                 update_job(repo, task.user_id, status="failed", stage="done",
                            error_code="authorization_changed", lease_token="", updated_at=instant)
                 return False

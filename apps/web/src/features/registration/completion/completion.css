@@ -31,14 +31,12 @@
   block-size: 26px;
 }
 .completion-content svg path,
-.completion-matter-check svg path,
-.completion-ring-center svg path {
+.completion-matter-check svg path {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 .completion-instruction-icon svg path:not([fill]),
 .completion-matter-check svg path,
-.completion-ring-center svg path,
 .completion-task-icon svg path {
   fill: none;
   stroke: currentColor;
@@ -107,90 +105,87 @@
 .completion-matter-check svg path {
   stroke-width: 2.2;
 }
-.completion-ring {
+.completion-cloud {
   position: relative;
-  inline-size: min(100%, 250px);
-  aspect-ratio: 1;
-  margin: 0 auto 34px;
+  inline-size: min(100%, 80vw, 360px);
+  margin: 0 auto clamp(16px, 4dvh, 38px);
+  container-type: inline-size;
 }
-.completion-ring > svg {
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
+.completion-cloud .living-matter {
+  padding: 0;
 }
-.completion-tick,
-.completion-tick-done {
-  stroke: #d6d6d6;
-  stroke-width: 3.5;
-  stroke-linecap: round;
-}
-.completion-tick-done {
-  stroke: var(--reg-ink);
-}
-.completion-ring-center {
+.completion-cloud h1 {
   position: absolute;
-  inset: 15%;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 5px;
+  inset: 56% 0 auto;
   text-align: center;
-}
-.completion-ring-center > span {
-  font-size: 48px;
-  line-height: 1;
-}
-.completion-ring-center > svg {
-  inline-size: 62px;
-  block-size: 62px;
-}
-.completion-ring-center small {
-  color: var(--reg-muted);
-  font-size: 13px;
-  line-height: 1.3;
+  font-size: clamp(11px, 4.35cqi, 16px);
+  line-height: 1.25;
+  font-weight: 450;
+  letter-spacing: -0.025em;
+  color: #464649;
+  margin: 0;
 }
 .completion-tasks {
-  margin: 0;
+  margin: 0 auto;
   padding: 0;
   display: grid;
-  gap: 15px;
+  inline-size: min(100%, 72vw, 324px);
+  gap: clamp(14px, 2.2dvh, 21px);
   list-style: none;
 }
 .completion-tasks li {
   display: flex;
   align-items: center;
-  gap: 16px;
-  font-size: 15px;
-  line-height: 1.4;
+  gap: clamp(14px, 5vw, 24px);
+  font-size: clamp(14px, 4.1vw, 18px);
+  letter-spacing: -0.026em;
+  line-height: 1.35;
 }
 .completion-task-icon {
-  flex: 0 0 22px;
-  inline-size: 22px;
-  block-size: 22px;
+  flex: 0 0 23px;
+  inline-size: 23px;
+  block-size: 23px;
   display: grid;
   place-items: center;
-  border: 1px solid #bcbcbc;
+  border: 1.5px solid #d6d6d8;
   border-radius: 50%;
 }
 .completion-task-icon svg {
-  inline-size: 15px;
-  block-size: 15px;
+  inline-size: 16px;
+  block-size: 16px;
 }
-.completion-task-done {
-  background: var(--reg-ink);
-  color: #fff;
-  border-color: var(--reg-ink);
+.completion-task-icon svg path {
+  stroke-width: 3;
+}
+.completion-task-done,
+.completion-task-reused {
+  background: #070709;
+  color: white;
+  border-color: #070709;
 }
 .completion-task-running {
-  border: 1.5px dashed var(--reg-ink);
+  border: 0;
+}
+.completion-task-running svg {
+  inline-size: 100%;
+  block-size: 100%;
 }
 .completion-task-error {
   border-color: var(--reg-ink);
   color: var(--reg-ink);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .completion-task-running svg {
+    animation: preparation-wait 1.15s linear infinite;
+  }
+}
+@keyframes preparation-wait {
+  to {
+    transform: rotate(360deg);
+  }
+}
 @media (max-height: 510px) {
-  .completion-matter,
-  .completion-ring {
+  .completion-matter {
     inline-size: min(100%, 180px);
     margin-block: 12px;
   }
@@ -230,13 +225,37 @@
   cursor: default;
 }
 
-.completion-task-reused {
-  border-color: var(--reg-ink);
-  color: var(--reg-ink);
+@media (max-height: 680px) {
+  .completion-instructions {
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .completion-instructions li {
+    padding: 10px;
+    gap: 10px;
+    grid-template-columns: 44px 1fr;
+  }
+  .completion-instruction-icon {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+  .completion-instructions strong {
+    font-size: 15px;
+  }
+  .completion-cloud {
+    inline-size: min(100%, 80vw, max(206px, 100dvh - 350px));
+    margin-block-end: 14px;
+  }
+  .completion-tasks {
+    gap: 12px;
+  }
 }
-.completion-task-status {
-  margin-inline-start: auto;
-  flex: 0 0 auto;
-  color: var(--reg-muted);
-  font-size: 12px;
+@media (max-width: 360px) {
+  .completion-tasks {
+    inline-size: 100%;
+    gap: 12px;
+  }
+  .completion-tasks li {
+    gap: 12px;
+  }
 }

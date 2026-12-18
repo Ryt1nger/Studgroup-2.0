@@ -4,6 +4,7 @@ on:
     paths:
       - 'apps/web/**'
       - 'apps/api/**'
+      - 'apps/backend/src/studgroup/**'
       - 'apps/worker/**'
       - 'packages/contracts/**'
       - 'infrastructure/**'
@@ -13,6 +14,7 @@ on:
     paths:
       - 'apps/web/**'
       - 'apps/api/**'
+      - 'apps/backend/src/studgroup/**'
       - 'apps/worker/**'
       - 'packages/contracts/**'
       - 'infrastructure/**'
@@ -29,6 +31,7 @@ jobs:
     env:
       BACKEND_ROOT: ${{ github.workspace }}
       SG_ENVIRONMENT: test
+      PYTHONDONTWRITEBYTECODE: '1'
       SG_DATABASE_URL: postgresql+psycopg://studgroup@127.0.0.1:55432/studgroup_test
       SG_YDB_ENDPOINT: grpc://127.0.0.1:2136
       SG_YDB_DATABASE: /local
@@ -47,6 +50,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: node scripts/check-production.mjs dist
+      - name: Compile closed identity pilot separately
+        run: npx vite build --mode registration-pilot --outDir "$RUNNER_TEMP/sg-pilot-dist"
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:integration -- --grep "Telegram SDK"
       - run: npm run test:e2e
@@ -124,7 +129,9 @@ jobs:
       - name: Build actual staging delivery image and isolated test assets
         run: |
           docker build -t sg-fe-acceptance:ci -f "$RUNNER_TEMP/sg-gateway-context/infrastructure/docker/staging.Dockerfile" "$RUNNER_TEMP/sg-gateway-context"
-          docker run --rm --entrypoint python sg-fe-acceptance:ci -c 'from pathlib import Path; files=list(Path("/app/web").rglob("*")); assert not any(p.name=="registration-live.html" for p in files); forbidden=["identity-profile-test-v1","syntheticLaunch","test_consent","Согласен на тест","/auth/telegram"]; assert not any(s.encode() in p.read_bytes() for p in files if p.is_file() for s in forbidden)'
+          mkdir -p "$RUNNER_TEMP/sg-image-web"
+          docker run --rm --entrypoint tar sg-fe-acceptance:ci -C /app/web -cf - . | tar -xf - -C "$RUNNER_TEMP/sg-image-web"
+          node scripts/check-production.mjs "$RUNNER_TEMP/sg-image-web"
           export SG_TEST_ASSET_DIR="$RUNNER_TEMP/sg-gateway-assets"
           npx vite build --config vite.registration-test.config.ts --mode registration-test
           chmod -R a+rX "$SG_TEST_ASSET_DIR"
@@ -153,6 +160,7 @@ jobs:
               if curl --noproxy '*' --cacert "$tls/cert.pem" --resolve studgroup.test:8443:127.0.0.1 -fsS https://studgroup.test:8443/api/readyz; then return; fi
               sleep 1
             done
+            docker logs --tail 40 sg-fe-gateway-ci >&2 || true
             return 1
           }
           docker compose -p studgroup-fe-ci -f "$BACKEND_ROOT/infrastructure/compose.backend.yml" up -d --wait ydb
@@ -182,7 +190,7 @@ jobs:
           export SG_GATEWAY_FACTORY=native_gateway:create_native_gateway
           start_gateway --mount "type=bind,src=$RUNNER_TEMP/sg-gateway-assets,dst=/app/web,readonly" \
             --mount "type=bind,src=$BACKEND_ROOT/apps/web/tests/registration/native_gateway.py,dst=/app/native_gateway.py,readonly" \
-            -e SG_NATIVE_FIRST -e SG_NATIVE_LATER -e SG_NATIVE_GROUP -e SG_NATIVE_E2E -e PYTHONPATH=/app
+            -e SG_NATIVE_FIRST -e SG_NATIVE_LATER -e SG_NATIVE_GROUP -e SG_NATIVE_E2E -e PYTHONPATH=/app:/app/apps/backend/src
           npx playwright test --config playwright.registration.config.ts --grep "native final"
           cp -a test-results/. "$RUNNER_TEMP/registration-evidence/"
           docker rm -f sg-fe-gateway-ci

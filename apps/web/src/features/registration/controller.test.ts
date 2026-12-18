@@ -369,6 +369,7 @@ it("does not grant access after saved credentials; reads canonical preparation",
   api.authenticate.mockResolvedValue(first);
   api.state.mockResolvedValue(first);
   await controller.authenticate("synthetic");
+  publish.mockClear();
   account.save.mockResolvedValueOnce({
     account: stored,
     registration: next,
@@ -380,6 +381,7 @@ it("does not grant access after saved credentials; reads canonical preparation",
     consents: [],
   });
   expect(account.save).toHaveBeenCalledTimes(1);
+  expect(publish.mock.calls.map(([v]) => v.kind)).not.toContain("loading");
   expect(publish).toHaveBeenLastCalledWith(
     expect.objectContaining({
       kind: "completion",
@@ -481,4 +483,555 @@ it("fresh proof restores home only with matching current preparation admission",
     }),
   );
   controller.dispose();
+});
+
+it("keeps each form mounted while the next form loads and ignores duplicate submissions", async () => {
+  const { initial, api, academic, groupApi, publish, controller } = setup();
+  await controller.authenticate("synthetic");
+  publish.mockClear();
+  let resolveCatalog!: (value: {
+    institutions: { id: string; name: string }[];
+  }) => void;
+  groupApi.institutions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveCatalog = resolve;
+      }),
+  );
+  api.save.mockResolvedValue(academicState(initial));
+  const pending = controller.save("Synthetic");
+  await controller.save("Synthetic");
+  expect(api.save).toHaveBeenCalledTimes(1);
+  expect(publish.mock.calls.map(([v]) => v.kind)).toEqual(["name"]);
+  resolveCatalog({ institutions: [{ id: "ranepa", name: "РАНХиГС" }] });
+  await pending;
+  academic.saveGroup.mockResolvedValue(universityState(initial));
+  await controller.saveGroup({ institution_id: "ranepa", group_code: "DEMO" });
+  expect(publish.mock.calls.map(([v]) => v.kind)).toEqual([
+    "name",
+    "group",
+    "group",
+    "account",
+  ]);
+  publish.mockClear();
+  api.state.mockResolvedValue(universityState(initial));
+  await controller.resume();
+  expect(publish.mock.calls.map(([v]) => v.kind)).toEqual(["account"]);
+  controller.dispose();
+});
+
+it("client launch exchanges signed data without pretending to accept test consent", async () => {
+  const { api, academic, publish, controller: unused } = setup();
+  unused.dispose();
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    vi.fn(),
+    () => true,
+  );
+  const controller = createRegistrationController(api, publish, {
+    academic,
+    client,
+    clientLaunch: true,
+  });
+  await Promise.all([
+    controller.authenticate("signed"),
+    controller.authenticate("signed"),
+  ]);
+  expect(api.authenticate).toHaveBeenCalledOnce();
+  expect(api.authenticate.mock.calls[0]?.[0]).toEqual({ init_data: "signed" });
+  expect(publish.mock.calls.map(([view]) => view.kind)).toEqual(["name"]);
+  controller.dispose();
+});
+
+it("shows bot installation before waiting indefinitely for either source on client launch", async () => {
+  const { initial, api, academic, publish, controller: unused } = setup();
+  unused.dispose();
+  const next = {
+    ...universityState(initial),
+    next_step: "bot_connection",
+  } satisfies RegistrationState;
+  api.authenticate.mockResolvedValue(next);
+  api.state.mockResolvedValue(next);
+  let verified = false;
+  const transport = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+    const chat = String(url).endsWith("/telegram-connection");
+    const waiting = {
+      status: "queued",
+      stage: "waiting",
+      attempts: 0,
+      error_code: null,
+    };
+    return Response.json(
+      chat
+        ? {
+            group_id: group.id,
+            mode: verified ? "verify" : "install",
+            status: verified ? "verified" : "not_started",
+            action: verified ? "none" : "install",
+            verified_at: verified ? new Date().toISOString() : null,
+            attempt_expires_at: null,
+            candidate: null,
+            registration_complete: false,
+            access_scope: "registration",
+          }
+        : {
+            shared: waiting,
+            personal: waiting,
+            registration_complete: false,
+            access_scope: "registration",
+            can_complete: false,
+            blockers: [
+              "telegram_membership_required",
+              "university_verification_required",
+              "public_data_pending",
+              "personal_data_pending",
+            ],
+          },
+    );
+  });
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  const c = createRegistrationController(api, publish, {
+    client,
+    academic,
+    clientLaunch: true,
+  });
+  await c.authenticate("signed");
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      state: expect.objectContaining({ kind: "install" }),
+    }),
+  );
+  expect(transport).toHaveBeenCalledOnce();
+  verified = true;
+  await c.resume();
+  await c.poll();
+  await c.continueCompletion();
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      state: expect.objectContaining({
+        kind: "preparing",
+        telegram: "done",
+        failed: false,
+        canComplete: false,
+      }),
+    }),
+  );
+  expect(
+    transport.mock.calls.some(([url]) => String(url).endsWith("/complete")),
+  ).toBe(false);
+  expect(publish.mock.calls.every(([view]) => view.kind === "completion")).toBe(
+    true,
+  );
+  const before = transport.mock.calls.length;
+  await c.back();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "membership" },
+  });
+  expect(transport.mock.calls).toHaveLength(before);
+  await c.resumeFromHost();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "membership" },
+  });
+  await c.connectionIntent("check");
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "preparing", telegram: "done" },
+  });
+  expect(academic.saveGroup).not.toHaveBeenCalled();
+  expect(academic.saveAccount).not.toHaveBeenCalled();
+  c.dispose();
+});
+
+it("opens the prepared group form before the name write resolves, without sending dependent writes", async () => {
+  const { initial, api, academic, publish, controller: unused } = setup();
+  unused.dispose();
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    vi.fn(),
+    () => true,
+  );
+  const controller = createRegistrationController(api, publish, {
+    academic,
+    client,
+    clientLaunch: true,
+  });
+  await controller.authenticate("signed");
+  let finish!: (value: RegistrationState) => void;
+  api.save.mockReturnValueOnce(
+    new Promise<RegistrationState>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const write = controller.save("Synthetic");
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      kind: "group",
+      pendingPrevious: true,
+      registration: initial,
+    }),
+  );
+  await controller.saveGroup({ institution_id: "ranepa", group_code: "DEMO" });
+  expect(academic.saveGroup).not.toHaveBeenCalled();
+  controller.editGroup("DEMO");
+  finish(academicState(initial));
+  await write;
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      kind: "group",
+      initialGroup: "DEMO",
+      submitting: false,
+    }),
+  );
+  controller.dispose();
+});
+
+it("opens the LK draft before the group write resolves and blocks credential submission", async () => {
+  const { initial, api, academic, publish, controller: unused } = setup();
+  unused.dispose();
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    vi.fn(),
+    () => true,
+  );
+  const controller = createRegistrationController(api, publish, {
+    academic,
+    client,
+    clientLaunch: true,
+  });
+  const named = academicState(initial);
+  api.authenticate.mockResolvedValue(named);
+  api.state.mockResolvedValue(named);
+  await controller.authenticate("signed");
+  let finish!: (value: RegistrationState) => void;
+  academic.saveGroup.mockReturnValueOnce(
+    new Promise<RegistrationState>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const pending = controller.saveGroup({
+    institution_id: "ranepa",
+    group_code: group.group_code,
+  });
+  const draft = publish.mock.lastCall?.[0];
+  expect(draft).toMatchObject({
+    kind: "account",
+    registration: named,
+    pendingPrevious: true,
+    draftEntry: true,
+  });
+  await controller.saveAccount({
+    login: "synthetic",
+    password: "synthetic",
+    consents: [],
+  });
+  expect(academic.saveAccount).not.toHaveBeenCalled();
+  finish(universityState(initial));
+  await pending;
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    kind: "account",
+    registration: universityState(initial),
+    account: absent,
+    documents,
+    draftEntry: true,
+  });
+  const ready = publish.mock.lastCall?.[0];
+  expect(
+    ready?.kind === "account" &&
+      draft?.kind === "account" &&
+      ready.contextKey === draft.contextKey,
+  ).toBe(true);
+  controller.dispose();
+});
+
+it("goes back before the profile response and ignores its late navigation", async () => {
+  const { initial, api, academic, publish, transport } = setup();
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  const c = createRegistrationController(api, publish, {
+    client,
+    academic,
+    clientLaunch: true,
+  });
+  await c.authenticate("signed");
+  let done!: (state: RegistrationState) => void;
+  api.save.mockReturnValueOnce(
+    new Promise<RegistrationState>((resolve) => {
+      done = resolve;
+    }),
+  );
+  const pending = c.save("Synthetic");
+  await c.back();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    kind: "name",
+    initialName: "Synthetic",
+  });
+  c.editName("Edited");
+  done(academicState(initial));
+  await pending;
+  expect(publish.mock.lastCall?.[0].kind).toBe("name");
+  await c.save("Synthetic");
+  expect(publish.mock.lastCall?.[0].kind).toBe("group");
+  expect(api.save).toHaveBeenCalledOnce();
+  c.dispose();
+});
+
+it("returns to the masked account draft and shows preparation before a delayed bot check", async () => {
+  const { initial, api, academic, publish, transport } = setup();
+  const before = universityState(initial);
+  const after = {
+    ...before,
+    next_step: "bot_connection",
+  } satisfies RegistrationState;
+  api.authenticate.mockResolvedValue(before);
+  api.state.mockResolvedValue(before);
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  const c = createRegistrationController(api, publish, {
+    client,
+    academic,
+    clientLaunch: true,
+  });
+  await c.authenticate("signed");
+  const input = { login: "test-user", password: "test-password", consents: [] };
+  const install = {
+    group_id: group.id,
+    mode: "install",
+    status: "not_started",
+    action: "install",
+    candidate: null,
+    attempt_expires_at: null,
+    verified_at: null,
+    registration_complete: false,
+    access_scope: "registration",
+  };
+  transport.mockResolvedValueOnce(Response.json(install));
+  academic.saveAccount.mockResolvedValueOnce({
+    account: stored,
+    registration: after,
+  });
+  const save = c.saveAccount(input);
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    kind: "completion",
+    state: { kind: "install" },
+  });
+  await save;
+  await c.back();
+  expect(publish.mock.lastCall?.[0].kind).toBe("account");
+  expect(c.savedFields()).toEqual({
+    login: input.login,
+    password: input.password,
+  });
+  expect(JSON.stringify(publish.mock.calls)).not.toContain(input.password);
+  api.state.mockResolvedValue(after);
+  transport.mockResolvedValueOnce(Response.json(install));
+  await c.continueAccount();
+  let resolve!: (value: Response) => void;
+  transport.mockReturnValueOnce(
+    new Promise<Response>((r) => {
+      resolve = r;
+    }),
+  );
+  const check = c.connectionIntent("check");
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "preparing", telegram: "running", canComplete: false },
+  });
+  resolve(
+    Response.json({
+      ...install,
+      status: "awaiting_bot",
+      action: "await_bot",
+      attempt_expires_at: new Date(Date.now() + 60000).toISOString(),
+    }),
+  );
+  await check;
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "preparing", telegram: "running" },
+  });
+  await c.back();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "install" },
+  });
+  await c.back();
+  expect(c.savedFields()?.login).toBe(input.login);
+  await c.back();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    kind: "group",
+    initialGroup: group.group_code,
+  });
+  await c.saveGroup({
+    institution_id: group.institution_id,
+    group_code: group.group_code,
+  });
+  expect(publish.mock.lastCall?.[0].kind).toBe("account");
+  expect(c.savedFields()?.password).toBe(input.password);
+  expect(academic.saveGroup).not.toHaveBeenCalled();
+  expect(academic.saveAccount).toHaveBeenCalledOnce();
+  c.dispose();
+  expect(c.savedFields()).toBeUndefined();
+});
+
+it.each(["ready", "waiting", "check", "back"])(
+  "keeps the Telegram chooser separate from preparation (%s)",
+  async (scenario) => {
+    const { initial, api, academic, publish, transport } = setup();
+    const next = {
+      ...universityState(initial),
+      next_step: "bot_connection",
+    } satisfies RegistrationState;
+    api.authenticate.mockResolvedValue(next);
+    api.state.mockResolvedValue(next);
+    const install = {
+      group_id: group.id,
+      mode: "install",
+      status: "not_started",
+      action: "install",
+      candidate: null,
+      attempt_expires_at: null,
+      verified_at: null,
+      registration_complete: false,
+      access_scope: "registration",
+    } as const;
+    const expires = new Date(Date.now() + 60000).toISOString();
+    const pending = {
+      ...install,
+      status: "awaiting_bot",
+      action: "await_bot",
+      attempt_expires_at: expires,
+    } as const;
+    const client = createApiClient(
+      new URL("https://studgroup.test/api/"),
+      transport,
+      () => true,
+    );
+    const openLink = vi.fn();
+    const completion = await import("./completion/api");
+    const chat = completion.createCompletionApi(client, {
+      groupId: group.id,
+      sessionId: initial.registration_session_id,
+    });
+    const factory = vi
+      .spyOn(completion, "createCompletionApi")
+      .mockReturnValue(chat);
+    const url =
+      "https://t.me/StudyBot?startgroup=" +
+      "x".repeat(43) +
+      "&admin=manage_chat";
+    const issued = {
+      connection: pending,
+      expires_at: expires,
+      launch_url: url,
+    };
+    let resolve!: (value: typeof issued) => void;
+    const issue = vi.spyOn(chat, "issue").mockImplementation(
+      () =>
+        new Promise<typeof issued>((done) => {
+          resolve = done;
+        }),
+    );
+    vi.spyOn(chat, "read")
+      .mockResolvedValueOnce(install)
+      .mockResolvedValue(pending);
+    const c = createRegistrationController(api, publish, {
+      client,
+      academic,
+      clientLaunch: true,
+      openLink,
+    });
+    try {
+      await c.authenticate("signed");
+      if (scenario === "ready") {
+        resolve(issued);
+        await Promise.resolve();
+      }
+      const opening = c.connectionIntent("open");
+      expect(publish.mock.lastCall?.[0]).toMatchObject({
+        kind: "completion",
+        state: { kind: "install" },
+      });
+      expect(
+        publish.mock.calls.some(
+          ([v]) => v.kind === "completion" && v.state.kind === "preparing",
+        ),
+      ).toBe(false);
+      if (scenario === "check") await c.connectionIntent("check");
+      if (scenario === "back") await c.back();
+      resolve(issued);
+      await opening;
+      expect(issue).toHaveBeenCalledOnce();
+      if (scenario === "check" || scenario === "back") {
+        expect(openLink).not.toHaveBeenCalled();
+        expect(publish.mock.lastCall?.[0]).toMatchObject(
+          scenario === "back"
+            ? { kind: "account" }
+            : { kind: "completion", state: { kind: "preparing" } },
+        );
+      } else {
+        expect(openLink).toHaveBeenCalledExactlyOnceWith(url);
+        expect(publish.mock.lastCall?.[0]).toMatchObject({
+          state: { kind: "install" },
+        });
+      }
+    } finally {
+      c.dispose();
+      factory.mockRestore();
+    }
+  },
+);
+
+it("queues opening while the account write settles without navigating to preparation", async () => {
+  const { initial, api, academic, publish, transport } = setup();
+  const current = universityState(initial);
+  api.authenticate.mockResolvedValue(current);
+  api.state.mockResolvedValue(current);
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  const c = createRegistrationController(api, publish, {
+    client,
+    academic,
+    clientLaunch: true,
+    openLink: vi.fn(),
+  });
+  try {
+    await c.authenticate("signed");
+    let finish!: () => void;
+    academic.saveAccount.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              account: stored,
+              registration: { ...current, next_step: "bot_connection" },
+            });
+        }),
+    );
+    const saving = c.saveAccount({
+      login: "synthetic",
+      password: "synthetic",
+      consents: [],
+    });
+    await c.connectionIntent("open");
+    expect(publish.mock.lastCall?.[0]).toMatchObject({
+      kind: "completion",
+      state: { kind: "install", opening: true },
+    });
+    await c.back();
+    finish();
+    await saving;
+    expect(publish.mock.lastCall?.[0].kind).toBe("account");
+    expect(transport).not.toHaveBeenCalled();
+  } finally {
+    c.dispose();
+  }
 });

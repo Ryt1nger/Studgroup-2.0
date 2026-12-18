@@ -25,9 +25,7 @@ test("Registration UI: name, clear, validation, and confirmed view", async ({
   await expect(input).toBeFocused();
   await input.fill("Тест");
   await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(
-    page.getByRole("button", { name: "Сохранение…" }),
-  ).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Продолжить" })).toBeDisabled();
   await expect(page.getByRole("status")).toHaveText("Сохранено");
 });
 
@@ -182,4 +180,110 @@ test("Registration UI: Living Matter mobile rendering budget", async ({
   } finally {
     await context.close();
   }
+});
+
+test("Registration UI: readiness gates the intro and step transitions", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(fixture + "?readiness-test");
+  const screen = page.locator(".reg-screen");
+  const logo = page.locator(".reg-logo");
+  await expect(screen).toHaveAttribute("data-intro-phase", "hold");
+  await page.waitForTimeout(1100);
+  await expect(screen).toHaveAttribute("data-intro-phase", "hold");
+  const geometry = await screen.evaluate((node) => {
+    const frame = node.getBoundingClientRect();
+    const mark = node.querySelector(".reg-logo")!.getBoundingClientRect();
+    return {
+      x: Math.abs(mark.left + mark.width / 2 - frame.left - frame.width / 2),
+      y: Math.abs(mark.top + mark.height / 2 - frame.top - frame.height / 2),
+    };
+  });
+  expect(geometry.x).toBeLessThan(3);
+  expect(geometry.y).toBeLessThan(3);
+  const identity = await logo.elementHandle();
+  await page.getByRole("button", { name: "Данные готовы" }).click();
+  await expect(screen).toHaveAttribute("data-intro-phase", "dock");
+  await expect(screen).toHaveAttribute("data-intro-phase", "ready");
+  const first = page.getByRole("heading", { name: "Готовый шаг 1" });
+  await expect(first).toBeVisible();
+  await page.getByRole("button", { name: "Следующий шаг" }).click();
+  await expect(first).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Готовый шаг 2" }),
+  ).toBeVisible();
+  await expect(screen).toHaveAttribute("data-intro-phase", "ready");
+  await expect(page.locator("canvas")).toHaveCount(0);
+  expect(
+    await identity?.evaluate(
+      (node) =>
+        node.isConnected && document.querySelector(".reg-logo") === node,
+    ),
+  ).toBe(true);
+  await identity?.dispose();
+});
+
+test("Registration UI: stale Telegram height cannot compress the form", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(fixture);
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--tg-viewport-height", "480px");
+  });
+  const screen = page.locator(".reg-screen");
+  await expect(screen).toHaveAttribute("data-intro-phase", "ready");
+  const layout = await screen.evaluate((node) => {
+    const frame = node.getBoundingClientRect();
+    const body = node.querySelector(".reg-body")!.getBoundingClientRect();
+    const content = node.querySelector(".reg-content")!.getBoundingClientRect();
+    const footer = node.querySelector(".reg-footer")!.getBoundingClientRect();
+    return {
+      height: frame.height,
+      centered: Math.abs(
+        content.top + content.height / 2 - body.top - body.height / 2,
+      ),
+      footerBottom: frame.bottom - footer.bottom,
+    };
+  });
+  expect(layout.height).toBeGreaterThan(830);
+  expect(layout.centered).toBeLessThan(4);
+  expect(layout.footerBottom).toBeLessThan(90);
+});
+
+test("Registration UI: action controls have no pointer highlight or press scaling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(fixture);
+  await expect(page.locator(".reg-screen")).toHaveAttribute(
+    "data-intro-phase",
+    "ready",
+  );
+  await page.getByRole("textbox", { name: "Имя" }).fill("Тест");
+  const button = page.getByRole("button", { name: "Продолжить" });
+  await expect(button).toBeEnabled();
+  const readStyle = () =>
+    button.evaluate((node) => {
+      const css = getComputedStyle(node);
+      return {
+        highlight: css.getPropertyValue("-webkit-tap-highlight-color"),
+        selection: css.userSelect,
+        transform: css.transform,
+        background: css.backgroundColor,
+        color: css.color,
+        opacity: css.opacity,
+      };
+    });
+  const before = await readStyle();
+  expect(before.highlight).toBe("rgba(0, 0, 0, 0)");
+  expect(before.selection).toBe("none");
+  const rect = (await button.boundingBox())!;
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await page.mouse.down();
+  expect(await readStyle()).toEqual(before);
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
 });

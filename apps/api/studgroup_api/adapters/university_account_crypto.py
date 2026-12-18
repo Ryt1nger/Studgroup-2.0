@@ -35,10 +35,10 @@ class Envelope:
     algorithm: str = "AES-256-GCM"
 
 
-def binding(context: AuthorizedContext, revision: int) -> bytes:
+def binding(context: AuthorizedContext, revision: int, environment: str = "test") -> bytes:
     # Canonical fixed-order array, separate domain and environment.
     return json.dumps(
-        ["studgroup", "test", "university_account", 1,
+        ["studgroup", environment, "university_account", 1,
          str(context.user_id), context.institution_id, str(context.group_id),
          context.selection_version, revision],
         separators=(",", ":"), ensure_ascii=True,
@@ -50,10 +50,11 @@ class EnvelopeCipher:
 
     def __init__(self, provider: KeyProvider) -> None:
         self._provider = provider
+        self.environment = provider.environment if isinstance(provider, ClientKeyProvider) else "test"
 
     def seal(self, credentials: Credentials, context: AuthorizedContext, revision: int) -> Envelope:
         credentials.validate()
-        aad = binding(context, revision)
+        aad = binding(context, revision, self.environment)
         dek = AESGCM.generate_key(bit_length=256)
         nonce = urandom(12)
         payload = json.dumps([credentials.login, credentials.password],
@@ -83,7 +84,7 @@ class EnvelopeCipher:
         return key
 
     def open(self, envelope: Envelope, context: AuthorizedContext, revision: int) -> Credentials:
-        aad = binding(context, revision)
+        aad = binding(context, revision, self.environment)
         try:
             payload = AESGCM(self._key(envelope, aad)).decrypt(
                 envelope.nonce, envelope.ciphertext, aad,
@@ -102,7 +103,7 @@ class EnvelopeCipher:
 
     def rewrap(self, envelope: Envelope, context: AuthorizedContext, revision: int) -> Envelope:
         """Caller must CAS the complete old envelope; no semantic revision change."""
-        aad = binding(context, revision)
+        aad = binding(context, revision, self.environment)
         try:
             dek = self._key(envelope, aad)
             # Verify the credential ciphertext too before accepting new wrapping.
@@ -127,7 +128,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _parse_test_keyring(raw: str) -> tuple[str, dict[str, bytes]]:
+def _parse_keyring(raw: str) -> tuple[str, dict[str, bytes]]:
     """Strict, bounded secret configuration; never return input in errors."""
     try:
         if len(raw) > 4096:
@@ -152,14 +153,44 @@ def _parse_test_keyring(raw: str) -> tuple[str, dict[str, bytes]]:
             decoded[version] = key
         return active, decoded
     except (ValueError, TypeError, UnicodeError, RecursionError):
-        raise ValueError("Invalid synthetic LK keyring configuration") from None
+        raise ValueError("Invalid LK keyring configuration") from None
 
 
 def validate_test_keyring(raw: str) -> None:
-    _parse_test_keyring(raw)
+    _parse_keyring(raw)
 
 
-class SyntheticKeyProvider:
+class _ConfiguredProvider:
+    key_id = TEST_KEY_ID
+
+    _active: str | None
+    _keys: dict[str, bytes]
+
+    @staticmethod
+    def _aad(aad: bytes, version: str) -> bytes:
+        # Versions and provider identity are authenticated as well as record AAD.
+        return b"studgroup-test-lk-kek-v1\x00" + version.encode("ascii") + b"\x00" + aad
+
+    def wrap(self, dek: bytes, aad: bytes) -> WrappedKey:
+        version = self._active
+        if version is None or len(dek) != 32:
+            raise AccountError("credential_encryption_unavailable")
+        nonce = urandom(12)
+        return WrappedKey(self.key_id, version, nonce,
+                          AESGCM(self._keys[version]).encrypt(nonce, dek, self._aad(aad, version)))
+
+    def unwrap(self, wrapped: WrappedKey, aad: bytes) -> bytes:
+        if wrapped.key_id != self.key_id or wrapped.key_version not in self._keys:
+            raise AccountError("credential_integrity_error")
+        try:
+            return AESGCM(self._keys[wrapped.key_version]).decrypt(
+                wrapped.nonce, wrapped.ciphertext, self._aad(aad, wrapped.key_version),
+            )
+        except (InvalidTag, ValueError):
+            raise AccountError("credential_integrity_error") from None
+
+
+class SyntheticKeyProvider(_ConfiguredProvider):
     """Explicit test-only KEKs; restart-stable when the same secret is injected.
 
     No automatic key generation, no disk writes, no cloud, no legacy fallback.
@@ -173,27 +204,21 @@ class SyntheticKeyProvider:
             self._active: str | None = None
             self._keys: dict[str, bytes] = {}
         else:
-            self._active, self._keys = _parse_test_keyring(raw)
+            try:
+                self._active, self._keys = _parse_keyring(raw)
+            except ValueError:
+                raise ValueError("Invalid synthetic LK keyring configuration") from None
+
+
+class ClientKeyProvider(_ConfiguredProvider):
+    key_id = "studgroup-client-lk"
+
+    def __init__(self, raw: str, *, environment: str = "production") -> None:
+        if environment not in {"staging", "production"}:
+            raise ValueError("Unexpected client environment")
+        self.environment = environment
+        self._active, self._keys = _parse_keyring(raw)
 
     @staticmethod
     def _aad(aad: bytes, version: str) -> bytes:
-        # Versions and provider identity are authenticated as well as record AAD.
-        return b"studgroup-test-lk-kek-v1\x00" + version.encode("ascii") + b"\x00" + aad
-
-    def wrap(self, dek: bytes, aad: bytes) -> WrappedKey:
-        version = self._active
-        if version is None or len(dek) != 32:
-            raise AccountError("credential_encryption_unavailable")
-        nonce = urandom(12)
-        return WrappedKey(TEST_KEY_ID, version, nonce,
-                          AESGCM(self._keys[version]).encrypt(nonce, dek, self._aad(aad, version)))
-
-    def unwrap(self, wrapped: WrappedKey, aad: bytes) -> bytes:
-        if wrapped.key_id != TEST_KEY_ID or wrapped.key_version not in self._keys:
-            raise AccountError("credential_integrity_error")
-        try:
-            return AESGCM(self._keys[wrapped.key_version]).decrypt(
-                wrapped.nonce, wrapped.ciphertext, self._aad(aad, wrapped.key_version),
-            )
-        except (InvalidTag, ValueError):
-            raise AccountError("credential_integrity_error") from None
+        return b"studgroup-client-lk-kek-v1\x00" + version.encode("ascii") + b"\x00" + aad

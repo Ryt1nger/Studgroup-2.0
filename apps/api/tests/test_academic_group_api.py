@@ -361,3 +361,114 @@ async def test_pg_has_only_catalog_no_personal_columns(app):
             "LATERAL aclexplode(n.nspacl) a WHERE n.nspname='studgroup_product' "
             "AND a.grantee=0 AND a.privilege_type='USAGE')"
         )).scalar_one()
+
+
+async def test_client_can_correct_group_before_connecting_bot(app, monkeypatch):
+    from studgroup_api.application.academic_group import AcademicGroupService
+
+    store = app.state.registration_store
+    monkeypatch.setattr(store, "consent_version", None)
+    service = RegistrationService(store, settings().registration_test_signing_key.get_secret_value(), consent_version=None)
+    groups = AcademicGroupService(service, AcademicGroupCatalog(app.state.database))
+    first, token = service.authenticate(launch(synthetic_id()), None, False, None, None)
+    ctx = str(first.registration_session_id)
+    assert token is not None
+    service.save_profile(token, ctx, "Synthetic correction")
+    old = groups.save(token, ctx, "ranepa", code())
+    updated = groups.save(token, ctx, "ranepa", code())
+    assert updated.user_id == old.user_id
+    assert updated.academic_group != old.academic_group
+    assert updated.next_step == "university_account"
+    selection = store.run_transaction(lambda repo: repo.get_group_selection(updated.user_id))
+    assert selection.version == 2
+    assert selection.group == updated.academic_group
+    assert service.state(token, ctx) == updated
+
+
+async def test_client_edit_preserves_private_scan_and_fences_old_membership(app, monkeypatch, request):
+    from test_registration_api import TEST_LK_KEYRING
+
+    from studgroup_api.adapters.university_account_crypto import ClientKeyProvider, EnvelopeCipher
+    from studgroup_api.application.academic_group import AcademicGroupService
+    from studgroup_api.application.university_account import (
+        RegistrationAccountStore,
+        UniversityAccountService,
+    )
+    from studgroup_api.domain.bootstrap import PersonalResult
+    from studgroup_api.domain.university_account import (
+        AccountError,
+        AuthorizedContext,
+        ConsentInput,
+        Credentials,
+        SessionProof,
+    )
+    from studgroup_api.storage.bootstrap_pg import PublicQueue
+    from studgroup_api.storage.bootstrap_ydb import PersonalQueue, ensure_personal
+
+    store = app.state.registration_store
+    monkeypatch.setattr(store, "consent_version", None)
+    service = RegistrationService(store, settings().registration_test_signing_key.get_secret_value(), consent_version=None)
+    cipher = EnvelopeCipher(ClientKeyProvider(TEST_LK_KEYRING.get_secret_value(), environment="staging"))
+    groups = AcademicGroupService(service, AcademicGroupCatalog(app.state.database), cipher)
+    lk = UniversityAccountService(RegistrationAccountStore(service), cipher, environment="staging", enabled=True)
+    initial, token = service.authenticate(launch(synthetic_id()), None, False, None, None)
+    sid = initial.registration_session_id
+    uid = initial.user_id
+    proof = SessionProof(token, sid)
+    service.save_profile(token, str(sid), "Synthetic")
+    first = groups.save(token, str(sid), "ranepa", code())
+    consents = tuple(ConsentInput(d.purpose, d.version, d.digest, True) for d in lk.documents(proof))
+    credentials = Credentials("test-only", "only-for-local-tests")
+    lk.save(proof, credentials, consents, 0, uuid4())
+
+    # Other tests use a shared disposable queue with the synthetic consent policy.
+    # Never leave this client-mode job for their competing workers to claim.
+    def remove_client_job(repo):
+        decl, params = repo.parameters("personal_bootstrap_jobs", {"user_id": str(uid)})
+        repo.rows(decl + " DELETE FROM personal_bootstrap_jobs WHERE user_id=$user_id;", params)
+
+    request.addfinalizer(lambda: store.run_native(remove_client_job))
+
+    def job():
+        return store.run_native(lambda repo: repo.one("personal_bootstrap_jobs", str(uid)))
+
+    def prepare(repo):
+        decl, params = repo.parameters("personal_bootstrap_jobs", {"user_id": str(uid), "priority": 900000})
+        repo.rows(decl + " UPDATE personal_bootstrap_jobs SET priority=$priority WHERE user_id=$user_id;", params)
+        repo.insert("telegram_onboarding", {
+            "user_id": str(uid), "group_id": str(first.academic_group.id), "selection_revision": 1,
+            "account_revision": 1, "bot_namespace": "telegram:test", "session_id": str(sid),
+            "attempt_id": str(uuid4()), "token_digest": bytes(32), "expires_at": datetime.now(UTC),
+            "chat_id": 0, "label": "", "confirmed": False, "checked_at": datetime.now(UTC),
+        })
+
+    store.run_native(prepare)
+    queue = PersonalQueue(store)
+    lease = queue.claim()
+    assert lease and lease.task.user_id == uid
+    before = job()
+    groups.save(token, str(sid), "ranepa", first.academic_group.group_code)
+    assert job() == before
+    second = groups.save(token, str(sid), "ranepa", code())
+    assert second.next_step == "bot_connection"
+    assert second.academic_group != first.academic_group
+    assert store.run_native(lambda repo: repo.one("telegram_onboarding", str(uid))) is None
+    store.run_native(lambda repo: ensure_personal(repo, uid, datetime.now(UTC)))
+    after = job()
+    assert after["group_id"] == str(second.academic_group.id)
+    for key in ("account_revision", "status", "attempts", "lease_token", "available_at"):
+        assert after[key] == before[key]
+    new_context = AuthorizedContext(uid, "ranepa", sid, second.academic_group.id, 2)
+    envelope = store.run_native(lambda repo: repo.university_account_envelope(new_context, 1))
+    assert cipher.open(envelope, new_context, 1) == credentials
+    with pytest.raises(AccountError):
+        cipher.open(envelope, AuthorizedContext(uid, "ranepa", sid, first.academic_group.id, 1), 1)
+    assert queue.persisting(lease)
+    result = PersonalResult("test-data", "test-verification", "old-proof", first.academic_group.id, True, True, True)
+    assert queue.succeed(lease, result)
+    assert job()["enrollment_revision"] == ""
+    public = PublicQueue(app.state.database)
+    snapshot = public.snapshot(second.academic_group.id)
+    lk.save(proof, Credentials("test-only", "changed-only-for-local-tests"), consents, 1, uuid4())
+    assert job()["account_revision"] == 2 and job()["status"] == "queued"
+    assert public.snapshot(second.academic_group.id) == snapshot

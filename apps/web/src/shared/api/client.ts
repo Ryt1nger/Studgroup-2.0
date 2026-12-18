@@ -82,58 +82,76 @@ export function createApiClient(
       headers.set("Accept", "application/json");
       if (request.body !== undefined)
         headers.set("Content-Type", "application/json");
-      let response: Response;
+      // Preserve the host cancellation reason. A stalled Telegram API request
+      // is a network failure, never permission to replay a write.
+      const deadline = path.startsWith("registration/telegram-connection")
+        ? new AbortController()
+        : undefined;
+      const cancel = () => deadline?.abort();
+      const timer = deadline ? setTimeout(cancel, 10000) : undefined;
+      if (deadline)
+        request.signal?.addEventListener("abort", cancel, { once: true });
       try {
-        response = await transport(url, {
-          method: request.method ?? "GET",
-          headers,
-          body:
-            request.body === undefined
-              ? undefined
-              : JSON.stringify(request.body),
-          signal: request.signal,
-          credentials: "same-origin",
-          redirect: "error",
-          cache: "no-store",
-        });
-      } catch {
-        throw new ApiFailure(
-          request.signal?.aborted
-            ? "aborted"
-            : online()
-              ? "network"
-              : "offline",
-        );
-      }
-      const requestId = response.headers.get("X-Request-ID") ?? undefined;
-      if (!response.ok) {
-        let detail: ServerError | undefined;
+        let response: Response;
         try {
-          detail = decodeServerError(await response.json());
+          response = await transport(url, {
+            method: request.method ?? "GET",
+            headers,
+            body:
+              request.body === undefined
+                ? undefined
+                : JSON.stringify(request.body),
+            signal: deadline?.signal ?? request.signal,
+            credentials: "same-origin",
+            redirect: "error",
+            cache: "no-store",
+          });
         } catch {
-          if (request.signal?.aborted) throw new ApiFailure("aborted");
-          // Non-JSON proxy errors have no server envelope. Never expose raw body.
+          throw new ApiFailure(
+            request.signal?.aborted
+              ? "aborted"
+              : online()
+                ? "network"
+                : "offline",
+          );
         }
-        if (detail && requestId && detail.request_id !== requestId)
-          detail = undefined;
-        throw new ApiFailure(
-          "http",
-          response.status,
-          detail,
-          requestId ?? detail?.request_id,
-        );
-      }
-      try {
-        const data: unknown =
-          response.status === 204 ? undefined : await response.json();
-        return request.decode(data);
-      } catch {
-        throw new ApiFailure(
-          request.signal?.aborted ? "aborted" : "invalid-response",
-          response.status,
-          undefined,
-          requestId,
-        );
+        const requestId = response.headers.get("X-Request-ID") ?? undefined;
+        if (!response.ok) {
+          let detail: ServerError | undefined;
+          try {
+            detail = decodeServerError(await response.json());
+          } catch {
+            if (request.signal?.aborted) throw new ApiFailure("aborted");
+            // Non-JSON proxy errors have no server envelope. Never expose raw body.
+          }
+          if (detail && requestId && detail.request_id !== requestId)
+            detail = undefined;
+          throw new ApiFailure(
+            "http",
+            response.status,
+            detail,
+            requestId ?? detail?.request_id,
+          );
+        }
+        try {
+          const data: unknown =
+            response.status === 204 ? undefined : await response.json();
+          return request.decode(data);
+        } catch {
+          throw new ApiFailure(
+            request.signal?.aborted
+              ? "aborted"
+              : deadline?.signal.aborted
+                ? "network"
+                : "invalid-response",
+            response.status,
+            undefined,
+            requestId,
+          );
+        }
+      } finally {
+        clearTimeout(timer);
+        if (deadline) request.signal?.removeEventListener("abort", cancel);
       }
     },
   };

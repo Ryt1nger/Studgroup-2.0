@@ -14,34 +14,42 @@ import {
   type RegistrationView,
 } from "./controller";
 import { IdentityView } from "./IdentityView";
-import {
-  RegistrationFrame,
-  PrimaryAction,
-  TextAction,
-} from "./ui/RegistrationUi";
+import { RegistrationFrame, PrimaryAction } from "./ui/RegistrationUi";
 
-// Real-user processing is NOT approved. This gate is compiled out of production
-// and cannot be enabled through query parameters or browser storage.
 const syntheticOnly = () =>
   import.meta.env.MODE === "registration-test" &&
   window.location.origin === "https://studgroup.test:8443";
 
+type AppView = RegistrationView | { kind: "launching" };
+
 export function RegistrationApp({ platform }: { platform: Platform }) {
   const [snapshot, setSnapshot] = useState<{
     owner: Platform;
-    view: RegistrationView;
-  }>({ owner: platform, view: { kind: "loading" } });
-  const view: RegistrationView =
-    snapshot.owner === platform ? snapshot.view : { kind: "loading" };
+    view: AppView;
+  }>({ owner: platform, view: { kind: "launching" } });
+  const view: AppView =
+    snapshot.owner === platform ? snapshot.view : { kind: "launching" };
   const controller = useRef<ReturnType<
     typeof createRegistrationController
   > | null>(null);
   useEffect(() => {
     let alive = true;
+    let waitingForBot = false;
     const setView = (next: RegistrationView) => {
+      const waiting =
+        next.kind === "completion" &&
+        (next.state.kind === "awaiting-bot" ||
+          (next.state.kind === "preparing" &&
+            "rows" in next.state &&
+            next.state.telegram === "running"));
+      if (waiting && !waitingForBot) {
+        delay = 3000;
+        schedule();
+      }
+      waitingForBot = waiting;
       if (alive) setSnapshot({ owner: platform, view: next });
     };
-    if (!syntheticOnly()) {
+    if (!syntheticOnly() && import.meta.env.MODE !== "production") {
       setView({
         kind: "auth-error",
         message: "Регистрация пока недоступна.",
@@ -54,68 +62,110 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       createRegistrationApi(client),
       setView,
       {
-        academic: createAcademicIntegration(client),
+        academic: createAcademicIntegration(
+          client,
+          undefined,
+          !syntheticOnly(),
+        ),
         client,
+        clientLaunch: !syntheticOnly(),
+        openLink: (url) => {
+          if (!alive) return;
+          if (platform.openTelegramLink) platform.openTelegramLink(url);
+          else window.location.assign(url);
+        },
       },
     );
     controller.current = instance;
-    void platform.ready.then((ready) => {
-      if (!alive) return;
-      setView(
-        ready === "ready" && platform.kind === "telegram"
-          ? { kind: "consent" }
-          : {
-              kind: "auth-error",
-              message: "Откройте приложение в Telegram.",
-              retryable: false,
-            },
-      );
-    });
-    const resume = () => {
-      if (!document.hidden) void instance.resume();
+    const unavailable = () =>
+      setView({
+        kind: "auth-error",
+        message: "Ошибка. Перезапустите приложение.",
+        retryable: false,
+      });
+    void platform.ready
+      .then((ready) => {
+        if (!alive) return;
+        const proof =
+          ready === "ready" &&
+          platform.kind === "telegram" &&
+          platform.getLaunchProof();
+        if (!proof) return unavailable();
+        if (syntheticOnly()) setView({ kind: "consent" });
+        else void instance.authenticate(proof);
+      })
+      .catch(unavailable);
+    let timer: number | undefined;
+    let delay = 4000;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!alive || document.hidden) return;
+      timer = window.setTimeout(async () => {
+        if (!alive || document.hidden) return;
+        try {
+          await instance.poll();
+          delay = Math.min(waitingForBot ? 6000 : 30000, delay * 1.5);
+        } finally {
+          schedule();
+        }
+      }, delay);
     };
-    const poll = window.setInterval(() => {
-      if (!document.hidden) void instance.poll();
-    }, 5000);
+    const resume = () => {
+      delay = 4000;
+      schedule();
+      if (!document.hidden) void instance.resumeFromHost();
+    };
+    schedule();
     window.addEventListener("online", resume);
-    window.addEventListener("focus", resume);
-    window.addEventListener("pageshow", resume);
+    // Opening the keyboard or focusing a field is not a new app session.
+    const pageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) resume();
+    };
+    window.addEventListener("pageshow", pageShow);
     document.addEventListener("visibilitychange", resume);
     return () => {
       alive = false;
-      window.clearInterval(poll);
+      window.clearTimeout(timer);
       instance.dispose();
       controller.current = null;
       window.removeEventListener("online", resume);
-      window.removeEventListener("focus", resume);
-      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("pageshow", pageShow);
       document.removeEventListener("visibilitychange", resume);
     };
   }, [platform]);
-  const logout = () => void controller.current?.logout();
+
+  const testLogout = syntheticOnly()
+    ? () => void controller.current?.logout()
+    : undefined;
+  const [direction, setDirection] = useState<"forward" | "back">("forward");
+  const previous = !syntheticOnly()
+    ? () => {
+        setDirection("back");
+        void controller.current?.back();
+      }
+    : undefined;
+  const forward = () => setDirection("forward");
   const retry = () => void controller.current?.retry();
   const feedback = () => platform.hapticFeedback?.();
   let screen;
   switch (view.kind) {
-    case "consent":
+    case "launching":
       screen = (
+        <RegistrationFrame>
+          <span className="reg-sr-only" role="status">
+            Подключение к Telegram…
+          </span>
+        </RegistrationFrame>
+      );
+      break;
+    case "consent":
+      screen = syntheticOnly() ? (
         <RegistrationFrame
           footer={
             <PrimaryAction
               onClick={() => {
-                if (!syntheticOnly()) return;
                 const proof = platform.getLaunchProof();
                 if (proof) void controller.current?.authenticate(proof);
-                else
-                  setSnapshot({
-                    owner: platform,
-                    view: {
-                      kind: "auth-error",
-                      message:
-                        "Нет данных запуска. Откройте приложение заново.",
-                      retryable: false,
-                    },
-                  });
               }}
             >
               Согласен на тест
@@ -124,27 +174,30 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
         >
           <div className="reg-heading">
             <h1>Тестовая регистрация</h1>
-            <p>
-              Используются только синтетические данные. Не вводите реальные
-              персональные данные.
-            </p>
+            <p>Используйте только синтетические данные.</p>
           </div>
         </RegistrationFrame>
-      );
+      ) : null;
       break;
     case "group":
       screen = (
         <AcademicGroupStep
+          onBack={testLogout}
+          onPrevious={previous}
+          backLabel="Выйти"
           registration={view.registration}
           contextKey={view.contextKey}
           catalog={view.catalog}
           initialGroup={view.initialGroup}
+          editingGroup={view.editingGroup}
+          pendingPrevious={view.pendingPrevious}
           submitting={view.submitting}
           issue={view.issue}
           onEdit={(group) => controller.current?.editGroup(group)}
-          onSubmit={(input) => void controller.current?.saveGroup(input)}
-          onBack={logout}
-          backLabel="Выйти"
+          onSubmit={(input) => {
+            forward();
+            void controller.current?.saveGroup(input);
+          }}
           onResolve={(action) => void controller.current?.resolve(action)}
           onContinueSaved={retry}
           onFeedback={feedback}
@@ -154,18 +207,26 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     case "account":
       screen = (
         <UniversityAccountStep
+          onPrevious={previous}
           registration={view.registration}
           contextKey={view.contextKey}
           documents={view.documents}
           account={view.account}
+          savedInput={controller.current?.savedFields()}
+          pendingPrevious={view.pendingPrevious}
+          draftEntry={view.draftEntry}
           submitting={view.submitting}
           issue={view.issue}
-          onSubmit={(input) => void controller.current?.saveAccount(input)}
+          onSubmit={(input) => {
+            forward();
+            void controller.current?.saveAccount(input);
+          }}
           onRemove={() => void controller.current?.removeAccount()}
-          onBack={logout}
-          backLabel="Выйти"
           onResolve={(action) => void controller.current?.resolve(action)}
-          onContinueSaved={retry}
+          onContinueSaved={() => {
+            forward();
+            void controller.current?.continueAccount();
+          }}
           onFeedback={feedback}
         />
       );
@@ -174,6 +235,8 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       screen = (
         <CompletionView
           state={view.state}
+          onPrevious={previous}
+          previousDisabled={view.busy}
           onOpenTelegram={() =>
             void controller.current?.connectionIntent("open")
           }
@@ -199,15 +262,16 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     case "home":
       screen = (
         <RegistrationFrame
-          footer={<PrimaryAction onClick={logout}>Выйти</PrimaryAction>}
+          footer={
+            testLogout && (
+              <PrimaryAction onClick={testLogout}>Выйти</PrimaryAction>
+            )
+          }
         >
           <div className="reg-heading">
             <h1>Главная</h1>
             <p>StudGroup</p>
-            <p>Тестовая регистрация завершена. Доступ подтверждён сервером.</p>
-            <p>Учебные данные и реальные сборщики пока не подключены.</p>
           </div>
-          <TextAction onClick={retry}>Проверить доступ</TextAction>
         </RegistrationFrame>
       );
       break;
@@ -215,10 +279,12 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       screen = (
         <IdentityView
           state={view}
-          onSubmit={(name) => void controller.current?.save(name)}
+          onSubmit={(name) => {
+            forward();
+            void controller.current?.save(name);
+          }}
           onEdit={(name) => controller.current?.editName(name)}
           onRetry={retry}
-          onLogout={logout}
           onFeedback={feedback}
         />
       );
@@ -226,9 +292,13 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
   return (
     <RegistrationFrame
       composed
+      direction={direction}
       intro
+      introReady={view.kind !== "launching" && view.kind !== "loading"}
       stepKey={view.kind === "completion" ? view.state.kind : view.kind}
-      phase={view.kind === "loading" ? "idle" : "enter"}
+      phase={
+        view.kind === "launching" || view.kind === "loading" ? "idle" : "enter"
+      }
       interrupted={view.kind === "auth-error"}
     >
       {screen}

@@ -1,10 +1,18 @@
+@font-face {
+  font-family: Onest;
+  src: url("./fonts/onest.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
 * {
   box-sizing: border-box;
 }
 body {
   margin: 0;
   font:
-    1rem/1.5 system-ui,
+    1rem/1.5 Onest,
+    system-ui,
     sans-serif;
   background: var(--sg-background);
   color: var(--sg-text);
@@ -19,6 +27,33 @@ input {
 button,
 a {
   min-block-size: var(--sg-target);
+}
+/* Shared interaction policy: no native tap highlight or text selection on
+   action controls. Preserve keyboard focus and actual checked/disabled states. */
+:where(
+  button,
+  [role="button"],
+  a,
+  summary,
+  input[type="button"],
+  input[type="submit"],
+  input[type="reset"]
+) {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+:where(
+    button,
+    [role="button"],
+    a,
+    summary,
+    input[type="button"],
+    input[type="submit"],
+    input[type="reset"]
+  ):focus:not(:focus-visible) {
+  outline: none;
 }
 button {
   cursor: pointer;

@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
-import { LivingMatter } from "../ui/LivingMatter";
+import { LivingMatter } from "../ui/ParticleSphere";
 import {
+  ActionRow,
   PrimaryAction,
   RegistrationFrame,
   StepHeading,
   TextAction,
 } from "../ui/RegistrationUi";
+import { preparationPercent } from "./progress";
 import "./completion.css";
 
 // Presentation states only. The common registration controller owns transitions.
@@ -84,6 +86,8 @@ export type CompletionState =
   | {
       kind: "preparing";
       rows: PreparationRows;
+      telegram?: PreparationTaskState;
+      offline?: boolean;
       canComplete?: boolean;
       refreshing?: boolean;
       failed?: boolean;
@@ -93,6 +97,8 @@ export type CompletionState =
 export interface CompletionViewProps {
   state: CompletionState;
   onOpenTelegram: () => void;
+  onPrevious?: () => void;
+  previousDisabled?: boolean;
   onCheck: () => void;
   onConfirmChat: () => void;
   onCancelChat: () => void;
@@ -168,9 +174,7 @@ function TelegramAction({
           ? busy
             ? "Создаём попытку…"
             : "Начать подключение"
-          : busy
-            ? "Открываем Telegram…"
-            : "Открыть Telegram"}
+          : "Открыть Telegram"}
       </span>
       <Glyph kind="arrow" />
     </button>
@@ -190,77 +194,70 @@ function Matter({ confirmed = false }: { confirmed?: boolean }) {
   );
 }
 
-function PreparationRing({ ready }: { ready: boolean }) {
+type Preparing = Extract<CompletionState, { kind: "preparing" }>;
+
+function PreparationPanel({ state }: { state: Preparing }) {
+  const ready = "rows" in state && state.canComplete;
+  const tasks: PreparationTasks =
+    "tasks" in state
+      ? state.tasks
+      : [
+          state.telegram ?? "pending",
+          state.rows["group-schedule"],
+          state.rows["personal-schedule"],
+          ready ? "done" : state.rows.admission,
+        ];
+  const percent = preparationPercent(tasks, !!ready);
   return (
-    <div className="completion-ring" aria-hidden="true">
-      <svg viewBox="0 0 200 200">
-        {Array.from({ length: 68 }, (_, index) => (
-          <line
-            key={index}
-            x1="100"
-            y1="8"
-            x2="100"
-            y2="19"
-            transform={`rotate(${(index * 360) / 68} 100 100)`}
-            className={ready ? "completion-tick-done" : "completion-tick"}
-          />
-        ))}
-      </svg>
-      <div className="completion-ring-center">
-        {ready ? <Glyph kind="check" /> : <span>…</span>}
-        <small>{ready ? "Готово" : "Подготовка приложения"}</small>
+    <>
+      <div className="completion-cloud">
+        <div
+          role="progressbar"
+          aria-label="Подготовка приложения"
+          aria-valuenow={percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <LivingMatter percent={percent} />
+        </div>
+        <h1>{ready ? "Всё готово" : "Подготовка приложения"}</h1>
       </div>
-    </div>
-  );
-}
-
-const preparationLabels: Record<PreparationKey, string> = {
-  lk: "Подключение к ЛК",
-  "group-schedule": "Общее расписание",
-  "personal-schedule": "Индивидуальное расписание",
-  attendance: "Посещаемость",
-  performance: "Успеваемость",
-  admission: "Готовность приложения",
-};
-
-function PreparationList({
-  state,
-}: {
-  state: Extract<CompletionState, { kind: "preparing" }>;
-}) {
-  const named = "rows" in state;
-  const rows = named
-    ? Object.entries(preparationLabels).map(([key, label]) => ({
-        label,
-        status: state.rows[key as PreparationKey],
-      }))
-    : taskLabels.map((label, index) => ({
-        label,
-        status: state.tasks[index] ?? "pending",
-      }));
-  return (
-    <ul className="completion-tasks">
-      {rows.map(({ label, status }) => {
-        return (
-          <li key={label}>
-            <span
-              className={`completion-task-icon completion-task-${status}`}
-              aria-hidden="true"
-            >
-              {(status === "done" || status === "reused") && (
-                <Glyph kind="check" />
-              )}
-              {status === "error" && <Glyph kind="error" />}
-            </span>
-            <span>{label}</span>
-            <span className={named ? "completion-task-status" : "reg-sr-only"}>
-              {named ? "" : " — "}
-              {taskStatusLabels[status]}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+      <ul className="completion-tasks">
+        {taskLabels.map((label, index) => {
+          const status = tasks[index] ?? "pending";
+          return (
+            <li key={label}>
+              <span
+                className={`completion-task-icon completion-task-${status}`}
+                aria-hidden="true"
+              >
+                {(status === "done" || status === "reused") && (
+                  <Glyph kind="check" />
+                )}
+                {status === "running" && (
+                  <svg viewBox="0 0 24 24">
+                    {Array.from({ length: 16 }, (_, i) => (
+                      <circle
+                        key={i}
+                        cx="12"
+                        cy="2"
+                        r={0.65 + i / 22}
+                        fill="currentColor"
+                        opacity={0.2 + i / 19}
+                        transform={`rotate(${i * 22.5} 12 12)`}
+                      />
+                    ))}
+                  </svg>
+                )}
+                {status === "error" && <Glyph kind="error" />}
+              </span>
+              <span>{label}</span>
+              <span className="reg-sr-only"> — {taskStatusLabels[status]}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 
@@ -312,6 +309,8 @@ const blockedText = {
 export function CompletionView({
   state,
   onOpenTelegram,
+  onPrevious,
+  previousDisabled,
   onCheck,
   onConfirmChat,
   onCancelChat,
@@ -340,11 +339,13 @@ export function CompletionView({
       );
       footer = (
         <div className="completion-actions">
-          <TelegramAction
-            onClick={onOpenTelegram}
-            busy={state.opening}
-            synthetic={state.synthetic}
-          />
+          <ActionRow onPrevious={onPrevious} disabled={previousDisabled}>
+            <TelegramAction
+              onClick={onOpenTelegram}
+              busy={state.opening}
+              synthetic={state.synthetic}
+            />
+          </ActionRow>
           <TextAction onClick={onCheck}>Я уже добавил(а) бота →</TextAction>
         </div>
       );
@@ -359,13 +360,15 @@ export function CompletionView({
         </div>
       );
       footer = (
-        <PrimaryAction onClick={onCheck}>Проверить членство</PrimaryAction>
+        <ActionRow onPrevious={onPrevious} disabled={previousDisabled}>
+          <PrimaryAction onClick={onCheck}>Проверить членство</PrimaryAction>
+        </ActionRow>
       );
       break;
     case "checking":
       body = (
         <div className="completion-centered" role="status" aria-busy="true">
-          <StepHeading step={5}>
+          <StepHeading step={4}>
             {state.path === "install"
               ? "Проверяем добавление бота"
               : "Проверяем ваше членство в чате"}
@@ -378,7 +381,7 @@ export function CompletionView({
     case "check-error":
       body = (
         <div className="completion-centered">
-          <StepHeading step={5}>Не удалось подтвердить подключение</StepHeading>
+          <StepHeading step={4}>Не удалось подтвердить подключение</StepHeading>
           <p role="alert">{errorText[state.reason]}</p>
         </div>
       );
@@ -397,7 +400,7 @@ export function CompletionView({
       const displayTitle = title || "Название чата недоступно";
       body = (
         <>
-          <StepHeading step={5}>
+          <StepHeading step={4}>
             Подтвердите выбранный чат вашей академической группы
           </StepHeading>
           <div className="completion-chat">
@@ -449,7 +452,7 @@ export function CompletionView({
     case "attempt-expired":
       body = (
         <div className="completion-centered">
-          <StepHeading step={5}>Время подключения истекло</StepHeading>
+          <StepHeading step={4}>Время подключения истекло</StepHeading>
           <p role="status">
             Начните новую попытку, чтобы безопасно подключить чат группы.
           </p>
@@ -486,14 +489,10 @@ export function CompletionView({
       break;
     case "awaiting-bot":
       body = (
-        <div className="completion-centered" role="status">
-          <StepHeading step={5}>Ожидаем добавление бота</StepHeading>
-          <Matter />
-          <p>
-            В тестовом режиме переход в Telegram недоступен. Проверьте статус
-            после подтверждения тестовым адаптером.
-          </p>
-        </div>
+        <>
+          <StepHeading step={4}>Подключите бота к чату группы</StepHeading>
+          <InstallInstructions />
+        </>
       );
       footer = (
         <div className="completion-actions">
@@ -506,7 +505,7 @@ export function CompletionView({
             disabled={state.busy}
             onClick={onCancelChat}
           >
-            Отменить попытку
+            Выбрать другой чат
           </button>
         </div>
       );
@@ -514,7 +513,7 @@ export function CompletionView({
     case "recovery":
       body = (
         <div className="completion-centered" role="status">
-          <StepHeading step={5}>Уточняем статус подключения</StepHeading>
+          <StepHeading step={4}>Уточняем статус подключения</StepHeading>
           <Matter />
           <p>
             {state.message ??
@@ -531,7 +530,7 @@ export function CompletionView({
     case "blocked":
       body = (
         <div className="completion-centered">
-          <StepHeading step={5}>Регистрация не завершена</StepHeading>
+          <StepHeading step={4}>Регистрация не завершена</StepHeading>
           <p role="alert">{blockedText[state.reason]}</p>
         </div>
       );
@@ -564,25 +563,37 @@ export function CompletionView({
     case "preparing":
       body = (
         <div className="completion-preparation">
-          <div role="status" aria-busy={!state.failed}>
-            <PreparationRing ready={false} />
-            <h1 className="reg-sr-only">Подготовка приложения</h1>
-            <PreparationList state={state} />
+          <div
+            role="status"
+            aria-busy={!state.failed && !("rows" in state && state.canComplete)}
+          >
+            <PreparationPanel state={state} />
           </div>
+          {"rows" in state && state.offline && (
+            <p role="status">Восстанавливаем соединение…</p>
+          )}
           {state.failed && (
-            <p className="reg-error" role="alert">
+            <div className="reg-error" role="alert">
               Не удалось завершить подготовку приложения.
-            </p>
+              {"rows" in state && onPrevious && (
+                <TextAction onClick={onRetryPreparation}>
+                  Повторить проверку
+                </TextAction>
+              )}
+            </div>
           )}
         </div>
       );
-      if ("rows" in state) {
+      if ("rows" in state && onPrevious) {
+        const ready =
+          state.canComplete === true && !state.failed && !state.offline;
         footer = (
           <PrimaryAction
-            onClick={state.canComplete ? onContinue : onRetryPreparation}
-            busy={state.refreshing}
+            back={!ready}
+            onClick={ready ? onContinue : onPrevious}
+            busy={ready && state.refreshing}
           >
-            {state.canComplete ? "Завершить регистрацию" : "Проверить статус"}
+            {ready ? "Войти в приложение" : "Назад"}
           </PrimaryAction>
         );
       } else if (state.failed) {
@@ -591,18 +602,30 @@ export function CompletionView({
             Повторить подготовку
           </PrimaryAction>
         );
+      } else if ("rows" in state) {
+        footer = (
+          <PrimaryAction
+            onClick={onContinue}
+            disabled={!state.canComplete}
+            busy={state.refreshing}
+          >
+            Войти в приложение
+          </PrimaryAction>
+        );
       }
       break;
     case "ready":
       body = (
         <div className="completion-centered" role="status">
-          <PreparationRing ready />
+          <div className="completion-cloud">
+            <LivingMatter percent={100} />
+          </div>
           <h1>Всё готово</h1>
           <p>Регистрация завершена. Добро пожаловать в StudGroup.</p>
         </div>
       );
       footer = (
-        <PrimaryAction onClick={onEnterApp}>Открыть приложение</PrimaryAction>
+        <PrimaryAction onClick={onEnterApp}>Войти в приложение</PrimaryAction>
       );
       break;
   }

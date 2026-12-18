@@ -110,7 +110,7 @@ test("first participant, explicit confirmation and final check", async ({
     .click();
   await logo.assertUnchanged();
   await capture(page, info.outputPath("09-ready.png"));
-  await action(page, "Открыть приложение").click();
+  await action(page, "Войти в приложение").click();
   await expect(
     page.getByText(
       "Демонстрация завершена. Рабочее приложение не открывается.",

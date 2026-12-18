@@ -22,6 +22,9 @@ class RegistrationCode(StrEnum):
     GROUP_CODE_INVALID = "academic_group_code_invalid"
     STEP_CONFLICT = "registration_step_conflict"
     GROUP_UNAVAILABLE = "academic_group_unavailable"
+    LK_REJECTED = "university_login_rejected"
+    LK_ACTION = "university_action_required"
+    LK_UNAVAILABLE = "university_login_unavailable"
     LK_CONSENT = "university_consent_required"
     LK_REVISION = "university_account_revision_conflict"
     LK_OPERATION = "operation_id_conflict"
@@ -36,6 +39,7 @@ class RegistrationError(Exception):
 
 
 TEST_CONSENT_VERSION = "identity-profile-test-v1"
+PILOT_CONSENT_VERSION = "identity-profile-pilot-v1"
 PROOF_MAX_AGE_SECONDS = 300
 PROOF_FUTURE_TOLERANCE_SECONDS = 30
 SESSION_LIFETIME_SECONDS = 86400
@@ -68,7 +72,7 @@ class AcademicGroup:
 
 @dataclass(frozen=True)
 class AcademicGroupSelection:
-    """Persisted selection, not membership or permission. Version 1 is immutable."""
+    """Persisted selection, not membership or permission. Corrections advance its revision."""
 
     group: AcademicGroup
     version: int

@@ -61,7 +61,7 @@ function decodeDocuments(value: unknown): ConsentDocuments {
       !digestPattern.test(document_sha256) ||
       typeof text !== "string" ||
       !text.trim() ||
-      synthetic !== true
+      synthetic !== (import.meta.env.MODE !== "production")
     ) {
       throw new Error("Invalid consent document");
     }
@@ -271,6 +271,14 @@ export function createUniversityAccountApi(
       decode: decodeAccount,
     });
 
+  const readDocuments = (request: AcademicRequest) =>
+    client.request({
+      path: documentsRoute,
+      headers: headers(request),
+      signal: request.signal,
+      decode: decodeDocuments,
+    });
+
   function checkOperation(
     request: AcademicRequest,
     operation: AccountOperation,
@@ -330,14 +338,16 @@ export function createUniversityAccountApi(
       });
     },
     documents(request: AcademicRequest) {
-      return current(request, () =>
-        client.request({
-          path: documentsRoute,
-          headers: headers(request),
-          signal: request.signal,
-          decode: decodeDocuments,
-        }),
-      );
+      return current(request, () => readDocuments(request));
+    },
+    form(request: AcademicRequest) {
+      return current(request, async () => {
+        const [account, documents] = await Promise.all([
+          readAccount(request),
+          readDocuments(request),
+        ]);
+        return { account, documents };
+      });
     },
     state(request: AcademicRequest) {
       return current(request, () => readAccount(request));
@@ -383,10 +393,14 @@ export function createUniversityAccountApi(
         return checkRevision(result, operation);
       });
     },
-    recover(request: AcademicRequest, operation: AccountOperation) {
+    recover(
+      request: AcademicRequest,
+      operation: AccountOperation,
+      receipt?: UniversityAccount,
+    ) {
       return current(request, async (assertCurrent) => {
         checkOperation(request, operation, operation.action);
-        const account = await readAccount(request);
+        const account = receipt ?? (await readAccount(request));
         assertCurrent();
         const restored = await registration.state(
           request.state.registration_session_id,

@@ -239,3 +239,86 @@ describe("academic view issues", () => {
     expect(accountIssue(new ApiFailure("aborted"), true)).toBeUndefined();
   });
 });
+
+describe("confirmed-state fast path", () => {
+  function fastSetup() {
+    const fetcher = vi.fn<typeof fetch>();
+    const client = createApiClient(
+      new URL("https://example.test/api/"),
+      fetcher,
+      () => true,
+    );
+    return {
+      fetcher,
+      api: createAcademicIntegration(client, () => operationId, true),
+    };
+  }
+
+  it("warms the catalog at launch and reuses it after a confirmed name write", async () => {
+    const { api, fetcher } = fastSetup();
+    const first = scope("display_name");
+    fetcher.mockResolvedValueOnce(response(catalog));
+    await api.loadGroup(first, true);
+    api.invalidate();
+    const next = {
+      ...first,
+      state: {
+        ...first.state,
+        display_name: "Synthetic",
+        next_step: "academic_group" as const,
+      },
+    };
+    expect(await api.loadGroup(next)).toEqual({
+      registration: next.state,
+      catalog,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const other = {
+      ...next,
+      state: {
+        ...next.state,
+        registration_session_id: "00000000-0000-4000-8000-000000000005",
+      },
+    };
+    fetcher.mockResolvedValueOnce(response(catalog));
+    await api.loadGroup(other);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads both authorized LK form resources concurrently without another state read", async () => {
+    const { api, fetcher } = fastSetup();
+    const request = scope("university_account");
+    let finish!: (value: Response) => void;
+    fetcher.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    fetcher.mockResolvedValueOnce(response(docs));
+    const pending = api.loadAccount(request);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    finish(response(empty));
+    await expect(pending).resolves.toEqual({
+      registration: request.state,
+      account: empty,
+      documents: docs,
+    });
+  });
+
+  it("uses the successful LK mutation receipt and reads canonical progress once", async () => {
+    const { api, fetcher } = fastSetup();
+    const request = scope("university_account");
+    const later = scope("bot_connection").state;
+    fetcher
+      .mockResolvedValueOnce(response(saved))
+      .mockResolvedValueOnce(response(later));
+    const result = await api.saveAccount(
+      request,
+      api.beginAccount(request, "save", empty),
+      input(),
+    );
+    expect(result.registration).toEqual(later);
+    expect(result.account).toEqual(saved);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});

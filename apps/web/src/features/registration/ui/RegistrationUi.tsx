@@ -1,9 +1,12 @@
 import {
   createContext,
   useContext,
+  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 import symbol from "./assets/studgroup-symbol.png";
@@ -28,9 +31,56 @@ export type {
   MotionPhase,
 } from "./motion";
 
-export function StudGroupLogo() {
+// Wait for the actual rendered bitmaps, not just independent prefetches.
+function decoded(image: HTMLImageElement): Promise<void> {
+  const loaded = image.complete
+    ? Promise.resolve()
+    : new Promise<void>((resolve, reject) => {
+        image.addEventListener("load", () => resolve(), { once: true });
+        image.addEventListener("error", () => reject(new Error("Logo")), {
+          once: true,
+        });
+      });
+  return loaded.then(async () => {
+    if (!image.naturalWidth) throw new Error("Logo");
+    if (typeof image.decode === "function") await image.decode();
+  });
+}
+
+export function StudGroupLogo({ onReady }: { onReady: () => void }) {
+  const mark = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "fallback">(
+    "loading",
+  );
+  useLayoutEffect(() => {
+    const node = mark.current;
+    if (!node) return;
+    let active = true;
+    const finish = (result: "ready" | "fallback") => {
+      if (!active) return;
+      active = false;
+      window.clearTimeout(timer);
+      setStatus(result);
+      onReady();
+    };
+    const timer = window.setTimeout(() => finish("fallback"), 4000);
+    void Promise.all(Array.from(node.querySelectorAll("img"), decoded)).then(
+      () => finish("ready"),
+      () => finish("fallback"),
+    );
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [onReady]);
   return (
-    <div className="reg-logo" role="img" aria-label="StudGroup">
+    <div
+      ref={mark}
+      className="reg-logo"
+      role="img"
+      aria-label="StudGroup"
+      data-logo-state={status}
+    >
       <div className="reg-symbol-wrap">
         <img
           className="reg-symbol-halo"
@@ -43,6 +93,9 @@ export function StudGroupLogo() {
       <div className="reg-word-window">
         <img className="reg-word" src={wordmark} alt="" draggable={false} />
       </div>
+      {status === "fallback" && (
+        <span className="reg-logo-text">StudGroup</span>
+      )}
     </div>
   );
 }
@@ -50,13 +103,14 @@ export function StudGroupLogo() {
 type StageProps = Pick<
   RegistrationFrameProps,
   "stepKey" | "direction" | "phase" | "interrupted"
-> & { playing: boolean };
+> & { playing: boolean; revealing: boolean };
 const FrameContext = createContext<StageProps | null>(null);
 
 function RegistrationStage({
   children,
   footer,
   playing,
+  revealing,
   stepKey,
   direction,
   phase,
@@ -109,14 +163,16 @@ function RegistrationStage({
           stepKey={stepKey}
           direction={direction}
           phase={phase}
-          interrupted={interrupted || playing}
+          interrupted={interrupted || !revealing}
         >
           {children}
         </RegistrationStepTransition>
       </main>
       {footer && (
         <footer
+          key={stepKey}
           className="reg-footer"
+          data-motion={interrupted || !revealing ? "idle" : phase}
           inert={playing}
           aria-hidden={playing || undefined}
         >
@@ -148,29 +204,63 @@ function RegistrationShell({
   children,
   footer,
   intro = false,
+  introReady = true,
   stepKey,
   direction,
   phase,
   interrupted = false,
   composed = false,
 }: RegistrationFrameProps) {
-  const motion = useRegistrationIntro(intro, interrupted);
+  const [logoReady, setLogoReady] = useState(false);
+  const markReady = useCallback(() => setLogoReady(true), []);
+  const screenRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const screen = screenRef.current;
+    const header = headerRef.current;
+    if (!screen || !header) return;
+    const measure = () => {
+      // Only a pixel offset is animated. No nested viewport calc inside
+      // transform: older Telegram WebViews may reject the entire transform.
+      const offset = header.offsetTop + 22 - screen.clientHeight / 2;
+      screen.style.setProperty("--reg-dock-offset", offset + "px");
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(screen);
+    observer.observe(header);
+    window.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("resize", measure);
+    };
+  }, []);
+  const motion = useRegistrationIntro(
+    intro,
+    interrupted,
+    logoReady,
+    introReady,
+  );
   const stage = {
     playing: motion.phase !== "ready",
+    revealing: motion.phase === "dock" || motion.phase === "ready",
     stepKey,
     direction,
-    phase: phase ?? (intro ? "idle" : "enter"),
+    phase: phase ?? "enter",
     interrupted: motion.interrupted || interrupted,
   };
   return (
     <div
+      ref={screenRef}
       className="reg-screen"
       data-intro-phase={motion.phase}
       data-motion-interrupted={stage.interrupted || undefined}
       style={motionStyle}
     >
-      <header className="reg-header">
-        <StudGroupLogo />
+      <header ref={headerRef} className="reg-header">
+        <StudGroupLogo onReady={markReady} />
       </header>
       {composed ? (
         <FrameContext.Provider value={stage}>{children}</FrameContext.Provider>
@@ -283,12 +373,14 @@ export function NameField(
 
 export function PrimaryAction({
   children,
+  back = false,
   form,
   disabled,
   busy,
   onClick,
 }: {
   children: ReactNode;
+  back?: boolean;
   form?: string;
   disabled?: boolean;
   busy?: boolean;
@@ -305,9 +397,37 @@ export function PrimaryAction({
     >
       <span>{children}</span>
       <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M3 12h17m-7-7 7 7-7 7" />
+        <path d={back ? "M21 12H4m7-7-7 7 7 7" : "M3 12h17m-7-7 7 7-7 7"} />
       </svg>
     </button>
+  );
+}
+
+export function ActionRow({
+  children,
+  onPrevious,
+  disabled,
+}: {
+  children: ReactNode;
+  onPrevious?: () => void;
+  disabled?: boolean;
+}) {
+  if (!onPrevious) return <>{children}</>;
+  return (
+    <div className="reg-action-row">
+      <button
+        type="button"
+        className="reg-back"
+        aria-label="Назад"
+        disabled={disabled}
+        onClick={onPrevious}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 12H4m7-7-7 7 7 7" />
+        </svg>
+      </button>
+      {children}
+    </div>
   );
 }
 

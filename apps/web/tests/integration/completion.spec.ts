@@ -16,7 +16,9 @@ async function scenario(page: Page, name: string) {
 async function capture(page: Page, info: TestInfo, file: string) {
   // For review evidence only: let the entry animation settle before capturing.
   await page.locator(".reg-content").evaluate(async (element) => {
-    const animations = element.getAnimations({ subtree: true });
+    const animations = element
+      .getAnimations({ subtree: true })
+      .filter((a) => a.effect?.getTiming().iterations !== Infinity);
     await Promise.all(animations.map((animation) => animation.finished));
   });
   await page.screenshot({ path: info.outputPath(file) });
@@ -30,7 +32,7 @@ test("Registration UI completion install", async ({ page }, info) => {
   const fixture = page.getByTestId("completion-fixture");
   await expect(fixture).toHaveAttribute("data-action", "telegram");
   await page.getByRole("button", { name: /Я уже добавил/ }).click();
-  await expect(page.getByRole("heading", { name: "Шаг 5" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
   await expect(page.locator("canvas")).toBeVisible();
   await expect(page.getByText("Бот добавлен")).toHaveCount(0);
   await capture(page, info, "02-checking.png");
@@ -84,8 +86,9 @@ test("Registration UI completion errors", async ({ page }, info) => {
     await expect(page.getByText("Проверка…")).toBeVisible();
   }
   await scenario(page, "opening");
-  const opening = page.getByRole("button", { name: /Открываем/ });
+  const opening = page.getByRole("button", { name: "Открыть Telegram" });
   await expect(opening).toBeDisabled();
+  await expect(page.locator(".completion-preparation")).toHaveCount(0);
   await scenario(page, "open-error");
   await expect(page.getByRole("alert")).toBeVisible();
   await scenario(page, "prep-error");
@@ -99,12 +102,13 @@ test("Registration UI completion errors", async ({ page }, info) => {
 test("Registration UI completion readiness", async ({ page }) => {
   await page.goto(route + "all-tasks");
   await expect(page.getByText("Загрузка расписания")).toBeVisible();
-  const enter = page.getByRole("button", { name: "Открыть приложение" });
+  const enter = page.getByRole("button", { name: "Войти в приложение" });
   await expect(enter).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
   await scenario(page, "ready");
   await expect(page.getByText("Всё готово")).toBeVisible();
-  await expect(page.getByText(/\d+%/)).toHaveCount(0);
+  await expect(page.locator("canvas")).toHaveAttribute("data-percent", "100");
+  await expect(page.locator(".completion-ring")).toHaveCount(0);
   await enter.click();
   await expect(page.getByTestId("completion-fixture")).toHaveAttribute(
     "data-action",
@@ -137,7 +141,7 @@ test("Registration UI completion chat choice", async ({ page }, info) => {
   const cancel = page.getByRole("button", { name: "Отменить выбор" });
   const title = page.getByText("Бизнес-информатика • Учебная группа");
   await expect(title).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Шаг 5" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
   await confirm.click();
   await expect(fixture).toHaveAttribute("data-action", "confirm-chat");
   await expect(cancel).toBeDisabled();

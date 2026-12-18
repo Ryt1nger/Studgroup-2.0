@@ -353,3 +353,22 @@ def test_https_transport_fixed_host_and_bounded_response(monkeypatch, http_statu
     assert calls == ["request", "closed"]
     error(ConnectionCode.DEPENDENCY, lambda: transport.post(TOKEN, "setWebhook", {}, 1))
     assert calls == ["request", "closed"]
+
+
+def test_startup_identity_has_separate_bounded_timeout_and_still_verifies():
+    class StartupTransport(FakeTransport):
+        def post(self, token, method, fields, timeout):
+            assert token == TOKEN
+            if method == "getMe":
+                assert timeout == 8.0
+                return {"ok": True, "result": self.me}
+            return super().post(token, method, fields, timeout)
+
+    fake = StartupTransport()
+    api = TelegramBotAPI(configuration(), fake)
+    api.verify_identity(startup=True)
+    fake.members[CHAT, BOT_ID] = member(BOT_ID, "administrator")
+    assert api.bot(CHAT).bot_ready
+    fake.me["username"] = "OtherBot"
+    error(ConnectionCode.DEPENDENCY, lambda: api.verify_identity(startup=True))
+    error(ConnectionCode.DEPENDENCY, lambda: api.bot(CHAT))
