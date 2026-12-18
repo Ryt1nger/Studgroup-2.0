@@ -338,7 +338,7 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
   await expect(page.getByText("Синхронизация данных")).toBeVisible();
   await expect(page.getByText("Подготовка главного экрана")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Перейти в приложение" }),
+    page.getByRole("button", { name: "Войти в приложение" }),
   ).toBeDisabled();
   expect(
     await logo?.evaluate(
@@ -388,11 +388,11 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
     reopened.getByLabel("Пароль ЛК/СДО", { exact: true }),
   ).toHaveCount(0);
   await expect(
-    reopened.getByRole("button", { name: "Перейти в приложение" }),
+    reopened.getByRole("button", { name: "Войти в приложение" }),
   ).toBeDisabled();
   // This account is still pending trusted synthetic source results. No admission.
   await expect(
-    reopened.getByRole("button", { name: "Перейти в приложение" }),
+    reopened.getByRole("button", { name: "Войти в приложение" }),
   ).toBeDisabled();
   await logo?.dispose();
 });
@@ -486,7 +486,7 @@ test("native final: first and later student complete through real gateway and re
     await expect(page.getByText("Бот добавлен", { exact: true })).toBeVisible();
     await sameA();
     await button(page, "Продолжить").click();
-    await expect(button(page, "Перейти в приложение")).toBeVisible({
+    await expect(button(page, "Войти в приложение")).toBeVisible({
       timeout: 30000,
     });
     await page.screenshot({ path: info.outputPath("first-preparation.png") });
@@ -496,7 +496,7 @@ test("native final: first and later student complete through real gateway and re
         new URL(response.url()).pathname === "/api/registration/complete" &&
         response.request().method() === "POST",
     );
-    await button(page, "Перейти в приложение").click();
+    await button(page, "Войти в приложение").click();
     const response = await completion;
     expect(response.status()).toBe(200);
     expect(await response.json()).toMatchObject({
@@ -517,7 +517,7 @@ test("native final: first and later student complete through real gateway and re
       other.getByText("Членство подтверждено", { exact: true }),
     ).toBeVisible();
     await button(other, "Продолжить").click();
-    await expect(button(other, "Перейти в приложение")).toBeVisible({
+    await expect(button(other, "Войти в приложение")).toBeVisible({
       timeout: 30000,
     });
     await other.screenshot({ path: info.outputPath("later-preparation.png") });
@@ -526,7 +526,7 @@ test("native final: first and later student complete through real gateway and re
         new URL(response.url()).pathname === "/api/registration/complete" &&
         response.request().method() === "POST",
     );
-    await button(other, "Перейти в приложение").click();
+    await button(other, "Войти в приложение").click();
     const secondResponse = await secondComplete;
     expect(secondResponse.status()).toBe(200);
     expect(await secondResponse.json()).toMatchObject({

@@ -23,6 +23,7 @@ from studgroup_api.domain.registration import (
     RegistrationStep,
     normalize_display_name,
 )
+from studgroup_api.domain.registration_store import SelectionRebind
 from studgroup_api.domain.university_account import (
     AccountError,
     AccountState,
@@ -284,13 +285,9 @@ class YdbRepository:
 
     def replace_group_selection(
         self, auth: AuthSession, expected: AcademicGroupSelection, group: AcademicGroup, now: datetime,
+        rebind: SelectionRebind | None = None,
     ) -> AcademicGroupSelection:
-        """Correct a client selection before bot connection starts. One native commit.
-
-        LK ciphertext is bound to the old group and selection revision. Revoke
-        it using the ordinary consent/credential mutation, retain the audit,
-        and require fresh credentials for the new selection.
-        """
+        """Move the private collection context without transferring group authorization."""
         uid = auth.user_id
         _, progress = self.identity(uid)
         selected = self._selection(uid)
@@ -298,7 +295,6 @@ class YdbRepository:
                 or progress["next_step"] not in {RegistrationStep.UNIVERSITY_ACCOUNT, RegistrationStep.BOT_CONNECTION}
                 or group.institution_id != expected.group.institution_id
                 or self.one("registration_completions", str(uid)) is not None
-                or self.one("telegram_onboarding", str(uid)) is not None
                 or self.select("telegram_connection_attempts", {"user_id": str(uid)})
                 or self.select("telegram_group_memberships", {"user_id": str(uid)})):
             raise RegistrationError(RegistrationCode.STEP_CONFLICT)
@@ -307,43 +303,55 @@ class YdbRepository:
         if not valid_institution_id(group.institution_id) or normalize_group_code(group.group_code) != group.group_code:
             raise broken()
         account = self.university_account_state(uid, expected.group.institution_id)
-        if account.saved:
-            from studgroup_api.application.university_account import Mutation
-
-            context = AuthorizedContext(uid, expected.group.institution_id, auth.id,
-                                        expected.group.id, expected.version)
-            operation_id = uuid4()
-            revision = next_revision(account.revision)
-            events = []
-            for slot in (account.storage, account.access):
-                original = slot.acceptance
-                if original is None:
+        version = next_revision(expected.version)
+        step = RegistrationStep.UNIVERSITY_ACCOUNT
+        if account.saved != (rebind is not None):
+            raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+        if rebind is not None:
+            owner = AuthorizedContext(uid, expected.group.institution_id, auth.id,
+                                      expected.group.id, expected.version)
+            if (owner != rebind.context or account.revision != rebind.revision
+                    or self.university_account_envelope(owner, account.revision) != rebind.original):
+                raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+            secret = rebind.replacement
+            decl, params = self.parameters("university_account_secrets", {
+                "user_id": str(uid), "nonce": secret.nonce, "ciphertext": secret.ciphertext,
+                "kek_id": secret.wrapped_key.key_id, "kek_version": secret.wrapped_key.key_version,
+                "wrapped_nonce": secret.wrapped_key.nonce, "wrapped_dek": secret.wrapped_key.ciphertext,
+                "updated_at": now,
+            })
+            self.rows(decl + """
+                UPDATE university_account_secrets SET nonce=$nonce, ciphertext=$ciphertext,
+                kek_id=$kek_id, kek_version=$kek_version, wrapped_nonce=$wrapped_nonce,
+                wrapped_dek=$wrapped_dek, updated_at=$updated_at WHERE user_id=$user_id;
+            """, params)
+            # Preserve lease, retry budget and personal data. Group-specific
+            # enrollment proof and Telegram observations never cross selections.
+            job = self.one("personal_bootstrap_jobs", str(uid))
+            if job is not None:
+                if (job["account_revision"] != account.revision or job["group_id"] != str(expected.group.id)
+                        or job["selection_version"] != expected.version or job["institution_id"] != group.institution_id):
                     raise broken()
-                events.append(ConsentEvent(
-                    uuid4(), uid, context.institution_id, auth.id,
-                    original.purpose, original.version, original.document_sha256,
-                    "withdrawn", now, operation_id, original.event_id, synthetic=False,
-                ))
-            withdrawn = ConsentSlot(ConsentStatus.WITHDRAWN)
-            self.apply_university_account(context, Mutation(
-                AccountState(revision, False, None, withdrawn, withdrawn),
-                Operation(operation_id, "delete", account.revision, revision),
-                tuple(events), None, "university_account",
-            ))
-        from studgroup_api.storage.bootstrap_ydb import replace_job
-
-        replace_job(self, None, uid, now)
-        for table in ("client_enrollment", "telegram_synthetic_prerequisites", "registration_academic_groups"):
+                decl, params = self.parameters("personal_bootstrap_jobs", {
+                    "user_id": str(uid), "group_id": str(group.id), "selection_version": version,
+                    "enrollment_revision": "",
+                })
+                self.rows(decl + """
+                    UPDATE personal_bootstrap_jobs SET group_id=$group_id, selection_version=$selection_version,
+                    enrollment_revision=$enrollment_revision WHERE user_id=$user_id;
+                """, params)
+            step = RegistrationStep.BOT_CONNECTION
+        for table in ("telegram_onboarding", "client_enrollment", "telegram_synthetic_prerequisites",
+                      "registration_academic_groups"):
             decl, params = self.parameters(table, {"user_id": str(uid)})
             self.rows(f"{decl} DELETE FROM {table} WHERE user_id = $user_id;", params)
-        version = next_revision(expected.version)
         self.insert("registration_academic_groups", {
             "user_id": str(uid), "academic_group_id": str(group.id),
             "institution_id": group.institution_id, "normalized_group_code": group.group_code,
             "selection_version": version, "selected_at": now,
         })
         self.update("registration_sessions", {
-            "user_id": str(uid), "next_step": RegistrationStep.UNIVERSITY_ACCOUNT.value,
+            "user_id": str(uid), "next_step": step.value,
             "updated_at": now,
         })
         return AcademicGroupSelection(group, version, now)

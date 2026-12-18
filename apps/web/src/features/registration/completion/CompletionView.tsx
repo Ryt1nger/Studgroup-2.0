@@ -573,28 +573,34 @@ export function CompletionView({
             <p role="status">Восстанавливаем соединение…</p>
           )}
           {state.failed && (
-            <p className="reg-error" role="alert">
+            <div className="reg-error" role="alert">
               Не удалось завершить подготовку приложения.
-            </p>
+              {"rows" in state && onPrevious && (
+                <TextAction onClick={onRetryPreparation}>
+                  Повторить проверку
+                </TextAction>
+              )}
+            </div>
           )}
         </div>
       );
-      if (state.failed) {
+      if ("rows" in state && onPrevious) {
+        const ready =
+          state.canComplete === true && !state.failed && !state.offline;
+        footer = (
+          <PrimaryAction
+            back={!ready}
+            onClick={ready ? onContinue : onPrevious}
+            busy={ready && state.refreshing}
+          >
+            {ready ? "Войти в приложение" : "Назад"}
+          </PrimaryAction>
+        );
+      } else if (state.failed) {
         footer = (
           <PrimaryAction onClick={onRetryPreparation}>
             Повторить подготовку
           </PrimaryAction>
-        );
-      } else if (
-        "rows" in state &&
-        state.telegram === "running" &&
-        onPrevious &&
-        !previousDisabled
-      ) {
-        footer = (
-          <TextAction onClick={onPrevious}>
-            Вернуться к подключению бота
-          </TextAction>
         );
       } else if ("rows" in state) {
         footer = (
@@ -603,7 +609,7 @@ export function CompletionView({
             disabled={!state.canComplete}
             busy={state.refreshing}
           >
-            Перейти в приложение
+            Войти в приложение
           </PrimaryAction>
         );
       }
@@ -619,7 +625,7 @@ export function CompletionView({
         </div>
       );
       footer = (
-        <PrimaryAction onClick={onEnterApp}>Перейти в приложение</PrimaryAction>
+        <PrimaryAction onClick={onEnterApp}>Войти в приложение</PrimaryAction>
       );
       break;
   }

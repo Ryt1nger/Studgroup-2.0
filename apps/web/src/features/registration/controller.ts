@@ -96,6 +96,7 @@ export function createRegistrationController(
   let writingName: string | undefined;
   let pendingIntent: "open" | "check" | undefined;
   let checkingBot = false;
+  let reviewingConnection = false;
   let opening = 0;
   type Issued = Awaited<
     ReturnType<ReturnType<typeof createCompletionApi>["issue"]>
@@ -186,6 +187,7 @@ export function createRegistrationController(
     writingName = undefined;
     accountDocs = undefined;
     savedInput = undefined;
+    reviewingConnection = false;
     confirmed = undefined;
     draft = undefined;
     groupDraft = "";
@@ -562,11 +564,10 @@ export function createRegistrationController(
             view.state.kind === "install" &&
             view.state.opening);
         forgetLaunch();
-        if (openingChooser) {
+        if (openingChooser || reviewingConnection) {
           publishCompletion({ kind: "membership" });
           return;
         }
-        savedInput = undefined;
         checkedChat = true;
       } catch (error) {
         if (!current(request)) return;
@@ -720,15 +721,21 @@ export function createRegistrationController(
         view.kind === "completion" &&
         view.state.kind === "preparing" &&
         "rows" in view.state &&
-        view.state.telegram === "running"
+        !view.state.canComplete
       ) {
+        // Detach the presentation from the pending check. Only a new save
+        // changes a server job. Leaving this screen never cancels collection.
+        const membership =
+          view.state.telegram === "done" || connection?.mode === "verify";
+        reviewingConnection = true;
         pendingIntent = undefined;
         checkingBot = false;
-        if (!writing && active) {
-          active.abort();
-          active = undefined;
-        }
-        emit({ kind: "completion", state: { kind: "install" } });
+        if (!writing) active = undefined;
+        preparation = undefined;
+        emit({
+          kind: "completion",
+          state: membership ? { kind: "membership" } : { kind: "install" },
+        });
         return;
       }
       if (view.kind === "group" && !view.submitting) {
@@ -797,8 +804,10 @@ export function createRegistrationController(
     async continueAccount() {
       if (stopped || active || view.kind !== "account" || !confirmed) return;
       review = undefined;
-      if (clientLaunch)
+      if (clientLaunch) {
+        reviewingConnection = true;
         emit({ kind: "completion", state: { kind: "install" } });
+      }
       await controller.resume();
     },
     async authenticate(proof: string) {
@@ -1067,6 +1076,8 @@ export function createRegistrationController(
           kind: "account",
           registration: prior,
           contextKey: ++formKey,
+          account: accountSnapshot,
+          documents: accountDocs,
           pendingPrevious: true,
           draftEntry: true,
           submitting: false,
@@ -1089,9 +1100,7 @@ export function createRegistrationController(
         ) {
           if (correcting) {
             forgetLaunch();
-            savedInput = undefined;
-            accountSnapshot = undefined;
-            accountDocs = undefined;
+            reviewingConnection = false;
           }
           adopt(result);
           active = undefined;
@@ -1099,11 +1108,9 @@ export function createRegistrationController(
         }
         if (correcting) {
           forgetLaunch();
-          savedInput = undefined;
-          accountDocs = undefined;
+          reviewingConnection = false;
           review =
             result.next_step === "bot_connection" ? "account" : undefined;
-          accountSnapshot = undefined;
         }
         await render(result, request);
       } catch (error) {
@@ -1126,6 +1133,7 @@ export function createRegistrationController(
       pendingWrite = request;
       if (clientLaunch) {
         writingName = undefined;
+        reviewingConnection = false;
         forgetLaunch();
         review = undefined;
         savedInput = { login: input.login, password: input.password };
@@ -1206,7 +1214,10 @@ export function createRegistrationController(
       const snapshot = connection;
       // Opening the chooser and confirming installation are separate gestures.
       // A late link must never open over a check or change its result.
-      if (clientLaunch && intent === "check") opening++;
+      if (clientLaunch && (intent === "check" || intent === "confirm")) {
+        opening++;
+        reviewingConnection = false;
+      }
       if (
         clientLaunch &&
         (intent === "open" || intent === "check") &&
@@ -1267,6 +1278,10 @@ export function createRegistrationController(
       }
       // A retry after a failed read always starts from canonical state.
       if (intent === "refresh" || !snapshot) {
+        if (clientLaunch && intent === "check") {
+          checkingBot = true;
+          emit({ kind: "completion", state: preparingBot() });
+        }
         if (clientLaunch && intent === "open") {
           pendingIntent = "open";
           emit({
