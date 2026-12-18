@@ -185,7 +185,9 @@ test("real backend: draft survives foreground verification without submission", 
     (response) =>
       new URL(response.url()).pathname === "/api/registration/state",
   );
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
   expect((await revalidated).status()).toBe(200);
   await expect(field).toHaveValue("  Черновик  ");
 });
