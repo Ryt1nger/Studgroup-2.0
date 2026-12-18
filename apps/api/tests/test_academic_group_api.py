@@ -385,7 +385,7 @@ async def test_client_can_correct_group_before_connecting_bot(app, monkeypatch):
     assert service.state(token, ctx) == updated
 
 
-async def test_client_edit_preserves_private_scan_and_fences_old_membership(app, monkeypatch):
+async def test_client_edit_preserves_private_scan_and_fences_old_membership(app, monkeypatch, request):
     from test_registration_api import TEST_LK_KEYRING
 
     from studgroup_api.adapters.university_account_crypto import ClientKeyProvider, EnvelopeCipher
@@ -420,6 +420,14 @@ async def test_client_edit_preserves_private_scan_and_fences_old_membership(app,
     consents = tuple(ConsentInput(d.purpose, d.version, d.digest, True) for d in lk.documents(proof))
     credentials = Credentials("test-only", "only-for-local-tests")
     lk.save(proof, credentials, consents, 0, uuid4())
+
+    # Other tests use a shared disposable queue with the synthetic consent policy.
+    # Never leave this client-mode job for their competing workers to claim.
+    def remove_client_job(repo):
+        decl, params = repo.parameters("personal_bootstrap_jobs", {"user_id": str(uid)})
+        repo.rows(decl + " DELETE FROM personal_bootstrap_jobs WHERE user_id=$user_id;", params)
+
+    request.addfinalizer(lambda: store.run_native(remove_client_job))
 
     def job():
         return store.run_native(lambda repo: repo.one("personal_bootstrap_jobs", str(uid)))
