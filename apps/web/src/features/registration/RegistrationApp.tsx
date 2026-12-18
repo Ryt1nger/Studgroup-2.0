@@ -212,6 +212,8 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           contextKey={view.contextKey}
           documents={view.documents}
           account={view.account}
+          loginDraft={controller.current?.loginDraft()}
+          onEditLogin={(value) => controller.current?.editLogin(value)}
           savedInput={controller.current?.savedFields()}
           pendingPrevious={view.pendingPrevious}
           draftEntry={view.draftEntry}

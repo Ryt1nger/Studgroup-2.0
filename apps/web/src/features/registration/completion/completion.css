@@ -108,7 +108,7 @@
 .completion-cloud {
   position: relative;
   inline-size: min(100%, 80vw, 360px);
-  margin: 0 auto clamp(16px, 4dvh, 38px);
+  margin: 0 auto clamp(16px, 4vh, 38px);
   container-type: inline-size;
 }
 .completion-cloud .living-matter {
@@ -118,19 +118,26 @@
   position: absolute;
   inset: 56% 0 auto;
   text-align: center;
-  font-size: clamp(11px, 4.35cqi, 16px);
+  /* Older Android WebViews discard the entire declaration containing cqi. */
+  font-size: 12px;
+  font-size: clamp(11px, 3.48vw, 15.66px);
   line-height: 1.25;
   font-weight: 450;
   letter-spacing: -0.025em;
   color: #464649;
   margin: 0;
 }
+@supports (font-size: 1cqi) {
+  .completion-cloud h1 {
+    font-size: clamp(11px, 4.35cqi, 16px);
+  }
+}
 .completion-tasks {
   margin: 0 auto;
   padding: 0;
   display: grid;
   inline-size: min(100%, 72vw, 324px);
-  gap: clamp(14px, 2.2dvh, 21px);
+  gap: clamp(14px, 2.2vh, 21px);
   list-style: none;
 }
 .completion-tasks li {
@@ -175,13 +182,18 @@
   color: var(--reg-ink);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .completion-task-running svg {
-    animation: preparation-wait 1.15s linear infinite;
+  .completion-task-running circle {
+    animation: preparation-wait 1280ms ease-in-out infinite;
+    animation-delay: var(--dot-delay);
   }
 }
 @keyframes preparation-wait {
-  to {
-    transform: rotate(360deg);
+  0%,
+  100% {
+    opacity: 1;
+  }
+  65% {
+    opacity: 0.14;
   }
 }
 @media (max-height: 510px) {
@@ -243,7 +255,7 @@
     font-size: 15px;
   }
   .completion-cloud {
-    inline-size: min(100%, 80vw, max(206px, 100dvh - 350px));
+    inline-size: min(100%, 80vw, max(206px, 100vh - 350px));
     margin-block-end: 14px;
   }
   .completion-tasks {
@@ -252,7 +264,7 @@
 }
 @media (max-width: 360px) {
   .completion-tasks {
-    inline-size: 100%;
+    inline-size: min(100%, max(248px, 72vw));
     gap: 12px;
   }
   .completion-tasks li {

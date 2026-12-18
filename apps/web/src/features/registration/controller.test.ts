@@ -1035,3 +1035,84 @@ it("queues opening while the account write settles without navigating to prepara
     c.dispose();
   }
 });
+
+it("opens a committed installation link before the registration refresh returns", async () => {
+  const { initial, api, academic, publish, transport } = setup();
+  const current = universityState(initial);
+  api.authenticate.mockResolvedValue(current);
+  api.state.mockResolvedValue(current);
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  const openLink = vi.fn();
+  const completion = await import("./completion/api");
+  const chat = completion.createCompletionApi(client, {
+    groupId: group.id,
+    sessionId: initial.registration_session_id,
+  });
+  const factory = vi
+    .spyOn(completion, "createCompletionApi")
+    .mockReturnValue(chat);
+  const expires = new Date(Date.now() + 60000).toISOString();
+  const url =
+    "https://t.me/StudyBot?startgroup=" + "x".repeat(43) + "&admin=manage_chat";
+  const issue = vi.spyOn(chat, "issue").mockResolvedValue({
+    connection: {
+      group_id: group.id,
+      mode: "install",
+      status: "awaiting_bot",
+      action: "await_bot",
+      candidate: null,
+      attempt_expires_at: expires,
+      verified_at: null,
+      registration_complete: false,
+      access_scope: "registration",
+    },
+    expires_at: expires,
+    launch_url: url,
+  });
+  const c = createRegistrationController(api, publish, {
+    client,
+    academic,
+    clientLaunch: true,
+    openLink,
+  });
+  try {
+    await c.authenticate("signed");
+    let finish!: () => void;
+    academic.saveAccount.mockImplementationOnce(
+      (_scope, _operation, _input, committed) => {
+        committed();
+        return new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              account: stored,
+              registration: { ...current, next_step: "bot_connection" },
+            });
+        });
+      },
+    );
+    const saving = c.saveAccount({
+      login: "synthetic",
+      password: "synthetic",
+      consents: [],
+    });
+    await Promise.resolve();
+    expect(issue).toHaveBeenCalledOnce();
+    void c.connectionIntent("open");
+    expect(openLink).toHaveBeenCalledExactlyOnceWith(url);
+    await c.back();
+    finish();
+    await saving;
+    expect(c.savedFields()?.login).toBe("synthetic");
+    c.editLogin("edited");
+    expect(c.loginDraft()).toBe("edited");
+    c.dispose();
+    expect(c.loginDraft()).toBeUndefined();
+  } finally {
+    c.dispose();
+    factory.mockRestore();
+  }
+});
