@@ -93,6 +93,7 @@ export function createRegistrationController(
   // Only for editing in this live controller, never serialized or returned by the API.
   let savedInput: Pick<AccountInput, "login" | "password"> | undefined;
   let pendingWrite: AbortController | undefined;
+  let writingName: string | undefined;
   let pendingIntent: "open" | "check" | undefined;
   let checkingBot = false;
   let opening = 0;
@@ -182,6 +183,7 @@ export function createRegistrationController(
   const clearPrivate = () => {
     forgetLaunch();
     pendingWrite = undefined;
+    writingName = undefined;
     accountDocs = undefined;
     savedInput = undefined;
     confirmed = undefined;
@@ -555,6 +557,7 @@ export function createRegistrationController(
           return;
         }
         forgetLaunch();
+        savedInput = undefined;
         checkedChat = true;
       } catch (error) {
         if (!current(request)) return;
@@ -804,30 +807,28 @@ export function createRegistrationController(
           request.signal,
         );
         if (!current(request)) return;
-        const restored = await api.state(
-          state.registration_session_id,
-          request.signal,
-        );
+        // Both requests share the verified session. A catalog outage must
+        // not block identity recovery or replace the name form with an error.
+        const catalog =
+          clientLaunch &&
+          !state.registration_complete &&
+          state.next_step !== "academic_group"
+            ? academic
+                .loadGroup({ state, signal: request.signal }, true)
+                .catch((error: unknown) => {
+                  if (sessionFailure(error)) throw error;
+                  return undefined;
+                })
+            : undefined;
+        const [restored, warmed] = await Promise.all([
+          api.state(state.registration_session_id, request.signal),
+          catalog,
+        ]);
         if (!current(request) || !check(restored, state)) return;
-        // A returning user gets home only after a fresh proof + live decision.
+        if (warmed && check(warmed.registration, restored))
+          formCatalog = warmed.catalog;
         entered =
           restored.registration_complete && restored.access_scope === "product";
-        if (clientLaunch && restored.next_step === "display_name") {
-          // Warm the next step while the launch logo is still on screen.
-          try {
-            const warmed = await academic.loadGroup(
-              { state: restored, signal: request.signal },
-              true,
-            );
-            if (!current(request) || !check(warmed.registration, restored))
-              return;
-            formCatalog = warmed.catalog;
-          } catch (error) {
-            if (!current(request)) return;
-            if (sessionFailure(error)) throw error;
-            // A catalog outage must not prevent entering the name.
-          }
-        }
         await render(restored, request);
       } catch (error) {
         if (!current(request)) return;
@@ -895,10 +896,34 @@ export function createRegistrationController(
         draft = name;
     },
     async save(name: string) {
-      if (stopped || active || !confirmed || view.kind !== "name") return;
+      if (stopped || !confirmed || view.kind !== "name") return;
+      if (active && pendingWrite === active) {
+        if (
+          clientLaunch &&
+          review === "name" &&
+          formCatalog &&
+          name === writingName
+        ) {
+          review = confirmed.academic_group ? "group" : undefined;
+          emit({
+            kind: "group",
+            registration: confirmed,
+            contextKey: ++formKey,
+            catalog: formCatalog,
+            initialGroup:
+              groupDraft || confirmed.academic_group?.group_code || "",
+            editingGroup: !!confirmed.academic_group,
+            pendingPrevious: true,
+            submitting: false,
+          });
+        }
+        return;
+      }
+      if (active && !clientLaunch) return;
       const prior = confirmed;
       const old = view;
       draft = name;
+      writingName = name;
       const request = start();
       pendingWrite = request;
       if (clientLaunch && review === "name" && prior.display_name === name) {
@@ -983,6 +1008,7 @@ export function createRegistrationController(
       const prior = confirmed;
       const old = view;
       groupDraft = input.group_code;
+      writingName = undefined;
       const request = start();
       pendingWrite = request;
       if (
@@ -1085,6 +1111,7 @@ export function createRegistrationController(
       const scope = { state: prior, signal: request.signal };
       pendingWrite = request;
       if (clientLaunch) {
+        writingName = undefined;
         forgetLaunch();
         review = undefined;
         savedInput = { login: input.login, password: input.password };
