@@ -147,6 +147,7 @@ function PreparationFixture() {
       onCancelChat={() => undefined}
       onRestartConnection={() => undefined}
       onRefreshConnection={() => void read()}
+      onPrevious={() => setView({ kind: "install" })}
       onContinue={() => void read(true)}
       onRetryPreparation={() => void read()}
       onEnterApp={() => undefined}

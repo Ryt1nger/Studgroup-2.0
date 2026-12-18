@@ -373,12 +373,14 @@ export function NameField(
 
 export function PrimaryAction({
   children,
+  back = false,
   form,
   disabled,
   busy,
   onClick,
 }: {
   children: ReactNode;
+  back?: boolean;
   form?: string;
   disabled?: boolean;
   busy?: boolean;
@@ -395,7 +397,7 @@ export function PrimaryAction({
     >
       <span>{children}</span>
       <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M3 12h17m-7-7 7 7-7 7" />
+        <path d={back ? "M21 12H4m7-7-7 7 7 7" : "M3 12h17m-7-7 7 7-7 7"} />
       </svg>
     </button>
   );

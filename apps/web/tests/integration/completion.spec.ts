@@ -102,7 +102,7 @@ test("Registration UI completion errors", async ({ page }, info) => {
 test("Registration UI completion readiness", async ({ page }) => {
   await page.goto(route + "all-tasks");
   await expect(page.getByText("Загрузка расписания")).toBeVisible();
-  const enter = page.getByRole("button", { name: "Перейти в приложение" });
+  const enter = page.getByRole("button", { name: "Войти в приложение" });
   await expect(enter).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
   await scenario(page, "ready");

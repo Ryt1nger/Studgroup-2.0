@@ -626,6 +626,22 @@ it("shows bot installation before waiting indefinitely for either source on clie
   expect(publish.mock.calls.every(([view]) => view.kind === "completion")).toBe(
     true,
   );
+  const before = transport.mock.calls.length;
+  await c.back();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "membership" },
+  });
+  expect(transport.mock.calls).toHaveLength(before);
+  await c.resumeFromHost();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "membership" },
+  });
+  await c.connectionIntent("check");
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "preparing", telegram: "done" },
+  });
+  expect(academic.saveGroup).not.toHaveBeenCalled();
+  expect(academic.saveAccount).not.toHaveBeenCalled();
   c.dispose();
 });
 
@@ -840,6 +856,25 @@ it("returns to the masked account draft and shows preparation before a delayed b
   expect(publish.mock.lastCall?.[0]).toMatchObject({
     state: { kind: "preparing", telegram: "running" },
   });
+  await c.back();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "install" },
+  });
+  await c.back();
+  expect(c.savedFields()?.login).toBe(input.login);
+  await c.back();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    kind: "group",
+    initialGroup: group.group_code,
+  });
+  await c.saveGroup({
+    institution_id: group.institution_id,
+    group_code: group.group_code,
+  });
+  expect(publish.mock.lastCall?.[0].kind).toBe("account");
+  expect(c.savedFields()?.password).toBe(input.password);
+  expect(academic.saveGroup).not.toHaveBeenCalled();
+  expect(academic.saveAccount).toHaveBeenCalledOnce();
   c.dispose();
   expect(c.savedFields()).toBeUndefined();
 });
