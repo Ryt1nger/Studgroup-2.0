@@ -107,7 +107,8 @@ test("Registration UI completion readiness", async ({ page }) => {
   await expect(page.getByText("Всё готово")).toHaveCount(0);
   await scenario(page, "ready");
   await expect(page.getByText("Всё готово")).toBeVisible();
-  await expect(page.getByText(/\d+%/)).toHaveCount(0);
+  await expect(page.locator("canvas")).toHaveAttribute("data-percent", "100");
+  await expect(page.locator(".completion-ring")).toHaveCount(0);
   await enter.click();
   await expect(page.getByTestId("completion-fixture")).toHaveAttribute(
     "data-action",

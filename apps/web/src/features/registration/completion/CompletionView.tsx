@@ -7,6 +7,7 @@ import {
   StepHeading,
   TextAction,
 } from "../ui/RegistrationUi";
+import { preparationPercent } from "./progress";
 import "./completion.css";
 
 // Presentation states only. The common registration controller owns transitions.
@@ -193,72 +194,70 @@ function Matter({ confirmed = false }: { confirmed?: boolean }) {
   );
 }
 
-function PreparationRing({ ready }: { ready: boolean }) {
-  return (
-    <div className="completion-ring" aria-hidden="true">
-      <svg viewBox="0 0 200 200">
-        {Array.from({ length: 68 }, (_, index) => (
-          <line
-            key={index}
-            x1="100"
-            y1="8"
-            x2="100"
-            y2="19"
-            transform={`rotate(${(index * 360) / 68} 100 100)`}
-            className={ready ? "completion-tick-done" : "completion-tick"}
-          />
-        ))}
-      </svg>
-      <div className="completion-ring-center">
-        {ready ? <Glyph kind="check" /> : <span>…</span>}
-        <small>{ready ? "Готово" : "Подготовка приложения"}</small>
-      </div>
-    </div>
-  );
-}
+type Preparing = Extract<CompletionState, { kind: "preparing" }>;
 
-function PreparationList({
-  state,
-}: {
-  state: Extract<CompletionState, { kind: "preparing" }>;
-}) {
-  const named = "rows" in state;
-  const rows = named
-    ? [
-        {
-          label: "Подключение бота",
-          status: state.telegram ?? ("pending" as const),
-        },
-        { label: "Общее расписание", status: state.rows["group-schedule"] },
-        { label: "Личный кабинет", status: state.rows["personal-schedule"] },
-      ]
-    : taskLabels.map((label, index) => ({
-        label,
-        status: state.tasks[index] ?? "pending",
-      }));
+function PreparationPanel({ state }: { state: Preparing }) {
+  const ready = "rows" in state && state.canComplete;
+  const tasks: PreparationTasks =
+    "tasks" in state
+      ? state.tasks
+      : [
+          state.telegram ?? "pending",
+          state.rows["group-schedule"],
+          state.rows["personal-schedule"],
+          ready ? "done" : state.rows.admission,
+        ];
+  const percent = preparationPercent(tasks, !!ready);
   return (
-    <ul className="completion-tasks">
-      {rows.map(({ label, status }) => {
-        return (
-          <li key={label}>
-            <span
-              className={`completion-task-icon completion-task-${status}`}
-              aria-hidden="true"
-            >
-              {(status === "done" || status === "reused") && (
-                <Glyph kind="check" />
-              )}
-              {status === "error" && <Glyph kind="error" />}
-            </span>
-            <span>{label}</span>
-            <span className={named ? "completion-task-status" : "reg-sr-only"}>
-              {named ? "" : " — "}
-              {taskStatusLabels[status]}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <div className="completion-cloud">
+        <div
+          role="progressbar"
+          aria-label="Подготовка приложения"
+          aria-valuenow={percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <LivingMatter percent={percent} />
+        </div>
+        <h1>{ready ? "Всё готово" : "Подготовка приложения"}</h1>
+      </div>
+      <ul className="completion-tasks">
+        {taskLabels.map((label, index) => {
+          const status = tasks[index] ?? "pending";
+          return (
+            <li key={label}>
+              <span
+                className={`completion-task-icon completion-task-${status}`}
+                aria-hidden="true"
+              >
+                {(status === "done" || status === "reused") && (
+                  <Glyph kind="check" />
+                )}
+                {status === "running" && (
+                  <svg viewBox="0 0 24 24">
+                    {Array.from({ length: 16 }, (_, i) => (
+                      <circle
+                        key={i}
+                        cx="12"
+                        cy="2"
+                        r={0.65 + i / 22}
+                        fill="currentColor"
+                        opacity={0.2 + i / 19}
+                        transform={`rotate(${i * 22.5} 12 12)`}
+                      />
+                    ))}
+                  </svg>
+                )}
+                {status === "error" && <Glyph kind="error" />}
+              </span>
+              <span>{label}</span>
+              <span className="reg-sr-only"> — {taskStatusLabels[status]}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 
@@ -568,13 +567,7 @@ export function CompletionView({
             role="status"
             aria-busy={!state.failed && !("rows" in state && state.canComplete)}
           >
-            <Matter confirmed={"rows" in state && state.canComplete} />
-            <h1>
-              {"rows" in state && state.canComplete
-                ? "Всё готово"
-                : "Подготовка приложения"}
-            </h1>
-            <PreparationList state={state} />
+            <PreparationPanel state={state} />
           </div>
           {"rows" in state && state.offline && (
             <p role="status">Восстанавливаем соединение…</p>
@@ -618,7 +611,9 @@ export function CompletionView({
     case "ready":
       body = (
         <div className="completion-centered" role="status">
-          <PreparationRing ready />
+          <div className="completion-cloud">
+            <LivingMatter percent={100} />
+          </div>
           <h1>Всё готово</h1>
           <p>Регистрация завершена. Добро пожаловать в StudGroup.</p>
         </div>

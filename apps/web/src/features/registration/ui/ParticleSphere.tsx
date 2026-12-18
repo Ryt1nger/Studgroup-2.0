@@ -2,7 +2,13 @@ import { useEffect, useRef } from "react";
 import { createLivingMatterRenderer } from "./livingMatter";
 import "./livingMatter.css";
 
-export function LivingMatter() {
+export function LivingMatter({ percent }: { percent?: number }) {
+  const target = useRef(percent);
+  const redraw = useRef<() => void>(() => {});
+  useEffect(() => {
+    target.current = percent;
+    redraw.current();
+  }, [percent]);
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = canvas.current;
@@ -14,6 +20,8 @@ export function LivingMatter() {
     let time = 2;
     let last = 0;
     let lastDraw = 0;
+    let shown = target.current;
+    let lastStep = time;
     const render = () => {
       const w = c.clientWidth;
       if (!w) return;
@@ -24,7 +32,19 @@ export function LivingMatter() {
         c.height = pixels;
       }
       ctx.setTransform(d, 0, 0, d, 0, 0);
-      draw(time, w);
+      const goal = target.current;
+      if (goal === undefined || shown === undefined || reduced.matches) {
+        shown = goal;
+      } else if (goal < shown) {
+        shown = goal;
+      } else if (goal > shown && time - lastStep >= 0.54) {
+        shown = Math.min(goal, shown + 5);
+        lastStep = time;
+      }
+      draw(time, w, shown, reduced.matches);
+      if (shown !== undefined && c.dataset.percent !== String(shown)) {
+        c.dataset.percent = String(shown);
+      }
     };
     const stop = () => {
       cancelAnimationFrame(frameId);
@@ -51,6 +71,9 @@ export function LivingMatter() {
         frameId = requestAnimationFrame(frame);
       }
     };
+    redraw.current = () => {
+      if (!document.hidden) render();
+    };
     const observer = new ResizeObserver(() => {
       if (!document.hidden) render();
     });
@@ -60,6 +83,7 @@ export function LivingMatter() {
     sync();
     return () => {
       stop();
+      redraw.current = () => {};
       observer.disconnect();
       document.removeEventListener("visibilitychange", sync);
       reduced.removeEventListener("change", sync);

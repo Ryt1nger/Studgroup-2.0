@@ -33,18 +33,51 @@ export function createParticles(): Particle[] {
   });
 }
 
+// Sample the glyph coverage once per value. Only particles are drawn on screen.
+function numeral(value: number) {
+  const mask = document.createElement("canvas");
+  mask.width = 320;
+  mask.height = 96;
+  const brush = mask.getContext("2d", { willReadFrequently: true });
+  const targets: { x: number; y: number }[] = [];
+  if (!brush) return targets;
+  brush.textAlign = "center";
+  brush.textBaseline = "middle";
+  brush.font = "650 60px Onest, sans-serif";
+  brush.fillText(value + "%", 160, 48, 172);
+  const pixels = brush.getImageData(0, 0, 320, 96).data;
+  for (let y = 0; y < 96; y += 2) {
+    for (let x = (y / 2) % 2; x < 320; x += 2) {
+      if ((pixels[(y * 320 + x) * 4 + 3] ?? 0) > 85) {
+        targets.push({ x: x / 320, y: 0.455 + (y - 48) / 320 });
+      }
+    }
+  }
+  return targets;
+}
+
 export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
   const particles = createParticles();
   const clusters = Array.from({ length: 9 }, () => ({ x: 0, y: 0, z: 0 }));
   const dots = particles.map(() => ({
     x: 0,
     y: 0,
-    depth: 0,
     radius: 0,
     opacity: 0,
   }));
-  const order = dots.slice();
-  return (t: number, w: number) => {
+  let value: number | undefined;
+  let changed = 0;
+  let targets: ReturnType<typeof numeral> = [];
+  let previous: typeof targets = [];
+  return (t: number, w: number, percent?: number, still = false) => {
+    if (percent !== undefined && percent !== value) {
+      previous = targets;
+      targets = numeral(percent);
+      value = percent;
+      changed = t;
+    }
+    const phase = still ? 1 : Math.min(1, (t - changed) / 0.36);
+    const blend = phase * phase * (3 - 2 * phase);
     const R = w * 0.398;
     const scale = w / 400;
     const angle = t * 0.24;
@@ -93,7 +126,6 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
       if (!dot) return;
       dot.x = w / 2 + x * R * persp;
       dot.y = w / 2 + y * R * persp;
-      dot.depth = depth;
       dot.radius =
         (0.32 + p.s * 0.21 + Math.pow(energy, 2) * 2.1) * persp * scale;
       dot.opacity = Math.min(
@@ -102,11 +134,29 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
           (0.48 + (0.52 * (depth + 1)) / 2) *
           flicker,
       );
+      if (percent === undefined) return;
+      const goal = targets[i];
+      if (goal) {
+        const from = previous[i];
+        const startX = from ? from.x * w : dot.x;
+        const startY = from ? from.y * w : dot.y;
+        const arc = Math.sin(phase * Math.PI) * w * 0.07;
+        dot.x = startX + (goal.x * w - startX) * blend + arc * p.x;
+        dot.y = startY + (goal.y * w - startY) * blend + arc * p.y;
+        dot.radius = (w / 320) * (0.96 + 0.14 * p.s);
+        dot.opacity = 0.96;
+      } else {
+        const dx = (dot.x / w - 0.5) / 0.34;
+        const dy = (dot.y / w - 0.5) / 0.235;
+        const fade = Math.min(1, Math.max(0, (dx * dx + dy * dy - 0.6) * 1.4));
+        dot.opacity *= 0.025 + 0.975 * fade;
+        dot.radius *= 0.86;
+      }
     });
-    order.sort((a, b) => a.depth - b.depth);
+    // Black alpha over black is order independent.
     ctx.clearRect(0, 0, w, w);
     ctx.fillStyle = "#000";
-    for (const dot of order) {
+    for (const dot of dots) {
       ctx.globalAlpha = dot.opacity;
       ctx.beginPath();
       ctx.arc(dot.x, dot.y, Math.max(0.2, dot.radius), 0, Math.PI * 2);

@@ -333,10 +333,10 @@ test("real backend: group and LK consent/storage through HTTPS, restore and keep
   await expect(
     page.getByRole("heading", { name: "Подготовка приложения" }),
   ).toBeVisible();
-  await expect(page.getByText("Личный кабинет", { exact: true })).toBeVisible();
-  await expect(
-    page.getByText("Подключение бота", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Подключение к сервисам")).toBeVisible();
+  await expect(page.getByText("Загрузка расписания")).toBeVisible();
+  await expect(page.getByText("Синхронизация данных")).toBeVisible();
+  await expect(page.getByText("Подготовка главного экрана")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Перейти в приложение" }),
   ).toBeDisabled();

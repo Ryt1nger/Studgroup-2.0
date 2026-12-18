@@ -275,17 +275,24 @@ test("Registration UI completion preparation", async ({ page }, info) => {
     });
   });
   await page.goto(route + "?preparation");
-  await expect(page.getByText("Общее расписание")).toBeVisible();
-  await expect(page.getByText("Личный кабинет", { exact: true })).toBeVisible();
-  await expect(
-    page.getByText("Подключение бота", { exact: true }),
-  ).toBeVisible();
+  const progress = page.getByRole("progressbar");
+  await expect(progress).toHaveAttribute("aria-valuenow", "55");
+  const canvas = progress.locator("canvas");
+  await expect(canvas).toHaveAttribute("data-percent", "55");
+  await expect(page.locator(".completion-task-done")).toHaveCount(2);
+  await expect(page.locator(".completion-task-running")).toHaveCount(1);
+  await expect(page.locator(".completion-task-pending")).toHaveCount(1);
+  await expect(page.getByText("Подключение к сервисам")).toBeVisible();
+  await expect(page.getByText("Загрузка расписания")).toBeVisible();
+  await expect(page.getByText("Синхронизация данных")).toBeVisible();
+  await expect(page.getByText("Подготовка главного экрана")).toBeVisible();
   const enter = page.getByRole("button", { name: "Перейти в приложение" });
   await expect(enter).toBeDisabled();
   await expect(page.getByText("Всё готово")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("06-preparation.png") });
   prepared = true;
   await page.reload();
+  await expect(progress).toHaveAttribute("aria-valuenow", "100");
   await expect(enter).toBeEnabled();
   expect(completeCalls).toBe(0);
   await enter.click();

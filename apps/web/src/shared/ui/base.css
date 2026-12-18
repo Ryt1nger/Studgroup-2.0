@@ -1,10 +1,18 @@
+@font-face {
+  font-family: Onest;
+  src: url("./fonts/onest.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
 * {
   box-sizing: border-box;
 }
 body {
   margin: 0;
   font:
-    1rem/1.5 system-ui,
+    1rem/1.5 Onest,
+    system-ui,
     sans-serif;
   background: var(--sg-background);
   color: var(--sg-text);
