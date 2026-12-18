@@ -180,7 +180,7 @@ describe("completion contract", () => {
       expect(headers.get("X-Registration-Session-ID")).toBe(sessionId);
       expect(init?.credentials).toBe("same-origin");
       expect(init?.cache).toBe("no-store");
-      expect(init?.signal).toBe(signal);
+      expect(init?.signal?.aborted).toBe(false);
     }
   });
 
@@ -216,4 +216,31 @@ it("limits install links to the expected Telegram parameters", async () => {
     valid + "\n",
   ])
     expect(validTelegramLaunch(invalid)).toBe(false);
+});
+
+it("forwards the caller abort immediately while the Telegram deadline is active", async () => {
+  const caller = new AbortController();
+  const transport = vi
+    .fn<typeof fetch>()
+    .mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) =>
+          init?.signal?.addEventListener("abort", () =>
+            reject(new Error("cancelled")),
+          ),
+        ),
+    );
+  const api = createCompletionApi(
+    createApiClient(
+      new URL("https://studgroup.test/api/"),
+      transport,
+      () => true,
+    ),
+    { sessionId, groupId },
+  );
+  const result = api.issue(caller.signal);
+  caller.abort();
+  expect(transport.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  await expect(result).rejects.toMatchObject({ kind: "aborted" });
+  expect(transport).toHaveBeenCalledOnce();
 });

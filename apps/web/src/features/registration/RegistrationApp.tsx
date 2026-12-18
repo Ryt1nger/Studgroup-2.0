@@ -37,7 +37,11 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     let waitingForBot = false;
     const setView = (next: RegistrationView) => {
       const waiting =
-        next.kind === "completion" && next.state.kind === "awaiting-bot";
+        next.kind === "completion" &&
+        (next.state.kind === "awaiting-bot" ||
+          (next.state.kind === "preparing" &&
+            "rows" in next.state &&
+            next.state.telegram === "running"));
       if (waiting && !waitingForBot) {
         delay = 3000;
         schedule();
@@ -58,7 +62,11 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
       createRegistrationApi(client),
       setView,
       {
-        academic: createAcademicIntegration(client, undefined, !syntheticOnly()),
+        academic: createAcademicIntegration(
+          client,
+          undefined,
+          !syntheticOnly(),
+        ),
         client,
         clientLaunch: !syntheticOnly(),
         openLink: (url) => {
@@ -204,6 +212,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           contextKey={view.contextKey}
           documents={view.documents}
           account={view.account}
+          savedInput={controller.current?.savedFields()}
           pendingPrevious={view.pendingPrevious}
           draftEntry={view.draftEntry}
           submitting={view.submitting}

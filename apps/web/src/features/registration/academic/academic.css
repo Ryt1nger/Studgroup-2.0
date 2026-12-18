@@ -179,3 +179,12 @@
     padding-block: 11px;
   }
 }
+
+.academic-manage {
+  color: var(--reg-muted);
+  font-size: 13px;
+  margin-top: 12px;
+}
+.academic-manage summary {
+  cursor: pointer;
+}

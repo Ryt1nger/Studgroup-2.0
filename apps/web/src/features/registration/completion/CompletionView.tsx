@@ -342,7 +342,10 @@ export function CompletionView({
       );
       footer = (
         <div className="completion-actions">
-          <ActionRow onPrevious={onPrevious} disabled={previousDisabled || state.opening}>
+          <ActionRow
+            onPrevious={onPrevious}
+            disabled={previousDisabled || state.opening}
+          >
             <TelegramAction
               onClick={onOpenTelegram}
               busy={state.opening}
@@ -593,6 +596,17 @@ export function CompletionView({
           <PrimaryAction onClick={onRetryPreparation}>
             Повторить подготовку
           </PrimaryAction>
+        );
+      } else if (
+        "rows" in state &&
+        state.telegram === "running" &&
+        onPrevious &&
+        !previousDisabled
+      ) {
+        footer = (
+          <TextAction onClick={onPrevious}>
+            Вернуться к подключению бота
+          </TextAction>
         );
       } else if ("rows" in state) {
         footer = (

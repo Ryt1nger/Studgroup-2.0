@@ -629,7 +629,6 @@ it("shows bot installation before waiting indefinitely for either source on clie
   c.dispose();
 });
 
-
 it("opens the prepared group form before the name write resolves, without sending dependent writes", async () => {
   const { initial, api, academic, publish, controller: unused } = setup();
   unused.dispose();
@@ -652,7 +651,11 @@ it("opens the prepared group form before the name write resolves, without sendin
   );
   const write = controller.save("Synthetic");
   expect(publish).toHaveBeenLastCalledWith(
-    expect.objectContaining({ kind: "group", pendingPrevious: true, registration: initial }),
+    expect.objectContaining({
+      kind: "group",
+      pendingPrevious: true,
+      registration: initial,
+    }),
   );
   await controller.saveGroup({ institution_id: "ranepa", group_code: "DEMO" });
   expect(academic.saveGroup).not.toHaveBeenCalled();
@@ -660,11 +663,14 @@ it("opens the prepared group form before the name write resolves, without sendin
   finish(academicState(initial));
   await write;
   expect(publish).toHaveBeenLastCalledWith(
-    expect.objectContaining({ kind: "group", initialGroup: "DEMO", submitting: false }),
+    expect.objectContaining({
+      kind: "group",
+      initialGroup: "DEMO",
+      submitting: false,
+    }),
   );
   controller.dispose();
 });
-
 
 it("opens the LK draft before the group write resolves and blocks credential submission", async () => {
   const { initial, api, academic, publish, controller: unused } = setup();
@@ -700,7 +706,11 @@ it("opens the LK draft before the group write resolves and blocks credential sub
     pendingPrevious: true,
     draftEntry: true,
   });
-  await controller.saveAccount({ login: "synthetic", password: "synthetic", consents: [] });
+  await controller.saveAccount({
+    login: "synthetic",
+    password: "synthetic",
+    consents: [],
+  });
   expect(academic.saveAccount).not.toHaveBeenCalled();
   finish(universityState(initial));
   await pending;
@@ -712,6 +722,124 @@ it("opens the LK draft before the group write resolves and blocks credential sub
     draftEntry: true,
   });
   const ready = publish.mock.lastCall?.[0];
-  expect(ready?.kind === "account" && draft?.kind === "account" && ready.contextKey === draft.contextKey).toBe(true);
+  expect(
+    ready?.kind === "account" &&
+      draft?.kind === "account" &&
+      ready.contextKey === draft.contextKey,
+  ).toBe(true);
   controller.dispose();
+});
+
+it("goes back before the profile response and ignores its late navigation", async () => {
+  const { initial, api, academic, publish, transport } = setup();
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  const c = createRegistrationController(api, publish, {
+    client,
+    academic,
+    clientLaunch: true,
+  });
+  await c.authenticate("signed");
+  let done!: (state: RegistrationState) => void;
+  api.save.mockReturnValueOnce(
+    new Promise<RegistrationState>((resolve) => {
+      done = resolve;
+    }),
+  );
+  const pending = c.save("Synthetic");
+  await c.back();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    kind: "name",
+    initialName: "Synthetic",
+  });
+  c.editName("Edited");
+  done(academicState(initial));
+  await pending;
+  expect(publish.mock.lastCall?.[0].kind).toBe("name");
+  await c.save("Synthetic");
+  expect(publish.mock.lastCall?.[0].kind).toBe("group");
+  expect(api.save).toHaveBeenCalledOnce();
+  c.dispose();
+});
+
+it("returns to the masked account draft and shows preparation before a delayed bot check", async () => {
+  const { initial, api, academic, publish, transport } = setup();
+  const before = universityState(initial);
+  const after = {
+    ...before,
+    next_step: "bot_connection",
+  } satisfies RegistrationState;
+  api.authenticate.mockResolvedValue(before);
+  api.state.mockResolvedValue(before);
+  const client = createApiClient(
+    new URL("https://studgroup.test/api/"),
+    transport,
+    () => true,
+  );
+  const c = createRegistrationController(api, publish, {
+    client,
+    academic,
+    clientLaunch: true,
+  });
+  await c.authenticate("signed");
+  const input = { login: "test-user", password: "test-password", consents: [] };
+  const install = {
+    group_id: group.id,
+    mode: "install",
+    status: "not_started",
+    action: "install",
+    candidate: null,
+    attempt_expires_at: null,
+    verified_at: null,
+    registration_complete: false,
+    access_scope: "registration",
+  };
+  transport.mockResolvedValueOnce(Response.json(install));
+  academic.saveAccount.mockResolvedValueOnce({
+    account: stored,
+    registration: after,
+  });
+  const save = c.saveAccount(input);
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    kind: "completion",
+    state: { kind: "install" },
+  });
+  await save;
+  await c.back();
+  expect(publish.mock.lastCall?.[0].kind).toBe("account");
+  expect(c.savedFields()).toEqual({
+    login: input.login,
+    password: input.password,
+  });
+  expect(JSON.stringify(publish.mock.calls)).not.toContain(input.password);
+  api.state.mockResolvedValue(after);
+  transport.mockResolvedValueOnce(Response.json(install));
+  await c.continueAccount();
+  let resolve!: (value: Response) => void;
+  transport.mockReturnValueOnce(
+    new Promise<Response>((r) => {
+      resolve = r;
+    }),
+  );
+  const check = c.connectionIntent("check");
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "preparing", telegram: "running", canComplete: false },
+  });
+  resolve(
+    Response.json({
+      ...install,
+      status: "awaiting_bot",
+      action: "await_bot",
+      attempt_expires_at: new Date(Date.now() + 60000).toISOString(),
+    }),
+  );
+  await check;
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    state: { kind: "preparing", telegram: "running" },
+  });
+  c.dispose();
+  expect(c.savedFields()).toBeUndefined();
 });

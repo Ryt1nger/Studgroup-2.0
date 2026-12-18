@@ -89,6 +89,72 @@ export function createRegistrationController(
   let review: "name" | "group" | "account" | undefined;
   let accountOperation: AccountOperation | undefined;
   let accountSnapshot: UniversityAccount | undefined;
+  let accountDocs: ConsentDocuments | undefined;
+  // Only for editing in this live controller, never serialized or returned by the API.
+  let savedInput: Pick<AccountInput, "login" | "password"> | undefined;
+  let pendingWrite: AbortController | undefined;
+  let writingName: string | undefined;
+  let pendingIntent: "open" | "check" | undefined;
+  let checkingBot = false;
+  let opening = 0;
+  type Issued = Awaited<
+    ReturnType<ReturnType<typeof createCompletionApi>["issue"]>
+  >;
+  let launch:
+    | { signal: AbortController; issued?: Issued; promise: Promise<Issued> }
+    | undefined;
+  function forgetLaunch() {
+    opening++;
+    launch?.signal.abort();
+    launch = undefined;
+    pendingIntent = undefined;
+    checkingBot = false;
+  }
+  function prepareLaunch(state: RegistrationState) {
+    if (
+      launch?.issued &&
+      Date.parse(launch.issued.expires_at) <= Date.now() + 5000
+    )
+      forgetLaunch();
+    if (launch) return launch;
+    const signal = new AbortController();
+    const promise = createCompletionApi(client, context(state)).issue(
+      signal.signal,
+    );
+    const entry: {
+      signal: AbortController;
+      issued?: Issued;
+      promise: Promise<Issued>;
+    } = { signal, promise };
+    launch = entry;
+    void promise.then(
+      (issued) => {
+        if (launch === entry) entry.issued = issued;
+      },
+      (error) => {
+        if (launch !== entry) return;
+        launch = undefined;
+        if (sessionFailure(error))
+          reset("Сессия недействительна. Откройте приложение заново.");
+      },
+    );
+    return entry;
+  }
+  function preparingBot(): CompletionState {
+    return {
+      kind: "preparing",
+      telegram: "running",
+      canComplete: false,
+      rows: {
+        lk: "pending",
+        "group-schedule": "pending",
+        "personal-schedule": "pending",
+        attendance: "pending",
+        performance: "pending",
+        admission: "pending",
+      },
+    };
+  }
   let connection: ConnectionState | undefined;
   let preparation: PreparationProjection | undefined;
   let logoutContext: string | undefined;
@@ -100,6 +166,8 @@ export function createRegistrationController(
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let view: RegistrationView = { kind: "consent" };
 
+  const reviewingEarlierStep = () =>
+    view.kind === "group" || view.kind === "name";
   const emit = (next: RegistrationView) => {
     if (stopped) return;
     view = next;
@@ -113,6 +181,11 @@ export function createRegistrationController(
     preparation = undefined;
   };
   const clearPrivate = () => {
+    forgetLaunch();
+    pendingWrite = undefined;
+    writingName = undefined;
+    accountDocs = undefined;
+    savedInput = undefined;
     confirmed = undefined;
     draft = undefined;
     groupDraft = "";
@@ -147,7 +220,8 @@ export function createRegistrationController(
     if (
       result.user_id !== expected.user_id ||
       result.registration_session_id !== expected.registration_session_id ||
-      (!allowGroupChange && expected.academic_group &&
+      (!allowGroupChange &&
+        expected.academic_group &&
         (result.academic_group?.id !== expected.academic_group.id ||
           result.academic_group.group_code !==
             expected.academic_group.group_code ||
@@ -297,12 +371,22 @@ export function createRegistrationController(
       !adopt(result.registration)
     )
       return;
+    if (accountSnapshot?.revision !== result.account.revision)
+      savedInput = undefined;
     accountSnapshot = result.account;
-    const pendingForm = view.kind === "account" && view.pendingPrevious &&
-      view.registration.registration_session_id === result.registration.registration_session_id;
-    const sameDraft = view.kind === "account" && view.draftEntry &&
-      view.registration.registration_session_id === result.registration.registration_session_id &&
-      view.registration.academic_group?.id === result.registration.academic_group?.id &&
+    accountDocs = result.documents;
+    const pendingForm =
+      view.kind === "account" &&
+      view.pendingPrevious &&
+      view.registration.registration_session_id ===
+        result.registration.registration_session_id;
+    const sameDraft =
+      view.kind === "account" &&
+      view.draftEntry &&
+      view.registration.registration_session_id ===
+        result.registration.registration_session_id &&
+      view.registration.academic_group?.id ===
+        result.registration.academic_group?.id &&
       view.account?.revision === result.account.revision &&
       JSON.stringify(view.documents) === JSON.stringify(result.documents);
     active = undefined;
@@ -312,9 +396,13 @@ export function createRegistrationController(
       registration: result.registration,
       contextKey:
         view.kind === "account" &&
-        (pendingForm || sameDraft || (!view.draftEntry &&
-          view.registration.registration_session_id === result.registration.registration_session_id &&
-          view.registration.academic_group?.id === result.registration.academic_group?.id))
+        (pendingForm ||
+          sameDraft ||
+          (!view.draftEntry &&
+            view.registration.registration_session_id ===
+              result.registration.registration_session_id &&
+            view.registration.academic_group?.id ===
+              result.registration.academic_group?.id))
           ? view.contextKey
           : ++formKey,
       account: result.account,
@@ -332,7 +420,11 @@ export function createRegistrationController(
   ) {
     // Keep the submitted form mounted until the next complete view is ready.
     if (!current(request) || !adopt(state)) return;
-    if (state.registration_complete || state.access_scope === "product") review = undefined;
+    if (state.registration_complete || state.access_scope === "product") {
+      review = undefined;
+      forgetLaunch();
+      savedInput = undefined;
+    }
     if (state.next_step === "display_name" || review === "name") {
       active = undefined;
       emit({
@@ -346,12 +438,16 @@ export function createRegistrationController(
     draft = undefined;
     if (state.next_step === "academic_group" || review === "group") {
       const scope = { state, signal: request.signal };
-      const result = review === "group"
-        ? await academic.loadGroup(scope, true)
-        : await academic.loadGroup(scope);
+      const result =
+        review === "group"
+          ? await academic.loadGroup(scope, true)
+          : await academic.loadGroup(scope);
       if (!current(request) || !check(result.registration, state)) return;
-      if (result.registration.registration_complete ||
-          (review !== "group" && result.registration.next_step !== "academic_group")) {
+      if (
+        result.registration.registration_complete ||
+        (review !== "group" &&
+          result.registration.next_step !== "academic_group")
+      ) {
         review = undefined;
         await render(result.registration, request);
         return;
@@ -364,7 +460,8 @@ export function createRegistrationController(
         registration: result.registration,
         contextKey:
           view.kind === "group" &&
-          view.registration.registration_session_id === result.registration.registration_session_id &&
+          view.registration.registration_session_id ===
+            result.registration.registration_session_id &&
           view.editingGroup === (review === "group")
             ? view.contextKey
             : ++formKey,
@@ -417,9 +514,50 @@ export function createRegistrationController(
         }
         connection = status;
         if (status.status !== "verified") {
+          if (status.action === "install" || status.action === "await_bot") {
+            const intent = pendingIntent;
+            pendingIntent = undefined;
+            if (checkingBot && status.action === "await_bot") {
+              publishCompletion(preparingBot());
+              return;
+            }
+            if (
+              openLink &&
+              status.action === "install" &&
+              !intent &&
+              !checkingBot
+            )
+              prepareLaunch(state);
+            if (intent) {
+              active = undefined;
+              await controller.connectionIntent(intent);
+              return;
+            }
+            if (checkingBot && status.action === "install") {
+              checkingBot = false;
+              publishCompletion({
+                kind: "check-error",
+                path: "install",
+                reason: "not-found",
+              });
+              return;
+            }
+            publishCompletion({ kind: "install" });
+            return;
+          }
+          const checkNow =
+            pendingIntent === "check" && status.action === "verify";
+          forgetLaunch();
+          if (checkNow) {
+            active = undefined;
+            await controller.connectionIntent("check");
+            return;
+          }
           publishCompletion(connectionView(status));
           return;
         }
+        forgetLaunch();
+        savedInput = undefined;
         checkedChat = true;
       } catch (error) {
         if (!current(request)) return;
@@ -550,31 +688,103 @@ export function createRegistrationController(
   }
 
   const controller = {
+    savedFields() {
+      return clientLaunch && view.kind === "account" ? savedInput : undefined;
+    },
     async back() {
-      if (!clientLaunch || stopped || active || !confirmed || confirmed.registration_complete) return;
+      if (
+        !clientLaunch ||
+        stopped ||
+        !confirmed ||
+        confirmed.registration_complete
+      )
+        return;
       const prior = confirmed;
+      opening++;
+      const writing = !!active && pendingWrite === active;
+      if (
+        view.kind === "completion" &&
+        view.state.kind === "preparing" &&
+        "rows" in view.state &&
+        view.state.telegram === "running"
+      ) {
+        pendingIntent = undefined;
+        checkingBot = false;
+        if (!writing && active) {
+          active.abort();
+          active = undefined;
+        }
+        emit({ kind: "completion", state: { kind: "install" } });
+        return;
+      }
       if (view.kind === "group" && !view.submitting) {
         review = "name";
-        draft = prior.display_name ?? "";
-      } else if (view.kind === "account" && !view.submitting && prior.academic_group) {
+        draft ??= prior.display_name ?? "";
+        if (!writing) invalidate();
+        emit({
+          kind: "name",
+          contextKey: epoch,
+          initialName: draft,
+          submitting: false,
+        });
+        return;
+      } else if (view.kind === "account" && !view.submitting) {
         review = "group";
-        groupDraft = prior.academic_group.group_code;
-      } else if (view.kind === "completion" && !view.busy &&
-                 (view.state.kind === "install" || view.state.kind === "membership")) {
+        groupDraft ||= prior.academic_group?.group_code ?? "";
+        if (formCatalog) {
+          if (!writing) invalidate();
+          emit({
+            kind: "group",
+            registration: prior,
+            contextKey: ++formKey,
+            initialGroup: groupDraft,
+            catalog: formCatalog,
+            editingGroup: true,
+            submitting: false,
+          });
+          return;
+        }
+      } else if (
+        view.kind === "completion" &&
+        (view.state.kind === "install" ||
+          view.state.kind === "membership" ||
+          view.state.kind === "awaiting-bot")
+      ) {
         review = "account";
+        pendingIntent = undefined;
+        if (accountSnapshot && accountDocs) {
+          if (!writing) invalidate();
+          emit({
+            kind: "account",
+            registration: prior,
+            contextKey: ++formKey,
+            account: accountSnapshot,
+            documents: accountDocs,
+            submitting: false,
+          });
+          return;
+        }
+        emit({
+          kind: "account",
+          registration: prior,
+          contextKey: ++formKey,
+          pendingPrevious: true,
+          draftEntry: true,
+          submitting: false,
+        });
       } else return;
       const request = start();
       try {
-        // This is navigation within a live, verified session, not a write.
-        // Every subsequent save still goes through the authorized API.
         await render(prior, request);
       } catch (error) {
         failed(error, request, prior);
       }
     },
     async continueAccount() {
-      if (stopped || active || view.kind !== "account") return;
+      if (stopped || active || view.kind !== "account" || !confirmed) return;
       review = undefined;
+      if (clientLaunch)
+        emit({ kind: "completion", state: { kind: "install" } });
       await controller.resume();
     },
     async authenticate(proof: string) {
@@ -597,26 +807,28 @@ export function createRegistrationController(
           request.signal,
         );
         if (!current(request)) return;
-        const restored = await api.state(
-          state.registration_session_id,
-          request.signal,
-        );
+        // Both requests share the verified session. A catalog outage must
+        // not block identity recovery or replace the name form with an error.
+        const catalog =
+          clientLaunch &&
+          !state.registration_complete &&
+          state.next_step !== "academic_group"
+            ? academic
+                .loadGroup({ state, signal: request.signal }, true)
+                .catch((error: unknown) => {
+                  if (sessionFailure(error)) throw error;
+                  return undefined;
+                })
+            : undefined;
+        const [restored, warmed] = await Promise.all([
+          api.state(state.registration_session_id, request.signal),
+          catalog,
+        ]);
         if (!current(request) || !check(restored, state)) return;
-        // A returning user gets home only after a fresh proof + live decision.
+        if (warmed && check(warmed.registration, restored))
+          formCatalog = warmed.catalog;
         entered =
           restored.registration_complete && restored.access_scope === "product";
-        if (clientLaunch && restored.next_step === "display_name") {
-          // Warm the next step while the launch logo is still on screen.
-          try {
-            const warmed = await academic.loadGroup({ state: restored, signal: request.signal }, true);
-            if (!current(request) || !check(warmed.registration, restored)) return;
-            formCatalog = warmed.catalog;
-          } catch (error) {
-            if (!current(request)) return;
-            if (sessionFailure(error)) throw error;
-            // A catalog outage must not prevent entering the name.
-          }
-        }
         await render(restored, request);
       } catch (error) {
         if (!current(request)) return;
@@ -640,6 +852,14 @@ export function createRegistrationController(
     },
     async poll() {
       if (stopped || active || !confirmed) return;
+      if (
+        view.kind === "completion" &&
+        view.state.kind === "preparing" &&
+        "rows" in view.state &&
+        view.state.telegram === "running" &&
+        !checkingBot
+      )
+        return;
       if (view.kind === "home") {
         const prior = confirmed;
         const request = start();
@@ -676,14 +896,52 @@ export function createRegistrationController(
         draft = name;
     },
     async save(name: string) {
-      if (stopped || active || !confirmed || view.kind !== "name") return;
+      if (stopped || !confirmed || view.kind !== "name") return;
+      if (active && pendingWrite === active) {
+        if (
+          clientLaunch &&
+          review === "name" &&
+          formCatalog &&
+          name === writingName
+        ) {
+          review = confirmed.academic_group ? "group" : undefined;
+          emit({
+            kind: "group",
+            registration: confirmed,
+            contextKey: ++formKey,
+            catalog: formCatalog,
+            initialGroup:
+              groupDraft || confirmed.academic_group?.group_code || "",
+            editingGroup: !!confirmed.academic_group,
+            pendingPrevious: true,
+            submitting: false,
+          });
+        }
+        return;
+      }
+      if (active && !clientLaunch) return;
       const prior = confirmed;
       const old = view;
       draft = name;
+      writingName = name;
       const request = start();
+      pendingWrite = request;
+      if (clientLaunch && review === "name" && prior.display_name === name) {
+        pendingWrite = undefined;
+        review = "group";
+        try {
+          await render(prior, request);
+        } catch (error) {
+          failed(error, request, prior);
+        }
+        return;
+      }
       // A prepared form is presentation only. The canonical state remains
       // unchanged until the server confirms the previous write.
-      const optimistic = clientLaunch && formCatalog && !prior.registration_complete &&
+      const optimistic =
+        clientLaunch &&
+        formCatalog &&
+        !prior.registration_complete &&
         (prior.next_step === "display_name" || review === "name");
       if (optimistic && formCatalog) {
         emit({
@@ -706,14 +964,26 @@ export function createRegistrationController(
           request.signal,
         );
         if (!current(request) || !check(result, prior)) return;
+        pendingWrite = undefined;
         if (result.next_step === "display_name" || !result.display_name)
           throw new ApiFailure("invalid-response");
-        if (review === "name") review = result.academic_group ? "group" : undefined;
+        if (optimistic && view.kind === "name" && review === "name") {
+          adopt(result);
+          active = undefined;
+          return;
+        }
+        if (review === "name")
+          review = result.academic_group ? "group" : undefined;
         await render(result, request);
       } catch (error) {
         if (current(request) && optimistic && !sessionFailure(error)) {
           active = undefined;
-          emit({ ...old, initialName: name, submitting: false, error: message(error) });
+          emit({
+            ...old,
+            initialName: name,
+            submitting: false,
+            error: message(error),
+          });
           return;
         }
         failed(error, request, prior);
@@ -738,10 +1008,47 @@ export function createRegistrationController(
       const prior = confirmed;
       const old = view;
       groupDraft = input.group_code;
+      writingName = undefined;
       const request = start();
+      pendingWrite = request;
+      if (
+        clientLaunch &&
+        review === "group" &&
+        prior.academic_group?.group_code === input.group_code &&
+        prior.academic_group.institution_id === input.institution_id
+      ) {
+        review = "account";
+        pendingWrite = undefined;
+        if (accountSnapshot && accountDocs) {
+          active = undefined;
+          emit({
+            kind: "account",
+            registration: prior,
+            contextKey: ++formKey,
+            account: accountSnapshot,
+            documents: accountDocs,
+            submitting: false,
+          });
+          return;
+        }
+        emit({
+          kind: "account",
+          registration: prior,
+          contextKey: ++formKey,
+          pendingPrevious: true,
+          draftEntry: true,
+          submitting: false,
+        });
+        try {
+          await render(prior, request);
+        } catch (error) {
+          failed(error, request, prior);
+        }
+        return;
+      }
       // The first LK form can accept local draft input while the group write
       // completes. Consents and submission remain locked until authorized.
-      if (clientLaunch && !prior.academic_group && !prior.registration_complete) {
+      if (clientLaunch && !prior.registration_complete) {
         emit({
           kind: "account",
           registration: prior,
@@ -760,8 +1067,28 @@ export function createRegistrationController(
           ? await academic.saveGroup(scope, input, true)
           : await academic.saveGroup(scope, input);
         if (!current(request) || !check(result, prior, correcting)) return;
+        pendingWrite = undefined;
+        if (
+          clientLaunch &&
+          reviewingEarlierStep() &&
+          (review === "group" || review === "name")
+        ) {
+          if (correcting) {
+            forgetLaunch();
+            savedInput = undefined;
+            accountSnapshot = undefined;
+            accountDocs = undefined;
+          }
+          adopt(result);
+          active = undefined;
+          return;
+        }
         if (correcting) {
-          review = result.next_step === "bot_connection" ? "account" : undefined;
+          forgetLaunch();
+          savedInput = undefined;
+          accountDocs = undefined;
+          review =
+            result.next_step === "bot_connection" ? "account" : undefined;
           accountSnapshot = undefined;
         }
         await render(result, request);
@@ -782,17 +1109,41 @@ export function createRegistrationController(
       const old = view;
       const request = start();
       const scope = { state: prior, signal: request.signal };
-      emit({ ...old, submitting: true, issue: undefined });
+      pendingWrite = request;
+      if (clientLaunch) {
+        writingName = undefined;
+        forgetLaunch();
+        review = undefined;
+        savedInput = { login: input.login, password: input.password };
+        emit({ kind: "completion", state: { kind: "install" } });
+      } else emit({ ...old, submitting: true, issue: undefined });
       try {
         const operation = academic.beginAccount(scope, "save", accountSnapshot);
         accountOperation = operation;
         const recovered = await academic.saveAccount(scope, operation, input);
         if (!current(request) || !check(recovered.registration, prior)) return;
         accountOperation = undefined;
+        pendingWrite = undefined;
         accountSnapshot = recovered.account;
+        if (clientLaunch && review) {
+          if (!adopt(recovered.registration)) return;
+          active = undefined;
+          if (view.kind === "account")
+            emit({
+              ...view,
+              registration: recovered.registration,
+              account: accountSnapshot,
+              submitting: false,
+            });
+          return;
+        }
         review = undefined;
         await render(recovered.registration, request);
       } catch (error) {
+        if (current(request)) {
+          savedInput = undefined;
+          forgetLaunch();
+        }
         await recoverWrite(prior, request, error, "account", old);
       }
     },
@@ -811,6 +1162,8 @@ export function createRegistrationController(
       const scope = { state: prior, signal: request.signal };
       emit({ ...old, submitting: true, issue: undefined });
       try {
+        savedInput = undefined;
+        forgetLaunch();
         const operation = academic.beginAccount(
           scope,
           "delete",
@@ -834,23 +1187,76 @@ export function createRegistrationController(
       if (action !== "edit") await controller.resume();
     },
     async connectionIntent(intent: ConnectionIntent) {
-      if (stopped || active || !confirmed || view.kind !== "completion") return;
+      if (stopped || !confirmed || view.kind !== "completion") return;
       const prior = confirmed;
       const snapshot = connection;
+      if (
+        clientLaunch &&
+        (intent === "open" || intent === "check") &&
+        active &&
+        !view.busy
+      ) {
+        pendingIntent = intent;
+        checkingBot = intent === "check";
+        emit({ kind: "completion", state: preparingBot() });
+        return;
+      }
+      if (active) return;
+      if (
+        clientLaunch &&
+        intent === "open" &&
+        snapshot &&
+        (snapshot.action === "install" || snapshot.action === "await_bot")
+      ) {
+        const entry = prepareLaunch(prior);
+        const ticket = ++opening;
+        checkingBot = false;
+        if (!entry.issued) emit({ kind: "completion", state: preparingBot() });
+        try {
+          const issued = entry.issued ?? (await entry.promise);
+          if (
+            stopped ||
+            ticket !== opening ||
+            entry !== launch ||
+            confirmed !== prior ||
+            !issued.launch_url ||
+            (view.state.kind !== "install" && view.state.kind !== "preparing")
+          )
+            return;
+          connection = issued.connection;
+          publishCompletion({ kind: "install" });
+          openLink?.(issued.launch_url);
+        } catch (error) {
+          if (
+            stopped ||
+            ticket !== opening ||
+            confirmed !== prior ||
+            view.kind !== "completion"
+          )
+            return;
+          if (sessionFailure(error)) reset(message(error));
+          else publishCompletion({ kind: "install", openError: true });
+        }
+        return;
+      }
       // A retry after a failed read always starts from canonical state.
       if (intent === "refresh" || !snapshot) {
         await controller.resume();
         return;
       }
       const request = start();
-      emit({
-        ...view,
-        busy: true,
-        state:
-          view.state.kind === "install"
-            ? { ...view.state, opening: true }
-            : view.state,
-      });
+      if (clientLaunch && (intent === "check" || intent === "confirm")) {
+        checkingBot = true;
+        emit({ kind: "completion", state: preparingBot(), busy: true });
+      } else
+        emit({
+          ...view,
+          busy: true,
+          state:
+            view.state.kind === "install"
+              ? { ...view.state, opening: true }
+              : view.state,
+        });
       try {
         const result = await executeConnectionIntent(
           createCompletionApi(client, context(prior)),
@@ -860,6 +1266,23 @@ export function createRegistrationController(
           openLink,
         );
         if (!current(request)) return;
+        if (clientLaunch && result.status !== "verified") {
+          connection = result;
+          if (result.action === "await_bot" && checkingBot)
+            publishCompletion(preparingBot());
+          else if (result.action === "install" && checkingBot) {
+            checkingBot = false;
+            publishCompletion({
+              kind: "check-error",
+              reason: "not-found",
+              path: "install",
+            });
+          } else {
+            forgetLaunch();
+            publishCompletion(connectionView(result));
+          }
+          return;
+        }
         const restored = await api.state(
           prior.registration_session_id,
           request.signal,

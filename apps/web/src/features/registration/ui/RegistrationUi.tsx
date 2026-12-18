@@ -93,7 +93,9 @@ export function StudGroupLogo({ onReady }: { onReady: () => void }) {
       <div className="reg-word-window">
         <img className="reg-word" src={wordmark} alt="" draggable={false} />
       </div>
-      {status === "fallback" && <span className="reg-logo-text">StudGroup</span>}
+      {status === "fallback" && (
+        <span className="reg-logo-text">StudGroup</span>
+      )}
     </div>
   );
 }
