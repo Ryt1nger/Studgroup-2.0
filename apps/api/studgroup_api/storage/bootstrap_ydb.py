@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 from uuid import UUID, uuid4
 
+from studgroup_api.domain.academic_group import normalize_group_code
 from studgroup_api.domain.bootstrap import (
     LEASE_SECONDS,
     MAX_ATTEMPTS,
@@ -18,7 +19,8 @@ from studgroup_api.domain.bootstrap import (
     retry_delay,
     validate_personal,
 )
-from studgroup_api.domain.university_account import ConsentStatus, view
+from studgroup_api.domain.registration import RegistrationError
+from studgroup_api.domain.university_account import AccountState, ConsentStatus, view
 from studgroup_api.storage.ydb import YdbStore
 from studgroup_api.storage.ydb_repository import Row, YdbRepository, broken, timestamp, uuid_value
 
@@ -111,6 +113,41 @@ def ensure_personal(repo: YdbRepository, user_id: UUID, now: datetime) -> None:
     task = current_task(repo, user_id)
     if task is not None:
         replace_job(repo, task, user_id, now)
+
+
+def real_enrollment_row(
+    task: PersonalTask, result: PersonalResult, account: AccountState,
+    selected_code: str, now: datetime,
+) -> Row | None:
+    """Bind authoritative source evidence to current real consents and selection."""
+    proof = result.real_enrollment
+    storage, access = account.storage.acceptance, account.access.acceptance
+    if (
+        proof is None or storage is None or access is None
+        or storage.synthetic or access.synthetic or not account.saved
+        or proof.user_id != task.user_id or proof.account_revision != task.account_revision
+        or account.revision != task.account_revision
+        or storage.user_id != task.user_id or access.user_id != task.user_id
+        or storage.institution_id != task.institution_id or access.institution_id != task.institution_id
+        or proof.storage_event_id != storage.event_id or proof.access_event_id != access.event_id
+        or storage.event_id == access.event_id
+        or proof.observed_at.tzinfo is None
+        or not max(storage.recorded_at, access.recorded_at, now - timedelta(minutes=5))
+        <= proof.observed_at <= now
+    ):
+        return None
+    try:
+        if normalize_group_code(proof.observed_group_code) != normalize_group_code(selected_code):
+            return None
+    except RegistrationError:
+        return None
+    return {
+        "user_id": str(task.user_id), "group_id": str(task.group_id),
+        "selection_revision": task.selection_version, "account_revision": task.account_revision,
+        "verification_revision": result.verification_revision, "enrollment_revision": result.enrollment_revision,
+        "storage_event_id": str(storage.event_id), "access_event_id": str(access.event_id),
+        "valid_until": proof.observed_at + timedelta(hours=24),
+    }
 
 
 class PersonalQueue:
@@ -207,19 +244,32 @@ class PersonalQueue:
                 update_job(repo, task.user_id, status="failed", stage="done",
                            error_code="authorization_changed", lease_token="", updated_at=instant)
                 return False
-            # Publish receipt and trusted test verification in ONE transaction.
-            # Do not infer installer rights from first registration or collection.
-            # Preserve no independent entitlement across a new proof generation.
-            key = {"user_id": str(task.user_id), "group_id": str(task.group_id)}
-            decl, params = repo.parameters("telegram_synthetic_prerequisites", key)
-            repo.rows(f"{decl} DELETE FROM telegram_synthetic_prerequisites WHERE user_id=$user_id AND group_id=$group_id;", params)
-            repo.insert("telegram_synthetic_prerequisites", {
-                **key, "account_revision": task.account_revision,
-                "selection_revision": task.selection_version,
-                "verification_revision": result.verification_revision,
-                "enrollment_revision": result.enrollment_revision,
-                "installer_entitled": False,
-            })
+            if repo.consent_version is None:
+                selection = repo.get_group_selection(task.user_id)
+                account = repo.university_account_state(task.user_id, task.institution_id)
+                proof = real_enrollment_row(task, result, account, selection.group.group_code, instant) if selection else None
+                if proof is None:
+                    # A synthetic receipt or an unverified login cannot establish real enrollment.
+                    update_job(repo, task.user_id, status="failed", stage="done",
+                               error_code="invalid_result", lease_token="", updated_at=instant)
+                    return False
+                decl, params = repo.parameters("client_enrollment", {"user_id": str(task.user_id)})
+                repo.rows(f"{decl} DELETE FROM client_enrollment WHERE user_id=$user_id;", params)
+                repo.insert("client_enrollment", proof)
+            else:
+                # Publish receipt and trusted test verification in ONE transaction.
+                # Do not infer installer rights from first registration or collection.
+                # Preserve no independent entitlement across a new proof generation.
+                key = {"user_id": str(task.user_id), "group_id": str(task.group_id)}
+                decl, params = repo.parameters("telegram_synthetic_prerequisites", key)
+                repo.rows(f"{decl} DELETE FROM telegram_synthetic_prerequisites WHERE user_id=$user_id AND group_id=$group_id;", params)
+                repo.insert("telegram_synthetic_prerequisites", {
+                    **key, "account_revision": task.account_revision,
+                    "selection_revision": task.selection_version,
+                    "verification_revision": result.verification_revision,
+                    "enrollment_revision": result.enrollment_revision,
+                    "installer_entitled": False,
+                })
             decl, params = repo.parameters("university_account_state", {
                 "user_id": str(task.user_id), "verified_revision": task.account_revision,
             })
