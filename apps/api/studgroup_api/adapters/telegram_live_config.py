@@ -12,13 +12,21 @@ class TelegramLiveSettings(BaseSettings):
     )
 
     test_bot_enabled: bool = False
+    client_bot_enabled: bool = False
+
+    @property
+    def enabled(self) -> bool:
+        return self.test_bot_enabled != self.client_bot_enabled
+
     bot_token: SecretStr | None = None
     bot_username: str | None = None
     webhook_secret: SecretStr | None = None
 
     @model_validator(mode="after")
     def validate_live(self) -> Self:
-        if not self.test_bot_enabled:
+        if self.test_bot_enabled and self.client_bot_enabled:
+            raise ValueError("Conflicting Telegram environments")
+        if not self.enabled:
             if any(value is not None for value in (
                 self.bot_token, self.bot_username, self.webhook_secret,
             )):
@@ -41,17 +49,17 @@ class TelegramLiveSettings(BaseSettings):
         return int(self.token().split(":", 1)[0])
 
     def token(self) -> str:
-        if not self.test_bot_enabled or self.bot_token is None:
+        if not self.enabled or self.bot_token is None:
             raise RuntimeError("Telegram test bot disabled")
         return self.bot_token.get_secret_value()
 
     def username(self) -> str:
-        if not self.test_bot_enabled or self.bot_username is None:
+        if not self.enabled or self.bot_username is None:
             raise RuntimeError("Telegram test bot disabled")
         return self.bot_username
 
     def secret(self) -> str:
-        if not self.test_bot_enabled or self.webhook_secret is None:
+        if not self.enabled or self.webhook_secret is None:
             raise RuntimeError("Telegram test bot disabled")
         return self.webhook_secret.get_secret_value()
 

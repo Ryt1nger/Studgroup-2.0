@@ -374,11 +374,8 @@ export interface components {
             /** Document Sha256 */
             document_sha256: string;
             purpose: components["schemas"]["Purpose"];
-            /**
-             * Synthetic
-             * @constant
-             */
-            synthetic: true;
+            /** Synthetic */
+            synthetic: boolean;
             /** Text */
             text: string;
             /** Version */
@@ -534,7 +531,7 @@ export interface components {
         TelegramAuthRequest: {
             /** Init Data */
             init_data: string;
-            test_consent: components["schemas"]["TestConsent"];
+            test_consent?: components["schemas"]["TestConsent"] | null;
         };
         /** TestConsent */
         TestConsent: {

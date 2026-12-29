@@ -22,7 +22,7 @@ dependencies = [
 dev = ["httpx==0.28.1", "pytest==9.0.2", "ruff==0.11.8", "mypy==1.15.0"]
 
 [tool.setuptools.packages.find]
-include = ["studgroup_api*"]
+include = ["studgroup_api*", "studgroup", "studgroup.*"]
 
 [tool.setuptools.package-data]
 "studgroup_api.storage" = ["ydb_migrations/*.yql"]

@@ -12,6 +12,7 @@ from studgroup_api.domain.academic_group import normalize_group_code, valid_inst
 from studgroup_api.domain.bootstrap import PersonalTask
 from studgroup_api.domain.registration import (
     MAX_TELEGRAM_ID,
+    PILOT_CONSENT_VERSION,
     TEST_CONSENT_VERSION,
     AcademicGroup,
     AcademicGroupSelection,
@@ -22,6 +23,7 @@ from studgroup_api.domain.registration import (
     RegistrationStep,
     normalize_display_name,
 )
+from studgroup_api.domain.registration_store import SelectionRebind
 from studgroup_api.domain.university_account import (
     AccountError,
     AccountState,
@@ -32,6 +34,7 @@ from studgroup_api.domain.university_account import (
     Operation,
     Purpose,
     check_revision,
+    next_revision,
     validate_owner,
     view,
 )
@@ -87,9 +90,16 @@ def telegram_id(value: object) -> int:
 
 
 class YdbRepository:
-    def __init__(self, tx: Any, request_settings: Callable[[], Any]) -> None:
+    def __init__(
+        self, tx: Any, request_settings: Callable[[], Any],
+        consent_version: str | None = TEST_CONSENT_VERSION, *, allow_prior_pilot: bool = False,
+    ) -> None:
+        if consent_version not in {None, TEST_CONSENT_VERSION, PILOT_CONSENT_VERSION}:
+            raise broken()
         self.tx = tx
         self.request_settings = request_settings
+        self.consent_version = consent_version
+        self.allow_prior_pilot = allow_prior_pilot
 
     def rows(self, statement: str, params: dict[str, tuple[Any, Any]] | None = None) -> list[Row]:
         with self.tx.execute(statement, parameters=params, settings=self.request_settings()) as results:
@@ -109,6 +119,8 @@ class YdbRepository:
             kind = spec.columns[name]
             optional = value is None
             if optional and (table, name) not in {
+                ("registration_sessions", "test_consent_at"),
+                ("registration_sessions", "test_consent_version"),
                 ("users", "display_name"), ("auth_sessions", "revoked_at"),
                 ("university_account_state", "verified_revision"),
                 ("university_account_state", "storage_consent_event_id"),
@@ -183,8 +195,13 @@ class YdbRepository:
         for row in (user, progress):
             timestamp(row["created_at"])
             timestamp(row["updated_at"])
-        timestamp(progress["test_consent_at"])
-        if progress["test_consent_version"] != TEST_CONSENT_VERSION:
+        prior_pilot = (self.allow_prior_pilot and self.consent_version is None
+                       and progress["test_consent_version"] == PILOT_CONSENT_VERSION)
+        if self.consent_version is not None or prior_pilot:
+            timestamp(progress["test_consent_at"])
+        elif progress["test_consent_at"] is not None:
+            raise broken()
+        if not prior_pilot and progress["test_consent_version"] != self.consent_version:
             raise broken()
         name = user["display_name"]
         step = progress["next_step"]
@@ -225,7 +242,7 @@ class YdbRepository:
         if (
             uuid_value(row["user_id"]) != user_id
             or not isinstance(institution, str) or not valid_institution_id(institution)
-            or not isinstance(code, str) or type(version) is not int or version != 1
+            or not isinstance(code, str) or type(version) is not int or not 1 <= version <= (1 << 53) - 1
         ):
             raise broken()
         try:
@@ -265,6 +282,79 @@ class YdbRepository:
             "updated_at": now,
         })
         return AcademicGroupSelection(group, 1, now)
+
+    def replace_group_selection(
+        self, auth: AuthSession, expected: AcademicGroupSelection, group: AcademicGroup, now: datetime,
+        rebind: SelectionRebind | None = None,
+    ) -> AcademicGroupSelection:
+        """Move the private collection context without transferring group authorization."""
+        uid = auth.user_id
+        _, progress = self.identity(uid)
+        selected = self._selection(uid)
+        if (self.consent_version is not None or selected != expected
+                or progress["next_step"] not in {RegistrationStep.UNIVERSITY_ACCOUNT, RegistrationStep.BOT_CONNECTION}
+                or group.institution_id != expected.group.institution_id
+                or self.one("registration_completions", str(uid)) is not None
+                or self.select("telegram_connection_attempts", {"user_id": str(uid)})
+                or self.select("telegram_group_memberships", {"user_id": str(uid)})):
+            raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+        if group == expected.group:
+            return expected
+        if not valid_institution_id(group.institution_id) or normalize_group_code(group.group_code) != group.group_code:
+            raise broken()
+        account = self.university_account_state(uid, expected.group.institution_id)
+        version = next_revision(expected.version)
+        step = RegistrationStep.UNIVERSITY_ACCOUNT
+        if account.saved != (rebind is not None):
+            raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+        if rebind is not None:
+            owner = AuthorizedContext(uid, expected.group.institution_id, auth.id,
+                                      expected.group.id, expected.version)
+            if (owner != rebind.context or account.revision != rebind.revision
+                    or self.university_account_envelope(owner, account.revision) != rebind.original):
+                raise RegistrationError(RegistrationCode.STEP_CONFLICT)
+            secret = rebind.replacement
+            decl, params = self.parameters("university_account_secrets", {
+                "user_id": str(uid), "nonce": secret.nonce, "ciphertext": secret.ciphertext,
+                "kek_id": secret.wrapped_key.key_id, "kek_version": secret.wrapped_key.key_version,
+                "wrapped_nonce": secret.wrapped_key.nonce, "wrapped_dek": secret.wrapped_key.ciphertext,
+                "updated_at": now,
+            })
+            self.rows(decl + """
+                UPDATE university_account_secrets SET nonce=$nonce, ciphertext=$ciphertext,
+                kek_id=$kek_id, kek_version=$kek_version, wrapped_nonce=$wrapped_nonce,
+                wrapped_dek=$wrapped_dek, updated_at=$updated_at WHERE user_id=$user_id;
+            """, params)
+            # Preserve lease, retry budget and personal data. Group-specific
+            # enrollment proof and Telegram observations never cross selections.
+            job = self.one("personal_bootstrap_jobs", str(uid))
+            if job is not None:
+                if (job["account_revision"] != account.revision or job["group_id"] != str(expected.group.id)
+                        or job["selection_version"] != expected.version or job["institution_id"] != group.institution_id):
+                    raise broken()
+                decl, params = self.parameters("personal_bootstrap_jobs", {
+                    "user_id": str(uid), "group_id": str(group.id), "selection_version": version,
+                    "enrollment_revision": "",
+                })
+                self.rows(decl + """
+                    UPDATE personal_bootstrap_jobs SET group_id=$group_id, selection_version=$selection_version,
+                    enrollment_revision=$enrollment_revision WHERE user_id=$user_id;
+                """, params)
+            step = RegistrationStep.BOT_CONNECTION
+        for table in ("telegram_onboarding", "client_enrollment", "telegram_synthetic_prerequisites",
+                      "registration_academic_groups"):
+            decl, params = self.parameters(table, {"user_id": str(uid)})
+            self.rows(f"{decl} DELETE FROM {table} WHERE user_id = $user_id;", params)
+        self.insert("registration_academic_groups", {
+            "user_id": str(uid), "academic_group_id": str(group.id),
+            "institution_id": group.institution_id, "normalized_group_code": group.group_code,
+            "selection_version": version, "selected_at": now,
+        })
+        self.update("registration_sessions", {
+            "user_id": str(uid), "next_step": step.value,
+            "updated_at": now,
+        })
+        return AcademicGroupSelection(group, version, now)
 
     def auth(self, session_id: UUID) -> AuthSession:
         row = self.one("auth_sessions", str(session_id))
@@ -308,10 +398,19 @@ class YdbRepository:
         row = self.one("consumed_proofs", digest(proof_digest))
         if row is None:
             return None
-        auth = self.auth(uuid_value(row["session_id"]))
+        session_id = uuid_value(row["session_id"])
+        # Staging account reset removes sessions but retains unexpired proof
+        # digests to prevent replay of a previously signed launch.
+        if self.allow_prior_pilot and self.one("auth_sessions", str(session_id)) is None:
+            raise RegistrationError(RegistrationCode.REPLAY)
+        auth = self.auth(session_id)
         if auth.proof_digest != proof_digest:
             raise broken()
         return auth
+
+    def identity_telegram_id(self, user_id: UUID) -> int:
+        user, _ = self.identity(user_id)
+        return telegram_id(user["telegram_user_id"])
 
     def get_or_create_identity(self, external_id: int, now: datetime) -> UUID:
         external_id = telegram_id(external_id)
@@ -332,7 +431,7 @@ class YdbRepository:
         })
         self.insert("registration_sessions", {
             "user_id": str(user_id), "next_step": RegistrationStep.DISPLAY_NAME.value,
-            "test_consent_version": TEST_CONSENT_VERSION, "test_consent_at": now,
+            "test_consent_version": self.consent_version, "test_consent_at": now if self.consent_version else None,
             "created_at": now, "updated_at": now,
         })
         return user_id
@@ -404,7 +503,7 @@ class YdbRepository:
         if event_id is None:
             return ConsentSlot(status)
         event = self.one("consent_records", str(uuid_value(event_id)))
-        if event is None or event["synthetic"] != 1:
+        if event is None or event["synthetic"] != int(self.consent_version is not None):
             raise broken()
         return ConsentSlot(status, ConsentEvent(
             uuid_value(event["event_id"]), uuid_value(event["user_id"]),
@@ -413,7 +512,7 @@ class YdbRepository:
             event["event_type"], timestamp(event["recorded_at"]),
             uuid_value(event["operation_id"]),
             None if event["related_acceptance_id"] is None else uuid_value(event["related_acceptance_id"]),
-            True,
+            bool(event["synthetic"]),
         ))
 
     def university_account_state(self, user_id: UUID, institution_id: str) -> AccountState:
@@ -534,7 +633,7 @@ class YdbRepository:
         for event in mutation.events:
             if (event.user_id != user_id or event.institution_id != context.institution_id
                     or event.session_id != context.session_id or event.operation_id != op.operation_id
-                    or event.synthetic is not True
+                    or event.synthetic is not (self.consent_version is not None)
                     or event.event_type != ("accepted" if state.saved else "withdrawn")):
                 raise broken()
             self.insert("consent_records", {
@@ -544,7 +643,7 @@ class YdbRepository:
                 "document_sha256": event.document_sha256, "event_type": event.event_type,
                 "recorded_at": event.recorded_at, "operation_id": str(event.operation_id),
                 "related_acceptance_id": None if event.related_acceptance_id is None else str(event.related_acceptance_id),
-                "synthetic": 1,
+                "synthetic": int(event.synthetic),
             })
         # Replace rows only within the same serializable transaction; no independent commit.
         self._lk_delete("university_account_secrets", user_id)

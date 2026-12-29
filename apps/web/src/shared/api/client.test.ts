@@ -107,3 +107,33 @@ describe("API transport", () => {
     }
   });
 });
+
+it("bounds a stalled Telegram operation without replaying it", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) =>
+            init?.signal?.addEventListener("abort", () =>
+              reject(new Error("timeout")),
+            ),
+          ),
+      );
+    const api = createApiClient(base, fetcher, () => true);
+    const rejected = expect(
+      api.request({
+        path: "/registration/telegram-connection/attempt",
+        method: "POST",
+        body: {},
+        decode,
+      }),
+    ).rejects.toMatchObject({ kind: "network" });
+    await vi.advanceTimersByTimeAsync(10000);
+    await rejected;
+    expect(fetcher).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});

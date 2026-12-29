@@ -108,7 +108,7 @@ test("Registration UI completion install", async ({ page }, info) => {
   });
   await page.goto(route);
   await page.getByRole("button", { name: "Начать подключение" }).click();
-  await expect(page.getByText("Ожидаем добавление бота")).toBeVisible();
+  await expect(page.getByText("Подключите бота к чату группы")).toBeVisible();
   expect(issues).toBe(1);
   state = selected;
   await resume(page);
@@ -119,7 +119,7 @@ test("Registration UI completion install", async ({ page }, info) => {
   await expect(install).toBeVisible();
   expect(cancels).toBe(1);
   await page.getByRole("button", { name: "Начать подключение" }).click();
-  await expect(page.getByText("Ожидаем добавление бота")).toBeVisible();
+  await expect(page.getByText("Подключите бота к чату группы")).toBeVisible();
   state = selected;
   await page.getByRole("button", { name: "Проверить статус" }).click();
   await page.getByRole("button", { name: "Подтвердить чат" }).click();
@@ -216,7 +216,7 @@ test("Registration UI completion expiry", async ({ page }, info) => {
   await page.goto(route);
   await expect(page.getByText("Время подключения истекло")).toBeVisible();
   await page.getByRole("button", { name: "Начать заново" }).click();
-  await expect(page.getByText("Ожидаем добавление бота")).toBeVisible();
+  await expect(page.getByText("Подключите бота к чату группы")).toBeVisible();
   state = { ...membership, status: "connection_lost" };
   await resume(page);
   const alert = page.getByRole("alert");
@@ -275,18 +275,80 @@ test("Registration UI completion preparation", async ({ page }, info) => {
     });
   });
   await page.goto(route + "?preparation");
-  await expect(page.getByText("Общее расписание")).toBeVisible();
-  await expect(page.getByText("Индивидуальное расписание")).toBeVisible();
-  await expect(page.getByText("Посещаемость")).toBeVisible();
-  await expect(page.getByText("Успеваемость")).toBeVisible();
+  const progress = page.getByRole("progressbar");
+  await expect(progress).toHaveAttribute("aria-valuenow", "55");
+  const canvas = progress.locator("canvas");
+  await expect(canvas).toHaveAttribute("data-percent", "55");
+  await expect(page.locator(".completion-task-done")).toHaveCount(2);
+  await expect(page.locator(".completion-task-running")).toHaveCount(1);
+  await expect(page.locator(".completion-task-pending")).toHaveCount(1);
+  await expect(page.getByText("Подключение к сервисам")).toBeVisible();
+  await expect(page.getByText("Загрузка расписания")).toBeVisible();
+  await expect(page.getByText("Синхронизация данных")).toBeVisible();
+  await expect(page.getByText("Подготовка главного экрана")).toBeVisible();
+  const enter = page.getByRole("button", { name: "Войти в приложение" });
+  await expect(enter).toHaveCount(0);
+  const back = page.getByRole("button", { name: "Назад", exact: true });
+  await expect(back).toBeEnabled();
+  await expect(back).toHaveClass("reg-primary");
+  await expect(page.locator(".reg-back")).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
+  const spinner = page.locator(".completion-task-running svg");
+  await expect(spinner).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(spinner).toHaveCSS("animation-name", "preparation-wait");
+  await expect(spinner).toHaveCSS("animation-timing-function", "linear");
+  await expect(spinner).toHaveCSS("animation-duration", "1.65s");
+  await expect(spinner.locator("circle")).toHaveCount(16);
+  await expect(spinner.locator("circle").first()).toHaveCSS(
+    "animation-name",
+    "none",
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const [width, height] of [
+    [320, 568],
+    [360, 677],
+    [360, 690],
+    [400, 644],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const layout = await page.evaluate(() => {
+      const title = document.querySelector(".completion-cloud h1")!;
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      const cloud = title.parentElement!.getBoundingClientRect();
+      const list = document
+        .querySelector(".completion-tasks")!
+        .getBoundingClientRect();
+      return {
+        ratio: range.getBoundingClientRect().width / cloud.width,
+        offset: Math.abs(list.left + list.width / 2 - innerWidth / 2),
+        inset: list.left,
+        bottom: list.bottom,
+      };
+    });
+    expect(layout.ratio).toBeLessThan(0.61);
+    expect(layout.offset).toBeLessThan(1);
+    expect(layout.inset).toBeGreaterThan(width * 0.1);
+    expect(layout.bottom).toBeLessThan((await back.boundingBox())!.y);
+    await page.screenshot({
+      path: info.outputPath(`preparation-${width}-${height}.png`),
+    });
+  }
   await page.screenshot({ path: info.outputPath("06-preparation.png") });
-  prepared = true;
-  await page.getByRole("button", { name: "Проверить статус" }).click();
-  await expect(page.getByText("Всё готово")).toHaveCount(0);
+  await back.click();
+  await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();
   expect(completeCalls).toBe(0);
-  await page.getByRole("button", { name: "Завершить регистрацию" }).click();
-  await expect(page.getByText("Всё готово")).toBeVisible();
+  prepared = true;
+  await page.reload();
+  await expect(progress).toHaveAttribute("aria-valuenow", "100");
+  await expect(enter).toBeEnabled();
+  expect(completeCalls).toBe(0);
+  await enter.click();
+  await expect(
+    page.getByText("Регистрация завершена. Добро пожаловать в StudGroup."),
+  ).toBeVisible();
   expect(completeCalls).toBe(1);
   await page.screenshot({ path: info.outputPath("07-admitted.png") });
 });

@@ -9,8 +9,10 @@ from typing import Any, TypeVar
 
 import ydb
 
+from studgroup_api.adapters.yandex_iam import ServiceAccountCredentials
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
+from studgroup_api.domain.registration import PILOT_CONSENT_VERSION, TEST_CONSENT_VERSION
 from studgroup_api.domain.registration_store import RegistrationRepository
 from studgroup_api.observability import emit_event
 from studgroup_api.storage.ydb_repository import KeyConflict, YdbRepository
@@ -42,14 +44,23 @@ def request_settings(deadline: float) -> Any:
 class YdbStore:
     def __init__(self, settings: Settings) -> None:
         self.database = settings.ydb_database
+        self.allow_prior_pilot = settings.staging_client
+        self.consent_version = (
+            None if settings.registration_client_origin or settings.staging_client else
+            PILOT_CONSENT_VERSION if settings.staging_identity_enabled else TEST_CONSENT_VERSION
+        )
         self.driver: Any = None
         self.pool: Any = None
         if not settings.ydb_endpoint or not settings.ydb_database:
             return
-        credentials = (
-            ydb.AccessTokenCredentials(settings.ydb_access_token.get_secret_value())  # type: ignore[no-untyped-call]
-            if settings.ydb_access_token is not None else ydb.AnonymousCredentials()  # type: ignore[no-untyped-call]
-        )
+        credentials: Any
+        if settings.ydb_service_account_key_file is not None:
+            credentials = ServiceAccountCredentials.from_file(settings.ydb_service_account_key_file)
+        else:
+            credentials = (
+                ydb.AccessTokenCredentials(settings.ydb_access_token.get_secret_value())  # type: ignore[no-untyped-call]
+                if settings.ydb_access_token is not None else ydb.AnonymousCredentials()  # type: ignore[no-untyped-call]
+            )
         root_certificates = (
             Path(settings.ydb_ca_file).read_bytes() if settings.ydb_ca_file else None
         )
@@ -89,7 +100,8 @@ class YdbStore:
             tx = session.transaction(ydb.QuerySerializableReadWrite())  # type: ignore[no-untyped-call]
             try:
                 tx.begin(settings=request_settings(deadline))
-                result = callback(YdbRepository(tx, lambda: request_settings(deadline)))
+                result = callback(YdbRepository(tx, lambda: request_settings(deadline), self.consent_version,
+                                                allow_prior_pilot=self.allow_prior_pilot))
                 self.commit(tx, deadline)
             except BaseException:
                 # Best effort bounded rollback; failure to roll back is not a

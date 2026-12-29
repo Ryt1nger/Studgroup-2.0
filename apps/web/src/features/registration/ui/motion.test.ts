@@ -3,13 +3,13 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { registrationMotion } from "./motion";
 
-it("keeps the approved V3 timeline and directional tokens", () => {
+it("keeps the logo reveal timing and readiness-independent motion tokens", () => {
   expect([
     registrationMotion.iconAt,
     registrationMotion.wordAt,
     registrationMotion.dockAt,
-    registrationMotion.readyAt,
-  ]).toEqual([50, 440, 1180, 1490]);
+  ]).toEqual([50, 440, 1180]);
+  expect(registrationMotion.dockDuration).toBe(520);
   expect(registrationMotion.revealDuration).toBe(700);
   expect(registrationMotion.exitDuration).toBe(160);
 });

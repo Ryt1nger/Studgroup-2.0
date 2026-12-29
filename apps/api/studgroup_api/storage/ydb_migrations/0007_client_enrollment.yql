@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS client_enrollment (
+    user_id Utf8 NOT NULL,
+    group_id Utf8,
+    selection_revision Uint64,
+    account_revision Uint64,
+    verification_revision Utf8,
+    enrollment_revision Utf8,
+    storage_event_id Utf8,
+    access_event_id Utf8,
+    valid_until Timestamp,
+    PRIMARY KEY (user_id)
+);

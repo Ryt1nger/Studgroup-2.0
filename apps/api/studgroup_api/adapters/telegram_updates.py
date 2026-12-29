@@ -66,7 +66,7 @@ class TelegramUpdateHandler:
         self.clock = clock
 
     def authenticate(self, secret_headers: Sequence[str]) -> None:
-        if not self.config.test_bot_enabled:
+        if not self.config.enabled:
             raise UpdateRejected(503)
         if (len(secret_headers) != 1
                 or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", secret_headers[0])

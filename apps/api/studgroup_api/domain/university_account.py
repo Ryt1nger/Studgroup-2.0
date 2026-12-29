@@ -53,10 +53,20 @@ class ConsentInput:
     accepted: bool
 
 
-def validate_consents(inputs: tuple[ConsentInput, ...]) -> None:
-    if len(inputs) != len(DOCUMENTS):
+CLIENT_DOCUMENTS = (
+    Document(Purpose.STORAGE, "lk-storage-v1",
+             "Разрешаю StudGroup хранить мои логин и пароль от ЛК РАНХиГС в зашифрованном виде "
+             "для синхронизации учебных данных до отключения личного кабинета."),
+    Document(Purpose.ACCESS, "lk-access-v1",
+             "Разрешаю StudGroup входить в мой ЛК РАНХиГС и получать сведения о группе, "
+             "расписании, посещаемости и успеваемости для работы приложения."),
+)
+
+
+def validate_consents(inputs: tuple[ConsentInput, ...], documents: tuple[Document, ...] = DOCUMENTS) -> None:
+    if len(inputs) != len(documents):
         raise AccountError("university_consent_required")
-    for doc in DOCUMENTS:
+    for doc in documents:
         matches = [item for item in inputs if item.purpose == doc.purpose]
         if len(matches) != 1:
             raise AccountError("university_consent_required")
@@ -149,7 +159,7 @@ class AccountState:
         for purpose, slot in ((Purpose.STORAGE, self.storage), (Purpose.ACCESS, self.access)):
             if slot.acceptance is not None and (
                 slot.acceptance.purpose != purpose or slot.acceptance.event_type != "accepted"
-                or slot.acceptance.synthetic is not True
+                or type(slot.acceptance.synthetic) is not bool
             ):
                 raise AccountError("account_invariant")
         if self.verified_revision is not None and (
@@ -187,8 +197,9 @@ def validate_owner(state: AccountState, context: AuthorizedContext) -> None:
 
 
 def view(state: AccountState) -> AccountView:
-    storage = current_consent(state.storage, DOCUMENTS[0])
-    access = current_consent(state.access, DOCUMENTS[1])
+    docs = CLIENT_DOCUMENTS if state.storage.acceptance and not state.storage.acceptance.synthetic else DOCUMENTS
+    storage = current_consent(state.storage, docs[0])
+    access = current_consent(state.access, docs[1])
     verified = (
         state.verified_revision is not None
         and storage == access == ConsentStatus.ACCEPTED

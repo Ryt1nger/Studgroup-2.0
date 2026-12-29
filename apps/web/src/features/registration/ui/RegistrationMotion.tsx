@@ -4,93 +4,138 @@ import {
   type RegistrationStepTransitionProps,
 } from "./motion";
 
-export type IntroPhase = "initial" | "icon" | "word" | "dock" | "ready";
+export type IntroPhase =
+  | "initial"
+  | "icon"
+  | "word"
+  | "hold"
+  | "dock"
+  | "ready";
 
-// App-instance memory only. Remounting a step, switching account or
-// reconnecting must not replay the decorative intro or retain old fields.
+// One intro per app instance; never replay when the session or step changes.
 let introClaimed = false;
 
-export function useRegistrationIntro(requested: boolean, interrupted: boolean) {
+export function useRegistrationIntro(
+  requested: boolean,
+  interrupted: boolean,
+  assetsReady = true,
+  contentReady = true,
+) {
   const claimedHere = useRef(false);
-  const [phase, setPhase] = useState<IntroPhase>(() =>
-    requested &&
-    !introClaimed &&
-    !interrupted &&
-    !document.hidden &&
-    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "initial"
-      : "ready",
-  );
+  const [phase, setPhase] = useState<IntroPhase>(() => {
+    if (!requested || introClaimed || interrupted) return "ready";
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    return document.hidden || reduced.matches ? "hold" : "initial";
+  });
   const completed = useRef(phase === "ready");
   const [snapped, setSnapped] = useState(false);
+
+  // The logo reveal runs independently of the network. Its last phase is a
+  // stationary, fully revealed logo, not a timed transition into empty UI.
   useLayoutEffect(() => {
     if (!requested || completed.current) {
       if (requested) introClaimed = true;
       return;
     }
+    if (!assetsReady && !interrupted) return;
     if (interrupted || (introClaimed && !claimedHere.current)) {
       completed.current = true;
-      setSnapped(true);
       setPhase("ready");
       return;
     }
     introClaimed = true;
     claimedHere.current = true;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const viewport = window.visualViewport;
-    const height = viewport?.height ?? window.innerHeight;
     const timers: number[] = [];
     let cancelled = false;
+    let started = false;
     const cleanup = () => {
       cancelled = true;
       timers.forEach(window.clearTimeout);
       reduced.removeEventListener("change", onReduced);
       document.removeEventListener("visibilitychange", onVisibility);
-      viewport?.removeEventListener("resize", onResize);
-      window.removeEventListener("resize", onResize);
     };
-    const finish = (snap: boolean) => {
+    const snap = () => {
       if (cancelled) return;
       cleanup();
-      completed.current = true;
-      if (snap) setSnapped(true);
-      setPhase("ready");
-    };
-    const onVisibility = () => {
-      if (document.hidden) finish(true);
-    };
-    const onResize = () => {
-      if ((viewport?.height ?? window.innerHeight) < height - 80) finish(true);
+      setSnapped(true);
+      setPhase((current) =>
+        current === "dock" || current === "ready" ? "ready" : "hold",
+      );
     };
     const onReduced = () => {
-      if (reduced.matches) finish(true);
+      if (reduced.matches) snap();
     };
-    if (reduced.matches || document.hidden || height < 400) {
-      finish(true);
+    const onVisibility = () => {
+      if (document.hidden) snap();
+    };
+    if (reduced.matches || document.hidden) {
+      snap();
       return cleanup;
     }
-    // A single continuous DOM composition; timers control only visual phases.
     const schedule = (ms: number, next: IntroPhase) => {
       timers.push(
         window.setTimeout(() => {
-          if (cancelled) return;
-          if (next === "ready") finish(false);
-          else setPhase(next);
+          if (!cancelled) setPhase(next);
         }, ms),
       );
     };
-    schedule(registrationMotion.iconAt, "icon");
-    schedule(registrationMotion.wordAt, "word");
-    schedule(registrationMotion.dockAt, "dock");
-    schedule(registrationMotion.readyAt, "ready");
+    const start = () => {
+      if (cancelled || started) return;
+      started = true;
+      schedule(registrationMotion.iconAt, "icon");
+      schedule(registrationMotion.wordAt, "word");
+      schedule(registrationMotion.dockAt, "hold");
+    };
+    start();
     reduced.addEventListener("change", onReduced);
     document.addEventListener("visibilitychange", onVisibility);
-    viewport?.addEventListener("resize", onResize);
-    window.addEventListener("resize", onResize);
     return cleanup;
-    // One schedule per mount. Phase updates must not restart the timeline.
-    // The effect is re-run only for explicit interruption or request change.
-  }, [requested, interrupted]);
+  }, [requested, interrupted, assetsReady]);
+
+  // Both readiness gates must be satisfied: the brand reveal has finished
+  // and a real, server-confirmed screen is mounted behind it. Two frames
+  // allow the already-mounted screen to settle before the dock movement.
+  useLayoutEffect(() => {
+    if (
+      !requested ||
+      interrupted ||
+      !assetsReady ||
+      phase !== "hold" ||
+      !contentReady
+    )
+      return;
+    if (
+      snapped ||
+      document.hidden ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setPhase("ready");
+      return;
+    }
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setPhase("dock"));
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [requested, interrupted, phase, assetsReady, contentReady, snapped]);
+
+  useLayoutEffect(() => {
+    if (phase === "ready") {
+      completed.current = true;
+      return;
+    }
+    if (phase !== "dock") return;
+    const timer = window.setTimeout(
+      () => setPhase("ready"),
+      registrationMotion.dockDuration,
+    );
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
   return {
     phase: !requested || interrupted ? ("ready" as const) : phase,
     interrupted: interrupted || snapped,

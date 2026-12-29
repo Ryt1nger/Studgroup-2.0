@@ -123,6 +123,9 @@ export function preparationView(state: PreparationProjection): CompletionState {
   return {
     kind: "preparing",
     rows: state.rows,
+    telegram: state.blockers.includes("telegram_membership_required")
+      ? "pending"
+      : "done",
     canComplete: state.canComplete,
     failed: Object.values(state.rows).includes("error"),
   };

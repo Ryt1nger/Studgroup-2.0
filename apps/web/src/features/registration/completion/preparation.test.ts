@@ -89,3 +89,38 @@ describe("preparation projection", () => {
     expect(() => decodePreparation(data)).toThrow();
   });
 });
+
+it.each(["queued", "not_started", "retry_wait"])(
+  "waits indefinitely for %s sources without granting entry",
+  (status) => {
+    const waiting = { ...job, status, stage: "waiting", attempts: 0 };
+    for (const [shared, personal] of [
+      [waiting, waiting],
+      [done, waiting],
+      [waiting, done],
+    ]) {
+      const view = preparationView(
+        decodePreparation({
+          ...pending,
+          shared,
+          personal,
+          blockers: [
+            "telegram_membership_required",
+            ...(shared === waiting ? ["public_data_pending"] : []),
+            ...(personal === waiting ? ["personal_data_pending"] : []),
+          ],
+        }),
+      );
+      expect(view).toMatchObject({
+        kind: "preparing",
+        canComplete: false,
+        failed: false,
+        telegram: "pending",
+        rows: {
+          "group-schedule": shared === done ? "done" : "pending",
+          "personal-schedule": personal === done ? "done" : "pending",
+        },
+      });
+    }
+  },
+);

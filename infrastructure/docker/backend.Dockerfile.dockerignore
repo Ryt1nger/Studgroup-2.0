@@ -1,7 +1,13 @@
 **
 !apps/
+!apps/backend/
+!apps/backend/src/
+!apps/backend/src/studgroup/
+!apps/backend/src/studgroup/*.py
+!apps/backend/src/studgroup/*.pyi
 !apps/api/
 !apps/api/**
+apps/api/studgroup
 !apps/worker/
 !apps/worker/**
 **/.env

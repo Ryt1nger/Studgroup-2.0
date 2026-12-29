@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from studgroup_api.adapters.admin_diagnostics import configure, publish_system
 from studgroup_api.domain.health import DependencyUnavailable
 
 LOGGER = logging.getLogger("studgroup")
@@ -20,6 +21,7 @@ def configure_logging() -> None:
         LOGGER.addHandler(handler)
     LOGGER.setLevel(logging.INFO)
     LOGGER.propagate = False
+    configure()
     # Driver/pool diagnostics and raw access URLs are not safe to emit verbatim.
     for name in ("sqlalchemy", "psycopg", "uvicorn.access", "ydb", "grpc"):
         logging.getLogger(name).setLevel(logging.CRITICAL + 1)
@@ -53,6 +55,7 @@ def emit_event(
             separators=(",", ":"),
         ),
     )
+    publish_system(event, error_kind)
 
 
 def emit_failure(

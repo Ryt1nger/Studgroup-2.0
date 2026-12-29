@@ -39,11 +39,9 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
   const dots = particles.map(() => ({
     x: 0,
     y: 0,
-    depth: 0,
     radius: 0,
     opacity: 0,
   }));
-  const order = dots.slice();
   return (t: number, w: number) => {
     const R = w * 0.398;
     const scale = w / 400;
@@ -93,7 +91,6 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
       if (!dot) return;
       dot.x = w / 2 + x * R * persp;
       dot.y = w / 2 + y * R * persp;
-      dot.depth = depth;
       dot.radius =
         (0.32 + p.s * 0.21 + Math.pow(energy, 2) * 2.1) * persp * scale;
       dot.opacity = Math.min(
@@ -103,10 +100,10 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
           flicker,
       );
     });
-    order.sort((a, b) => a.depth - b.depth);
+    // Black alpha over black is order independent.
     ctx.clearRect(0, 0, w, w);
     ctx.fillStyle = "#000";
-    for (const dot of order) {
+    for (const dot of dots) {
       ctx.globalAlpha = dot.opacity;
       ctx.beginPath();
       ctx.arc(dot.x, dot.y, Math.max(0.2, dot.radius), 0, Math.PI * 2);

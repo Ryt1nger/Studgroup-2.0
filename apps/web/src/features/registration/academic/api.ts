@@ -52,7 +52,11 @@ function decodeCatalog(value: unknown): InstitutionCatalog {
   return { institutions };
 }
 
-function checkState(result: RegistrationState, prior: RegistrationState) {
+function checkState(
+  result: RegistrationState,
+  prior: RegistrationState,
+  allowGroupChange = false,
+) {
   if (
     result.user_id !== prior.user_id ||
     result.registration_session_id !== prior.registration_session_id
@@ -66,6 +70,7 @@ function checkState(result: RegistrationState, prior: RegistrationState) {
   const group = result.academic_group;
   if (
     (old &&
+      !allowGroupChange &&
       (!group ||
         old.id !== group.id ||
         old.institution_id !== group.institution_id ||
@@ -163,7 +168,11 @@ export function createAcademicGroupApi(
         }),
       );
     },
-    save(request: AcademicRequest, input: AcademicGroupInput) {
+    save(
+      request: AcademicRequest,
+      input: AcademicGroupInput,
+      allowGroupChange = false,
+    ) {
       return current(request, async () => {
         const result = await client.request({
           path: "/registration/academic-group" satisfies keyof paths,
@@ -178,7 +187,7 @@ export function createAcademicGroupApi(
           signal: request.signal,
           decode: decodeState,
         });
-        checkState(result, request.state);
+        checkState(result, request.state, allowGroupChange);
         if (
           (result.next_step !== "university_account" &&
             result.next_step !== "bot_connection") ||

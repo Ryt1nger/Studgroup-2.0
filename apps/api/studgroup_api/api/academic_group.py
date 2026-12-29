@@ -43,6 +43,7 @@ class SaveAcademicGroupRequest(BaseModel):
 def academic_service(request: Request) -> AcademicGroupService:
     return AcademicGroupService(
         service(request), AcademicGroupCatalog(cast(Database, request.app.state.database)),
+        request.app.state.university_account_cipher,
     )
 
 

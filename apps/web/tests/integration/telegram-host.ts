@@ -1,7 +1,7 @@
 import { emitEvent, mockTelegramEnv } from "@tma.js/sdk";
 import { startTelegram } from "../../src/platform/telegram/adapter";
 
-export async function exerciseTelegramHost() {
+export async function exerciseTelegramHost(desktop = false) {
   const calls: string[] = [];
   const theme = { bg_color: "#112233", text_color: "#ffffff" } as const;
   const insets = { left: 0, top: 12, right: 0, bottom: 8 };
@@ -16,13 +16,13 @@ export async function exerciseTelegramHost() {
       tgWebAppThemeParams: JSON.stringify(theme),
       tgWebAppData: proof,
       tgWebAppVersion: "8.0",
-      tgWebAppPlatform: "android",
+      tgWebAppPlatform: desktop ? "macos" : "android",
     }),
     onEvent(event) {
       calls.push(event.name);
       if (event.name === "web_app_request_theme") {
         emitEvent("theme_changed", { theme_params: theme });
-      } else if (event.name === "web_app_request_viewport") {
+      } else if (event.name === "web_app_request_viewport" && !desktop) {
         emitEvent("viewport_changed", {
           height: 600,
           width: 360,

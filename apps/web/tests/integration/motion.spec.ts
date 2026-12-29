@@ -69,7 +69,7 @@ test("Registration UI: V3 intro is one continuous logo with transparent silhouet
         .locator(".reg-logo")
         .evaluate((el) => Math.round(el.getBoundingClientRect().width)),
     )
-    .toBe(183);
+    .toBe(160);
   await page.waitForTimeout(430);
   await page.screenshot({ path: info.outputPath("v3-04-name.png") });
   const result = await page.evaluate(() =>
@@ -83,7 +83,14 @@ test("Registration UI: V3 intro is one continuous logo with transparent silhouet
       }
     ).sgIntroProbe(),
   );
-  expect(result.phases).toEqual(["initial", "icon", "word", "dock", "ready"]);
+  expect(result.phases).toEqual([
+    "initial",
+    "icon",
+    "word",
+    "hold",
+    "dock",
+    "ready",
+  ]);
   expect(result.stable).toBe(true);
   expect(result.blocked).toBe(true);
   await expect(page.getByRole("img", { name: "StudGroup" })).toHaveCount(1);

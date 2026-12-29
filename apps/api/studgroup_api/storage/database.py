@@ -1,5 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,6 +17,11 @@ class Base(DeclarativeBase):
 
 class Database:
     def __init__(self, settings: Settings) -> None:
+        connect_args: dict[str, Any] = {"connect_timeout": 3, "options": "-c statement_timeout=3000"}
+        if settings.database_ca_file is not None:
+            if not Path(settings.database_ca_file).is_file():
+                raise RuntimeError("Database CA file unavailable")
+            connect_args["sslrootcert"] = settings.database_ca_file
         self.engine = create_engine(
             settings.database_url.get_secret_value(),
             pool_pre_ping=True,
@@ -24,7 +31,7 @@ class Database:
             pool_timeout=3,
             pool_recycle=300,
             hide_parameters=True,
-            connect_args={"connect_timeout": 3, "options": "-c statement_timeout=3000"},
+            connect_args=connect_args,
         )
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
 

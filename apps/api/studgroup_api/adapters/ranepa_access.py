@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from studgroup_api.adapters.admin_diagnostics import Code, publish
 from studgroup_api.domain.academic_group import normalize_group_code
 from studgroup_api.domain.registration import RegistrationError
 
@@ -150,43 +151,62 @@ async def login_cabinet(page: Any, login: str, password: str) -> CabinetStatus:
     for an authorized human/official flow on that same isolated page.
     The caller must separately verify account identity and academic enrollment.
     """
+    run = uuid4()
+
+    def finish(state: CabinetStatus) -> CabinetStatus:
+        code = {
+            CabinetStatus.ACTION_REQUIRED: Code.LK_ACTION_REQUIRED,
+            CabinetStatus.INVALID_CREDENTIALS: Code.LK_LOGIN_REJECTED,
+            CabinetStatus.SESSION_VISIBLE: Code.LK_SESSION_VISIBLE,
+            CabinetStatus.PENDING: Code.LK_AUTH_FAILED,
+        }.get(state, Code.LK_AUTH_FAILED)
+        publish(code, run=run)
+        return state
+
     if not login or not password:
-        return CabinetStatus.INVALID_CREDENTIALS
+        return finish(CabinetStatus.INVALID_CREDENTIALS)
     try:
         async with asyncio.timeout(90):
+            publish(Code.LK_PAGE_OPEN, run=run)
             response = await page.goto(
                 CABINET_URL, wait_until="domcontentloaded", timeout=25000
             )
+            if response is not None and response.status == 200:
+                publish(Code.LK_PAGE_LOADED, run=run)
             state = await inspect_cabinet(page)
             if state == CabinetStatus.ACTION_REQUIRED:
-                return state
+                return finish(state)
             if response is None or response.status != 200:
-                return CabinetStatus.UNAVAILABLE
+                return finish(CabinetStatus.UNAVAILABLE)
             for _ in range(24):
                 if state != CabinetStatus.PENDING:
                     break
                 await asyncio.sleep(0.5)
                 state = await inspect_cabinet(page)
             if state != CabinetStatus.LOGIN_REQUIRED:
-                return state
+                return finish(state)
             if not trusted_origin(str(page.url)):
-                return CabinetStatus.UNEXPECTED_ORIGIN
+                return finish(CabinetStatus.UNEXPECTED_ORIGIN)
+            publish(Code.LK_FORM_FOUND, run=run)
             await page.get_by_placeholder("Логин", exact=True).fill(login, timeout=8000)
             if not trusted_origin(str(page.url)):
-                return CabinetStatus.UNEXPECTED_ORIGIN
+                return finish(CabinetStatus.UNEXPECTED_ORIGIN)
             await page.locator('input[type="password"]').fill(password, timeout=8000)
             if not trusted_origin(str(page.url)):
-                return CabinetStatus.UNEXPECTED_ORIGIN
+                return finish(CabinetStatus.UNEXPECTED_ORIGIN)
+            publish(Code.LK_FORM_FILLED, run=run)
             await page.get_by_role("button", name="Войти", exact=True).click(timeout=8000)
+            publish(Code.LK_FORM_SUBMITTED, run=run)
+            publish(Code.LK_RESPONSE_WAIT, run=run)
             for _ in range(90):
                 state = await inspect_cabinet(page)
                 if state not in (CabinetStatus.LOGIN_REQUIRED, CabinetStatus.PENDING):
-                    return state
+                    return finish(state)
                 await asyncio.sleep(0.5)
-            return CabinetStatus.PENDING
+            return finish(CabinetStatus.PENDING)
     except Exception:
         # Never serialize external exceptions, page contents, credentials or URLs.
-        return CabinetStatus.UNAVAILABLE
+        return finish(CabinetStatus.UNAVAILABLE)
 
 
 async def discover_public_group(page: Any, code: str) -> PublicGroupResult:

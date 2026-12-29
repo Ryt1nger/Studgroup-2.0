@@ -10,13 +10,16 @@ export class ErrorBoundary extends Component<
   }
   override render() {
     if (this.state.failed) {
-      return (
-        <main className="app-shell">
-          <h1>Не удалось открыть приложение</h1>
-          <button onClick={() => window.location.reload()}>Повторить</button>
-        </main>
-      );
+      return <LaunchError />;
     }
     return this.props.children;
   }
+}
+
+export function LaunchError() {
+  return (
+    <main className="app-shell" role="alert">
+      <h1>Ошибка. Перезапустите приложение.</h1>
+    </main>
+  );
 }
