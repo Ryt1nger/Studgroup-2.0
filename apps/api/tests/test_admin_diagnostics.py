@@ -102,11 +102,13 @@ def test_worker_notices_follow_committed_transitions(monkeypatch, kind, outcome)
     runs = {call.kwargs["run"] for call in notices.call_args_list}
     assert len(runs) == 1
     lost = [call for call in notices.call_args_list if call.args[0] == Code(f"{prefix}_LEASE_LOST")]
+    not_saved = [call for call in notices.call_args_list if call.args[0] == Code(f"{prefix}_RESULT_NOT_SAVED")]
     if outcome.startswith("stale"):
         assert final == []
-        assert len(lost) == 1
+        assert len(lost) == int(outcome == "stale_fail")
+        assert len(not_saved) == int(outcome == "stale_save")
     else:
-        assert not lost
+        assert not lost and not not_saved
         suffix = {"saved": "SAVED", "retry": "RETRY_WAIT", "failed": "FAILED"}[outcome]
         assert len(final) == 1
         assert final[0].args[0] == Code(f"{prefix}_{suffix}")
