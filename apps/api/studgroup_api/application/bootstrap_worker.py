@@ -3,7 +3,7 @@
 from time import monotonic
 from uuid import uuid4
 
-from studgroup_api.adapters.admin_diagnostics import Code, publish
+from studgroup_api.adapters.admin_diagnostics import Code, job_run, publish
 from studgroup_api.domain.bootstrap import (
     MAX_ATTEMPTS,
     BootstrapAdapters,
@@ -32,7 +32,8 @@ class BootstrapWorker:
         publish(Code.PERSONAL_DATA_STARTED, run=run, count=lease.attempts)
         # The adapter is invoked only after the claim commit is confirmed.
         try:
-            result = self.adapters.personal(lease.task)
+            with job_run(run):
+                result = self.adapters.personal(lease.task)
             validate_personal(lease.task, result)
             publish(Code.PERSONAL_DATA_VALIDATED, run=run)
         except BootstrapFailure as exc:
@@ -42,6 +43,8 @@ class BootstrapWorker:
                     Code.PERSONAL_DATA_RETRY_WAIT if retry else Code.PERSONAL_DATA_FAILED,
                     run=run, count=lease.attempts, duration_ms=int((monotonic() - started) * 1000),
                 )
+            else:
+                publish(Code.PERSONAL_DATA_LEASE_LOST, run=run, count=lease.attempts)
         except Exception:
             if self.personal.fail(lease, "source_unavailable", True):
                 retry = lease.attempts < MAX_ATTEMPTS
@@ -50,14 +53,20 @@ class BootstrapWorker:
                     run=run, count=lease.attempts, duration_ms=int((monotonic() - started) * 1000),
                     error_kind="source_unavailable",
                 )
+            else:
+                publish(Code.PERSONAL_DATA_LEASE_LOST, run=run, count=lease.attempts)
         else:
             # Unknown receipt commit propagates; do not mark failed or rerun
             # external work blindly. An expired lease is reclaimed by a worker.
-            if self.personal.persisting(lease) and self.personal.succeed(lease, result):
-                publish(
-                    Code.PERSONAL_DATA_SAVED, run=run, count=lease.attempts,
-                    duration_ms=int((monotonic() - started) * 1000),
-                )
+            if self.personal.persisting(lease):
+                publish(Code.PERSONAL_DATA_PERSISTING, run=run, count=lease.attempts)
+                if self.personal.succeed(lease, result):
+                    publish(
+                        Code.PERSONAL_DATA_SAVED, run=run, count=lease.attempts,
+                        duration_ms=int((monotonic() - started) * 1000),
+                    )
+                    return True
+            publish(Code.PERSONAL_DATA_LEASE_LOST, run=run, count=lease.attempts)
         return True
 
     def _public(self) -> bool:
@@ -68,7 +77,8 @@ class BootstrapWorker:
         started = monotonic()
         publish(Code.PUBLIC_SCHEDULE_STARTED, run=run, count=lease.attempts)
         try:
-            result = self.adapters.public(lease.task)
+            with job_run(run):
+                result = self.adapters.public(lease.task)
             validate_public(result)
             publish(Code.PUBLIC_SCHEDULE_VALIDATED, run=run)
         except BootstrapFailure as exc:
@@ -78,6 +88,8 @@ class BootstrapWorker:
                     Code.PUBLIC_SCHEDULE_RETRY_WAIT if retry else Code.PUBLIC_SCHEDULE_FAILED,
                     run=run, count=lease.attempts, duration_ms=int((monotonic() - started) * 1000),
                 )
+            else:
+                publish(Code.PUBLIC_SCHEDULE_LEASE_LOST, run=run, count=lease.attempts)
         except Exception:
             if self.public.fail(lease, "source_unavailable", True):
                 retry = lease.attempts < MAX_ATTEMPTS
@@ -86,12 +98,18 @@ class BootstrapWorker:
                     run=run, count=lease.attempts, duration_ms=int((monotonic() - started) * 1000),
                     error_kind="source_unavailable",
                 )
+            else:
+                publish(Code.PUBLIC_SCHEDULE_LEASE_LOST, run=run, count=lease.attempts)
         else:
-            if self.public.persisting(lease) and self.public.succeed(lease, result):
-                publish(
-                    Code.PUBLIC_SCHEDULE_SAVED, run=run, count=lease.attempts,
-                    duration_ms=int((monotonic() - started) * 1000),
-                )
+            if self.public.persisting(lease):
+                publish(Code.PUBLIC_SCHEDULE_PERSISTING, run=run, count=lease.attempts)
+                if self.public.succeed(lease, result):
+                    publish(
+                        Code.PUBLIC_SCHEDULE_SAVED, run=run, count=lease.attempts,
+                        duration_ms=int((monotonic() - started) * 1000),
+                    )
+                    return True
+            publish(Code.PUBLIC_SCHEDULE_LEASE_LOST, run=run, count=lease.attempts)
         return True
 
     def run_once(self) -> bool:
