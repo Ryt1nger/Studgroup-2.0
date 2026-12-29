@@ -75,6 +75,7 @@ class RealEnrollment:
     user_id: UUID
     account_revision: int
     observed_group_code: str
+    selection_version: int
     storage_event_id: UUID
     access_event_id: UUID
     observed_at: datetime
