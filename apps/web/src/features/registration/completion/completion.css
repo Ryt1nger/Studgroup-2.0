@@ -136,8 +136,9 @@
   margin: 0 auto;
   padding: 0;
   display: grid;
-  inline-size: min(100%, 72vw, 324px);
-  max-inline-size: 78vw;
+  /* Constrain the list against the actual content box, including WebView safe areas. */
+  inline-size: min(90%, 72vw, 324px);
+  max-inline-size: 90%;
   min-inline-size: 0;
   gap: clamp(14px, 2.2vh, 21px);
   list-style: none;
@@ -263,7 +264,7 @@
 }
 @media (max-width: 360px) {
   .completion-tasks {
-    inline-size: min(100%, 78vw, max(248px, 72vw));
+    inline-size: min(90%, 78vw, max(248px, 72vw));
     gap: 12px;
   }
   .completion-tasks li {
