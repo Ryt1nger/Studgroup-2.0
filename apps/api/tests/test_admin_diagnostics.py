@@ -3,7 +3,14 @@ from uuid import uuid4
 
 import pytest
 
-from studgroup_api.adapters.admin_diagnostics import Code, Config, Notice, Publisher, current_run, job_run
+from studgroup_api.adapters.admin_diagnostics import (
+    Code,
+    Config,
+    Notice,
+    Publisher,
+    current_run,
+    job_run,
+)
 from studgroup_api.application import bootstrap_worker
 from studgroup_api.domain.bootstrap import (
     MAX_ATTEMPTS,
