@@ -120,7 +120,7 @@
   text-align: center;
   /* Older Android WebViews discard the entire declaration containing cqi. */
   font-size: 12px;
-  font-size: clamp(10px, min(3.48vw, 4.35vh - 15.225px), 15.66px);
+  font-size: clamp(9.5px, min(3.28vw, 4.1vh - 14.35px), 14.76px);
   line-height: 1.25;
   font-weight: 450;
   letter-spacing: -0.025em;
@@ -129,7 +129,7 @@
 }
 @supports (font-size: 1cqi) {
   .completion-cloud h1 {
-    font-size: clamp(10px, 4.35cqi, 16px);
+    font-size: clamp(9.5px, 4.1cqi, 15px);
   }
 }
 .completion-tasks {
@@ -137,6 +137,8 @@
   padding: 0;
   display: grid;
   inline-size: min(100%, 72vw, 324px);
+  max-inline-size: 78vw;
+  min-inline-size: 0;
   gap: clamp(14px, 2.2vh, 21px);
   list-style: none;
 }
@@ -264,7 +266,7 @@
 }
 @media (max-width: 360px) {
   .completion-tasks {
-    inline-size: min(100%, max(248px, 72vw));
+    inline-size: min(100%, 78vw, max(248px, 72vw));
     gap: 12px;
   }
   .completion-tasks li {
