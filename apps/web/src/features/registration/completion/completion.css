@@ -151,9 +151,9 @@
   margin: 0 auto;
   padding: 0;
   display: grid;
-  /* Constrain the list against the actual content box, including WebView safe areas. */
-  inline-size: min(90%, 72vw, 324px);
-  max-inline-size: 90%;
+  /* Size against the actual padded registration content, not the WebView viewport. */
+  inline-size: 88%;
+  max-inline-size: 324px;
   min-inline-size: 0;
   gap: clamp(14px, 2.2vh, 21px);
   list-style: none;
@@ -280,7 +280,6 @@
 }
 @media (max-width: 360px) {
   .completion-tasks {
-    inline-size: min(90%, 78vw, max(248px, 72vw));
     gap: 12px;
   }
   .completion-tasks li {
