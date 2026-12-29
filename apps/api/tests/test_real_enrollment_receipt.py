@@ -34,7 +34,7 @@ def scenario():
         storage=ConsentSlot(ConsentStatus.ACCEPTED, storage),
         access=ConsentSlot(ConsentStatus.ACCEPTED, access),
     )
-    proof = RealEnrollment(task.user_id, task.account_revision, "БИ-123",
+    proof = RealEnrollment(task.user_id, task.account_revision, "БИ-123", task.selection_version,
                            storage.event_id, access.event_id, now)
     result = PersonalResult("data", "verified", "enrolled", task.group_id,
                             True, True, True, proof)
@@ -61,6 +61,7 @@ def test_real_enrollment_rejects_synthetic_and_stale_evidence(scenario):
         None,
         replace(proof, user_id=uuid4()),
         replace(proof, account_revision=1),
+        replace(proof, selection_version=2),
         replace(proof, observed_group_code="БИ-124"),
         replace(proof, observed_group_code="invalid!"),
         replace(proof, storage_event_id=uuid4()),
