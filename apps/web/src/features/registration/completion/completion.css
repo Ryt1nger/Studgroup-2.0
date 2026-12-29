@@ -116,7 +116,7 @@
 }
 .completion-cloud h1 {
   position: absolute;
-  inset: 56% 0 auto;
+  inset: 93% 0 auto;
   text-align: center;
   /* Older Android WebViews discard the entire declaration containing cqi. */
   font-size: 12px;
@@ -184,18 +184,15 @@
   color: var(--reg-ink);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .completion-task-running circle {
-    animation: preparation-wait 1280ms ease-in-out infinite;
-    animation-delay: var(--dot-delay);
+  .completion-task-running svg {
+    transform-origin: center;
+    animation: preparation-wait 1.65s linear infinite;
+    will-change: transform;
   }
 }
 @keyframes preparation-wait {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  65% {
-    opacity: 0.14;
+  to {
+    transform: rotate(1turn);
   }
 }
 @media (max-height: 510px) {

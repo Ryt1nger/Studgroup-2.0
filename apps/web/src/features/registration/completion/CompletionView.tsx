@@ -242,11 +242,6 @@ function PreparationPanel({ state }: { state: Preparing }) {
                         cx="12"
                         cy="2"
                         r="1.15"
-                        style={
-                          {
-                            "--dot-delay": (i - 16) * 80 + "ms",
-                          } as React.CSSProperties
-                        }
                         fill="currentColor"
                         opacity={0.2 + i / 19}
                         transform={`rotate(${i * 22.5} 12 12)`}
