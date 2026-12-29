@@ -270,7 +270,8 @@
     font-size: 15px;
   }
   .completion-cloud {
-    inline-size: min(100%, 80vw, max(160px, var(--sg-visible-height, 100vh) - 370px));
+    --prep-height: var(--sg-visible-height, 100vh);
+    inline-size: min(100%, 80vw, max(160px, var(--prep-height) - 370px));
     margin-block-end: 14px;
   }
   .completion-tasks {
