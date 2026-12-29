@@ -6,7 +6,12 @@ from uuid import uuid4
 
 import pytest
 
-from studgroup_api.domain.bootstrap import PersonalLease, PersonalResult, PersonalTask, RealEnrollment
+from studgroup_api.domain.bootstrap import (
+    PersonalLease,
+    PersonalResult,
+    PersonalTask,
+    RealEnrollment,
+)
 from studgroup_api.domain.university_account import (
     CLIENT_DOCUMENTS,
     AccountState,
