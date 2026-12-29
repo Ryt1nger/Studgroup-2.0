@@ -293,16 +293,17 @@ test("Registration UI completion preparation", async ({ page }, info) => {
   await expect(back).toHaveClass("reg-primary");
   await expect(page.locator(".reg-back")).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
-  const dots = page.locator(".completion-task-running circle");
-  await expect(dots.first()).toHaveCSS("animation-name", "none");
+  const spinner = page.locator(".completion-task-running svg");
+  await expect(spinner).toHaveCSS("animation-name", "none");
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await expect(dots.first()).toHaveCSS("animation-name", "preparation-wait");
-  expect(
-    await dots.evaluateAll(
-      (nodes) =>
-        new Set(nodes.map((n) => getComputedStyle(n).animationDelay)).size,
-    ),
-  ).toBe(16);
+  await expect(spinner).toHaveCSS("animation-name", "preparation-wait");
+  await expect(spinner).toHaveCSS("animation-timing-function", "linear");
+  await expect(spinner).toHaveCSS("animation-duration", "1.65s");
+  await expect(spinner.locator("circle")).toHaveCount(16);
+  await expect(spinner.locator("circle").first()).toHaveCSS(
+    "animation-name",
+    "none",
+  );
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const [width, height] of [
     [320, 568],
