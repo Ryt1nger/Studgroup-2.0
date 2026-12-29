@@ -66,7 +66,9 @@ class BootstrapWorker:
                         duration_ms=int((monotonic() - started) * 1000),
                     )
                     return True
-            publish(Code.PERSONAL_DATA_LEASE_LOST, run=run, count=lease.attempts)
+                publish(Code.PERSONAL_DATA_RESULT_NOT_SAVED, run=run, count=lease.attempts)
+            else:
+                publish(Code.PERSONAL_DATA_LEASE_LOST, run=run, count=lease.attempts)
         return True
 
     def _public(self) -> bool:
@@ -109,7 +111,9 @@ class BootstrapWorker:
                         duration_ms=int((monotonic() - started) * 1000),
                     )
                     return True
-            publish(Code.PUBLIC_SCHEDULE_LEASE_LOST, run=run, count=lease.attempts)
+                publish(Code.PUBLIC_SCHEDULE_RESULT_NOT_SAVED, run=run, count=lease.attempts)
+            else:
+                publish(Code.PUBLIC_SCHEDULE_LEASE_LOST, run=run, count=lease.attempts)
         return True
 
     def run_once(self) -> bool:
