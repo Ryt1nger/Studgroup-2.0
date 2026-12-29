@@ -5,13 +5,16 @@ import logging
 import os
 import re
 import ssl
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
 from queue import Full, Queue
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 HOST = "api.telegram.org"
 BOT_USERNAME = "stgp_bot"
@@ -46,6 +49,10 @@ class Code(StrEnum):
     LK_AUTH_FAILED = "LK_AUTH_FAILED"
     LK_AUTH_SUCCESS = "LK_AUTH_SUCCESS"
     LK_BROWSER_CLOSED = "LK_BROWSER_CLOSED"
+    PERSONAL_DATA_LEASE_LOST = "PERSONAL_DATA_LEASE_LOST"
+    PUBLIC_SCHEDULE_LEASE_LOST = "PUBLIC_SCHEDULE_LEASE_LOST"
+    PERSONAL_DATA_PERSISTING = "PERSONAL_DATA_PERSISTING"
+    PUBLIC_SCHEDULE_PERSISTING = "PUBLIC_SCHEDULE_PERSISTING"
     PERSONAL_DATA_STARTED = "PERSONAL_DATA_STARTED"
     PERSONAL_DATA_VALIDATED = "PERSONAL_DATA_VALIDATED"
     PERSONAL_DATA_SAVED = "PERSONAL_DATA_SAVED"
@@ -101,7 +108,7 @@ class Notice:
             level = "🚨 CRITICAL"
         elif value.endswith(("_FAILED", "_ERROR", "_REJECTED")):
             level = "🔴 ERROR"
-        elif value.endswith(("_REQUIRED", "_TIMEOUT", "_DISABLED", "_RETRY_WAIT")):
+        elif value.endswith(("_REQUIRED", "_TIMEOUT", "_DISABLED", "_RETRY_WAIT", "_LEASE_LOST")):
             level = "🟡 WARNING"
         elif value.endswith(("_VERIFIED", "_VALIDATED", "_SAVED", "_SUCCESS", "_VISIBLE")):
             level = "🟢 SUCCESS"
@@ -216,6 +223,23 @@ class Publisher:
                         self.idle.set()
 
 
+_job_run: ContextVar[UUID | None] = ContextVar("diagnostic_job_run", default=None)
+
+
+@contextmanager
+def job_run(run: UUID) -> Iterator[None]:
+    """Correlate nested adapter events without passing identity or session secrets."""
+    token = _job_run.set(run)
+    try:
+        yield
+    finally:
+        _job_run.reset(token)
+
+
+def current_run() -> UUID:
+    return _job_run.get() or uuid4()
+
+
 _publisher: Publisher | None = None
 _configured = False
 _config_lock = Lock()
@@ -240,7 +264,7 @@ def publish(code: Code, *, run: UUID | None = None, count: int | None = None,
     if _publisher is None:
         return
     try:
-        _publisher.enqueue(Notice(code, run, count, duration_ms, error_kind))
+        _publisher.enqueue(Notice(code, run if run is not None else _job_run.get(), count, duration_ms, error_kind))
     except Exception:
         LOCAL.warning("diagnostics.invalid_event")
 
