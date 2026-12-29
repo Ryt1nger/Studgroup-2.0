@@ -49,6 +49,8 @@ class Code(StrEnum):
     LK_AUTH_FAILED = "LK_AUTH_FAILED"
     LK_AUTH_SUCCESS = "LK_AUTH_SUCCESS"
     LK_BROWSER_CLOSED = "LK_BROWSER_CLOSED"
+    PERSONAL_DATA_RESULT_NOT_SAVED = "PERSONAL_DATA_RESULT_NOT_SAVED"
+    PUBLIC_SCHEDULE_RESULT_NOT_SAVED = "PUBLIC_SCHEDULE_RESULT_NOT_SAVED"
     PERSONAL_DATA_LEASE_LOST = "PERSONAL_DATA_LEASE_LOST"
     PUBLIC_SCHEDULE_LEASE_LOST = "PUBLIC_SCHEDULE_LEASE_LOST"
     PERSONAL_DATA_PERSISTING = "PERSONAL_DATA_PERSISTING"
@@ -108,7 +110,7 @@ class Notice:
             level = "🚨 CRITICAL"
         elif value.endswith(("_FAILED", "_ERROR", "_REJECTED")):
             level = "🔴 ERROR"
-        elif value.endswith(("_REQUIRED", "_TIMEOUT", "_DISABLED", "_RETRY_WAIT", "_LEASE_LOST")):
+        elif value.endswith(("_REQUIRED", "_TIMEOUT", "_DISABLED", "_RETRY_WAIT", "_LEASE_LOST", "_NOT_SAVED")):
             level = "🟡 WARNING"
         elif value.endswith(("_VERIFIED", "_VALIDATED", "_SAVED", "_SUCCESS", "_VISIBLE")):
             level = "🟢 SUCCESS"
