@@ -122,9 +122,13 @@ def real_enrollment_row(
     """Bind authoritative source evidence to current real consents and selection."""
     proof = result.real_enrollment
     storage, access = account.storage.acceptance, account.access.acceptance
+    consent = view(account)
     if (
         proof is None or storage is None or access is None
         or storage.synthetic or access.synthetic or not account.saved
+        or consent.storage_consent_status != ConsentStatus.ACCEPTED
+        or consent.access_consent_status != ConsentStatus.ACCEPTED
+        or proof.selection_version != task.selection_version
         or proof.user_id != task.user_id or proof.account_revision != task.account_revision
         or account.revision != task.account_revision
         or storage.user_id != task.user_id or access.user_id != task.user_id
