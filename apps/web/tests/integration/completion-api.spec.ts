@@ -335,7 +335,7 @@ test("Registration UI completion preparation", async ({ page }, info) => {
         inset: list.left,
         bottom: list.bottom,
         footerTop: document
-          .querySelector(".reg-footer .reg-primary")!
+          .querySelector(".reg-footer .reg-back")!
           .getBoundingClientRect().top,
         viewport: [innerWidth, innerHeight],
       };
