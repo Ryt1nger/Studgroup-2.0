@@ -1,10 +1,12 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 
-from studgroup_api.domain.bootstrap import PersonalResult, PersonalTask, RealEnrollment
+from studgroup_api.domain.bootstrap import PersonalLease, PersonalResult, PersonalTask, RealEnrollment
 from studgroup_api.domain.university_account import (
     CLIENT_DOCUMENTS,
     AccountState,
@@ -78,3 +80,33 @@ def test_real_enrollment_rejects_synthetic_and_stale_evidence(scenario):
         ConsentStatus.ACCEPTED, replace(storage, synthetic=True),
     ))
     assert real_enrollment_row(task, result, synthetic, "БИ-123", now) is None
+
+
+@pytest.mark.parametrize("authoritative", [False, True])
+def test_real_queue_never_writes_synthetic_prerequisites(scenario, monkeypatch, authoritative):
+    from studgroup_api.storage import bootstrap_ydb
+
+    task, result, account, now = scenario
+    repo = Mock()
+    repo.consent_version = None
+    repo.get_group_selection.return_value = SimpleNamespace(group=SimpleNamespace(group_code="БИ-123"))
+    repo.university_account_state.return_value = account
+    repo.parameters.return_value = ("", {})
+    monkeypatch.setattr(bootstrap_ydb, "validated", lambda store, callback: callback(repo))
+    monkeypatch.setattr(bootstrap_ydb, "current_task", lambda repo, user: task)
+    monkeypatch.setattr(bootstrap_ydb.PersonalQueue, "_owns", staticmethod(lambda repo, lease, now: True))
+    update = Mock()
+    monkeypatch.setattr(bootstrap_ydb, "update_job", update)
+    queue = bootstrap_ydb.PersonalQueue(Mock())
+    lease = PersonalLease(task, uuid4(), 1)
+    if not authoritative:
+        result = replace(result, real_enrollment=None)
+    assert queue.succeed(lease, result, now) is authoritative
+    if authoritative:
+        assert repo.insert.call_args.args[0] == "client_enrollment"
+        assert update.call_args.kwargs["status"] == "succeeded"
+    else:
+        repo.insert.assert_not_called()
+        assert update.call_args.kwargs["status"] == "failed"
+        assert update.call_args.kwargs["error_code"] == "invalid_result"
+    assert all("telegram_synthetic_prerequisites" not in str(call) for call in repo.mock_calls)
