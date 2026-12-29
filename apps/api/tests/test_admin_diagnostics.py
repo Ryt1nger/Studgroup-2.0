@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from studgroup_api.adapters.admin_diagnostics import Code, Config, Notice, Publisher
+from studgroup_api.adapters.admin_diagnostics import Code, Config, Notice, Publisher, current_run, job_run
 from studgroup_api.application import bootstrap_worker
 from studgroup_api.domain.bootstrap import (
     MAX_ATTEMPTS,
@@ -92,11 +92,35 @@ def test_worker_notices_follow_committed_transitions(monkeypatch, kind, outcome)
         call for call in notices.call_args_list
         if call.args[0].value in {f"{prefix}_SAVED", f"{prefix}_FAILED", f"{prefix}_RETRY_WAIT"}
     ]
+    runs = {call.kwargs["run"] for call in notices.call_args_list}
+    assert len(runs) == 1
+    lost = [call for call in notices.call_args_list if call.args[0] == Code(f"{prefix}_LEASE_LOST")]
     if outcome.startswith("stale"):
         assert final == []
+        assert len(lost) == 1
     else:
+        assert not lost
         suffix = {"saved": "SAVED", "retry": "RETRY_WAIT", "failed": "FAILED"}[outcome]
         assert len(final) == 1
         assert final[0].args[0] == Code(f"{prefix}_{suffix}")
         assert final[0].kwargs["count"] == attempts
         assert final[0].kwargs["duration_ms"] >= 0
+
+
+def test_job_correlation_is_nested_and_reset(monkeypatch):
+    import studgroup_api.adapters.admin_diagnostics as module
+
+    publisher = Mock()
+    monkeypatch.setattr(module, "_publisher", publisher)
+    outer, inner = uuid4(), uuid4()
+    with job_run(outer):
+        assert current_run() == outer
+        module.publish(Code.LK_PAGE_OPEN)
+        with job_run(inner):
+            assert current_run() == inner
+            module.publish(Code.LK_FORM_FOUND)
+        assert current_run() == outer
+        module.publish(Code.LK_FORM_SUBMITTED)
+    module.publish(Code.WORKER_STOPPED)
+    assert [call.args[0].run for call in publisher.enqueue.call_args_list] == [outer, inner, outer, None]
+    assert current_run() not in {outer, inner}
