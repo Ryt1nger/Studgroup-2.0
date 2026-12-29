@@ -91,6 +91,7 @@ export function createRegistrationController(
   let accountSnapshot: UniversityAccount | undefined;
   let accountDocs: ConsentDocuments | undefined;
   // Only for editing in this live controller, never serialized or returned by the API.
+  let loginDraft: string | undefined;
   let savedInput: Pick<AccountInput, "login" | "password"> | undefined;
   let pendingWrite: AbortController | undefined;
   let writingName: string | undefined;
@@ -130,7 +131,9 @@ export function createRegistrationController(
     launch = entry;
     void promise.then(
       (issued) => {
-        if (launch === entry) entry.issued = issued;
+        if (launch !== entry) return;
+        entry.issued = issued;
+        if (pendingIntent === "open" && active) openPrepared();
       },
       (error) => {
         if (launch !== entry) return;
@@ -140,6 +143,25 @@ export function createRegistrationController(
       },
     );
     return entry;
+  }
+  function openPrepared() {
+    const issued = launch?.issued;
+    if (
+      !issued?.launch_url ||
+      !openLink ||
+      stopped ||
+      review ||
+      view.kind !== "completion" ||
+      view.state.kind !== "install" ||
+      Date.parse(issued.expires_at) <= Date.now() + 5000
+    )
+      return false;
+    pendingIntent = undefined;
+    opening++;
+    connection = issued.connection;
+    emit({ kind: "completion", state: { kind: "install" } });
+    openLink(issued.launch_url);
+    return true;
   }
   function preparingBot(): CompletionState {
     return {
@@ -182,6 +204,7 @@ export function createRegistrationController(
     preparation = undefined;
   };
   const clearPrivate = () => {
+    loginDraft = undefined;
     forgetLaunch();
     pendingWrite = undefined;
     writingName = undefined;
@@ -703,6 +726,12 @@ export function createRegistrationController(
   }
 
   const controller = {
+    editLogin(value: string) {
+      if (clientLaunch && view.kind === "account") loginDraft = value;
+    },
+    loginDraft() {
+      return clientLaunch && view.kind === "account" ? loginDraft : undefined;
+    },
     savedFields() {
       return clientLaunch && view.kind === "account" ? savedInput : undefined;
     },
@@ -1136,13 +1165,31 @@ export function createRegistrationController(
         reviewingConnection = false;
         forgetLaunch();
         review = undefined;
+        loginDraft = undefined;
         savedInput = { login: input.login, password: input.password };
         emit({ kind: "completion", state: { kind: "install" } });
       } else emit({ ...old, submitting: true, issue: undefined });
       try {
         const operation = academic.beginAccount(scope, "save", accountSnapshot);
         accountOperation = operation;
-        const recovered = await academic.saveAccount(scope, operation, input);
+        const recovered = await academic.saveAccount(
+          scope,
+          operation,
+          input,
+          () => {
+            // The authenticated PUT has committed. Issue the scoped link in
+            // parallel with registration recovery, without waiting for two GETs.
+            if (
+              clientLaunch &&
+              openLink &&
+              current(request) &&
+              !review &&
+              !checkingBot
+            ) {
+              prepareLaunch(prior);
+            }
+          },
+        );
         if (!current(request) || !check(recovered.registration, prior)) return;
         accountOperation = undefined;
         pendingWrite = undefined;
@@ -1163,6 +1210,7 @@ export function createRegistrationController(
         await render(recovered.registration, request);
       } catch (error) {
         if (current(request)) {
+          loginDraft = input.login;
           savedInput = undefined;
           forgetLaunch();
         }
@@ -1184,6 +1232,7 @@ export function createRegistrationController(
       const scope = { state: prior, signal: request.signal };
       emit({ ...old, submitting: true, issue: undefined });
       try {
+        loginDraft = undefined;
         savedInput = undefined;
         forgetLaunch();
         const operation = academic.beginAccount(
@@ -1224,6 +1273,7 @@ export function createRegistrationController(
         active &&
         !view.busy
       ) {
+        if (intent === "open" && openPrepared()) return;
         pendingIntent = intent;
         checkingBot = intent === "check";
         if (checkingBot) emit({ kind: "completion", state: preparingBot() });

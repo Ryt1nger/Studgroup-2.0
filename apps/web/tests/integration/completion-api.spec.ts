@@ -293,6 +293,48 @@ test("Registration UI completion preparation", async ({ page }, info) => {
   await expect(back).toHaveClass("reg-primary");
   await expect(page.locator(".reg-back")).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
+  const dots = page.locator(".completion-task-running circle");
+  await expect(dots.first()).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(dots.first()).toHaveCSS("animation-name", "preparation-wait");
+  expect(
+    await dots.evaluateAll(
+      (nodes) =>
+        new Set(nodes.map((n) => getComputedStyle(n).animationDelay)).size,
+    ),
+  ).toBe(16);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const [width, height] of [
+    [320, 568],
+    [360, 677],
+    [360, 690],
+    [400, 644],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const layout = await page.evaluate(() => {
+      const title = document.querySelector(".completion-cloud h1")!;
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      const cloud = title.parentElement!.getBoundingClientRect();
+      const list = document
+        .querySelector(".completion-tasks")!
+        .getBoundingClientRect();
+      return {
+        ratio: range.getBoundingClientRect().width / cloud.width,
+        offset: Math.abs(list.left + list.width / 2 - innerWidth / 2),
+        inset: list.left,
+        bottom: list.bottom,
+      };
+    });
+    expect(layout.ratio).toBeLessThan(0.61);
+    expect(layout.offset).toBeLessThan(1);
+    expect(layout.inset).toBeGreaterThan(width * 0.1);
+    expect(layout.bottom).toBeLessThan((await back.boundingBox())!.y);
+    await page.screenshot({
+      path: info.outputPath(`preparation-${width}-${height}.png`),
+    });
+  }
   await page.screenshot({ path: info.outputPath("06-preparation.png") });
   await back.click();
   await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();

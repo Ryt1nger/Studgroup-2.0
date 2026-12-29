@@ -275,6 +275,8 @@ export interface UniversityAccountStepProps extends CommonProps {
   documents?: ConsentDocuments;
   account?: UniversityAccount;
   draftEntry?: boolean;
+  loginDraft?: string;
+  onEditLogin?: (value: string) => void;
   savedInput?: { login: string; password: string };
   onSubmit: (input: AccountFormInput) => void;
   onRemove: () => void;
@@ -320,6 +322,8 @@ export function UniversityAccountStep(props: UniversityAccountStepProps) {
 }
 
 function AccountForm({
+  loginDraft,
+  onEditLogin,
   savedInput,
   registration,
   account,
@@ -344,7 +348,7 @@ function AccountForm({
     account?.credentials_status === "saved" &&
     account.storage_consent_status === "accepted" &&
     account.access_consent_status === "accepted";
-  const [login, setLogin] = useState(savedInput?.login ?? "");
+  const [login, setLogin] = useState(loginDraft ?? savedInput?.login ?? "");
   const [password, setPassword] = useState(savedInput?.password ?? "");
   const [visible, setVisible] = useState(false);
   const [processing, setProcessing] = useState(canContinue);
@@ -446,7 +450,10 @@ function AccountForm({
             spellCheck={false}
             value={login}
             disabled={submitting || confirmRemove}
-            onChange={(event) => setLogin(event.target.value)}
+            onChange={(event) => {
+              setLogin(event.target.value);
+              onEditLogin?.(event.target.value);
+            }}
           />
         </div>
         <div className="reg-field academic-field">
