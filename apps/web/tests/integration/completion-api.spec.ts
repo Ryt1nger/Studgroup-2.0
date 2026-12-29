@@ -313,6 +313,14 @@ test("Registration UI completion preparation", async ({ page }, info) => {
     [390, 844],
   ] as const) {
     await page.setViewportSize({ width, height });
+    // WebView/Chromium applies resize and canvas ResizeObserver work on a
+    // rendering frame. Measure the settled layout, not mixed viewport frames.
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
+    });
     const layout = await page.evaluate(() => {
       const title = document.querySelector(".completion-cloud h1")!;
       const range = document.createRange();
@@ -326,12 +334,17 @@ test("Registration UI completion preparation", async ({ page }, info) => {
         offset: Math.abs(list.left + list.width / 2 - innerWidth / 2),
         inset: list.left,
         bottom: list.bottom,
+        footerTop: document
+          .querySelector(".reg-footer .reg-primary")!
+          .getBoundingClientRect().top,
+        viewport: [innerWidth, innerHeight],
       };
     });
     expect(layout.ratio).toBeLessThan(0.61);
     expect(layout.offset).toBeLessThan(1);
     expect(layout.inset).toBeGreaterThan(width * 0.1);
-    expect(layout.bottom).toBeLessThan((await back.boundingBox())!.y);
+    expect(layout.viewport).toEqual([width, height]);
+    expect(layout.bottom).toBeLessThan(layout.footerTop);
     await page.screenshot({
       path: info.outputPath(`preparation-${width}-${height}.png`),
     });
