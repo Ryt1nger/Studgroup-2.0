@@ -110,9 +110,24 @@
   inline-size: min(100%, 80vw, 360px);
   margin: 0 auto clamp(16px, 4vh, 38px);
   container-type: inline-size;
+  /* Reserve the square in CSS, independent of the canvas backing-store size. */
+  aspect-ratio: 1;
 }
+.completion-cloud > [role="progressbar"],
 .completion-cloud .living-matter {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
   padding: 0;
+}
+.completion-cloud .living-matter canvas {
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
 }
 .completion-cloud h1 {
   position: absolute;
@@ -255,7 +270,7 @@
     font-size: 15px;
   }
   .completion-cloud {
-    inline-size: min(100%, 80vw, max(206px, 100vh - 350px));
+    inline-size: min(100%, 80vw, max(160px, var(--sg-visible-height, 100vh) - 370px));
     margin-block-end: 14px;
   }
   .completion-tasks {
