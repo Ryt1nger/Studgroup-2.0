@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>StudGroup · Проверка CAPTCHA</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { background: var(--tg-theme-bg-color,#101820); color: var(--tg-theme-text-color,#f5f7fa); padding: 18px 14px 50px; margin: auto; max-width: 570px; }
+    h1 { font-size: 24px; margin-bottom: 8px; }
+    p { color: var(--tg-theme-hint-color,#bbc4cd); line-height: 1.5; }
+    .frame { border: 1px solid #35465b; border-radius: 14px; padding: 12px; background: var(--tg-theme-secondary-bg-color,#172634); margin: 20px 0; }
+    #challenge { display:block; width:100%; height:auto; object-fit:contain; border-radius:8px; background:#17212c; }
+    #challenge {touch-action:none;user-select:none;cursor:grab}
+    #cancel {margin-top:10px;background:transparent;color:inherit}
+    button { font-size:16px; border:0; border-radius:12px; padding:15px; width:100%; cursor:pointer; font-weight:600; background:var(--tg-theme-button-color,#49a4ee); color:var(--tg-theme-button-text-color,white); }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    #status { margin-top:16px; }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+  <h1>Проверка РАНХиГС</h1>
+  <p>Передвигайте ползунки прямо на изображении. Действия передаются в открытое окно РАНХиГС. После каждого движения дождитесь обновления.</p>
+  <div id="status" role="status" aria-live="polite">Проверяем доступ через Telegram…</div>
+  <section id="puzzle" hidden>
+    <div class="frame"><img draggable="false" id="challenge" alt="Текущая проверка РАНХиГС"></div>
+    <button id="submit" type="button">Проверить ответ страницы</button>
+    <button id="cancel" type="button">Отменить задание</button>
+  </section>
+  <script defer src="/api/manual/app.js"></script>
+</body>
+</html>

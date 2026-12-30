@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 from uuid import UUID, uuid4
 
+from studgroup_api.adapters.admin_diagnostics import Code, personal_run
 from studgroup_api.domain.academic_group import normalize_group_code
 from studgroup_api.domain.bootstrap import (
     LEASE_SECONDS,
@@ -44,9 +45,14 @@ def replace_job(repo: YdbRepository, task: PersonalTask | None, user_id: UUID, n
     if previous is not None:
         if task is not None and task_from(previous) == task:
             return
+        if repo.lk_worker and not previous["verification_revision"] and previous["status"] in {"running", "queued", "retry_wait"}:
+            repo.notices.append((Code.LK_CANCELLED, personal_run(
+                user_id, previous["account_revision"], previous["selection_version"])))
         decl, params = repo.parameters(TABLE, {"user_id": str(user_id)})
         repo.rows(f"{decl} DELETE FROM {TABLE} WHERE user_id=$user_id;", params)
     if task is not None:
+        if repo.lk_worker:
+            repo.notices.append((Code.LK_QUEUED, personal_run(user_id, task.account_revision, task.selection_version)))
         repo.insert(TABLE, {
             "user_id": str(user_id), "group_id": str(task.group_id),
             "institution_id": task.institution_id, "selection_version": task.selection_version,
@@ -115,6 +121,22 @@ def ensure_personal(repo: YdbRepository, user_id: UUID, now: datetime) -> None:
         replace_job(repo, task, user_id, now)
 
 
+def refresh_authorization(repo: YdbRepository, uid: UUID, now: datetime) -> None:
+    """Only on a fresh signed Mini App launch, never on a poll or proof replay."""
+    row = repo.one(TABLE, str(uid))
+    if not row or row["data_revision"] or row["enrollment_revision"]:
+        return
+    if row["status"] != "queued" or not row["verification_revision"]:
+        return
+    task = task_from(row)
+    if current_task(repo, uid) != task:
+        return
+    update_job(repo, uid, verification_revision="", attempts=0, available_at=now, updated_at=now)
+    decl, params = repo.parameters("university_account_state", {"user_id": str(uid)})
+    repo.rows(f"{decl} UPDATE university_account_state SET verified_revision=NULL WHERE user_id=$user_id;", params)
+    repo.notices.append((Code.LK_QUEUED, personal_run(uid, task.account_revision, task.selection_version)))
+
+
 def real_enrollment_row(
     task: PersonalTask, result: PersonalResult, account: AccountState,
     selected_code: str, now: datetime,
@@ -158,17 +180,34 @@ class PersonalQueue:
     def __init__(self, store: YdbStore) -> None:
         self.store = store
 
-    def claim(self, now: datetime | None = None) -> PersonalLease | None:
+    def claim(self, now: datetime | None = None, *, login_ids: frozenset[int] | None = None) -> PersonalLease | None:
         instant = now or datetime.now(UTC)
 
         def claim(repo: YdbRepository) -> PersonalLease | None:
             decl, params = repo.parameters(TABLE, {"available_at": instant})
             # A bounded candidate scan. Serializable selection + write fences
             # competing workers. No external operation inside this callback.
+            scope = ""
+            if login_ids is not None:
+                if repo.consent_version is not None or not repo.lk_worker or not login_ids:
+                    return None
+                # Resolve only the closed allowlist, never take another user's lease.
+                keys = []
+                for i, tid in enumerate(sorted(login_ids)):
+                    account = repo.one("telegram_accounts", tid)
+                    if account is not None:
+                        key = f"$pilot{i}"
+                        decl += f"\nDECLARE {key} AS Utf8;"
+                        params[key] = repo.parameters(TABLE, {"user_id": account["user_id"]})[1]["$user_id"]
+                        keys.append(key)
+                if not keys:
+                    return None
+                scope = ("AND verification_revision='' AND data_revision='' AND enrollment_revision='' "
+                         "AND user_id IN (" + ", ".join(keys) + ")")
             rows = repo.rows(f"""{decl}
                 SELECT * FROM {TABLE}
-                WHERE (status IN ('queued','retry_wait') AND available_at<=$available_at)
-                   OR (status='running' AND lease_until<=$available_at)
+                WHERE ((status IN ('queued','retry_wait') AND available_at<=$available_at)
+                   OR (status='running' AND lease_until<=$available_at)) {scope}
                 ORDER BY priority DESC, available_at, user_id LIMIT 8;
             """, params)
             for row in rows:
@@ -201,6 +240,8 @@ class PersonalQueue:
         current = task_from(row)
         if current == lease.task:
             return True
+        if repo.lk_worker:
+            return False
         # A group correction preserves the existing personal scan, but cannot
         # carry an old enrollment result into the new group.
         return (repo.consent_version is None and current.user_id == lease.task.user_id
@@ -208,6 +249,20 @@ class PersonalQueue:
                 and current.account_revision == lease.task.account_revision
                 and current.selection_version > lease.task.selection_version
                 and current_task(repo, current.user_id) == current)
+
+    def renew(self, lease: PersonalLease, waiting: bool = False) -> bool:
+        def renew(repo: YdbRepository) -> bool:
+            now = datetime.now(UTC)
+            if not self._owns(repo, lease, now) or current_task(repo, lease.task.user_id) != lease.task:
+                return False
+            row = repo.one(TABLE, str(lease.task.user_id))
+            if row is None or row["stage"] == "persisting":
+                return False
+            update_job(repo, lease.task.user_id, lease_until=now + timedelta(seconds=LEASE_SECONDS),
+                       stage="waiting" if waiting else "collecting", updated_at=now)
+            return True
+
+        return validated(self.store, renew)
 
     def persisting(self, lease: PersonalLease, now: datetime | None = None) -> bool:
         instant = now or datetime.now(UTC)
@@ -292,6 +347,8 @@ class PersonalQueue:
             if not self._owns(repo, lease, instant):
                 return False
             retry = retryable and lease.attempts < MAX_ATTEMPTS
+            if repo.lk_worker and not retry:
+                repo._lk_delete("lk_browser_sessions", lease.task.user_id)
             update_job(repo, lease.task.user_id, status="retry_wait" if retry else "failed",
                        stage="waiting" if retry else "done", error_code=code, lease_token="",
                        available_at=instant + timedelta(seconds=retry_delay(lease.attempts)) if retry else instant,

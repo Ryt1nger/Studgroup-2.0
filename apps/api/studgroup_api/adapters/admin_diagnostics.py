@@ -14,7 +14,7 @@ from queue import Full, Queue
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 HOST = "api.telegram.org"
 BOT_USERNAME = "stgp_bot"
@@ -35,6 +35,15 @@ class Code(StrEnum):
     PG_MIGRATION_VERIFIED = "PG_MIGRATION_VERIFIED"
     YDB_MIGRATION_STARTED = "YDB_MIGRATION_STARTED"
     YDB_MIGRATION_VERIFIED = "YDB_MIGRATION_VERIFIED"
+    LK_QUEUED = "LK_QUEUED"
+    LK_CANCELLED = "LK_CANCELLED"
+    LK_SESSION_RESTORED = "LK_SESSION_RESTORED"
+    LK_RETRY_WAIT = "LK_RETRY_WAIT"
+    LK_LEASE_LOST = "LK_LEASE_LOST"
+    CAPTCHA_WAITING = "CAPTCHA_WAITING"
+    CAPTCHA_CANCELLED = "CAPTCHA_CANCELLED"
+    CAPTCHA_TIMEOUT = "CAPTCHA_TIMEOUT"
+    JOB_TIMEOUT = "JOB_TIMEOUT"
     LK_JOB_STARTED = "LK_JOB_STARTED"
     LK_PAGE_OPEN = "LK_PAGE_OPEN"
     LK_PAGE_LOADED = "LK_PAGE_LOADED"
@@ -83,7 +92,9 @@ SYSTEM = {
 }
 ERROR_KINDS = frozenset({
     "unexpected", "configuration_error", "dependency_unavailable", "database_error",
-    "timeout", "runtime_error", "source_unavailable", "action_required",
+    "captcha_expired", "captcha_cancelled", "captcha_unavailable",
+    "invalid_result", "authorization_changed", "lease_expired",
+    "source_rejected", "adapter_unavailable", "timeout", "runtime_error", "source_unavailable", "action_required",
 })
 
 
@@ -95,7 +106,11 @@ class Notice:
     duration_ms: int | None = None
     error_kind: str | None = None
 
+    challenge: UUID | None = None
+
     def __post_init__(self) -> None:
+        if self.challenge is not None and (self.code != Code.CAPTCHA_WAITING or not isinstance(self.challenge, UUID)):
+            raise ValueError("Invalid manual challenge")
         if not isinstance(self.code, Code) or (self.run is not None and not isinstance(self.run, UUID)):
             raise ValueError("Invalid diagnostics event")
         for value in (self.count, self.duration_ms):
@@ -204,8 +219,14 @@ class Publisher:
             ):
                 raise RuntimeError("Dedicated diagnostic bot not verified")
             self._verified = True
-        post(self.config, "sendMessage", {"chat_id": self.config.admin_id,
-                                         "text": notice.render()})
+        fields: dict[str, object] = {"chat_id": self.config.admin_id, "text": notice.render()}
+        if notice.challenge is not None:
+            from studgroup_api.staging_targets import PILOT_ORIGIN
+            url = f"{PILOT_ORIGIN}/api/manual/{notice.challenge}"
+            fields.update(protect_content=True, reply_markup={"inline_keyboard": [[
+                {"text": "Пройти CAPTCHA", "web_app": {"url": url}}
+            ]]})
+        post(self.config, "sendMessage", fields)
 
     def _run(self) -> None:
         next_send = 0.0
@@ -261,12 +282,17 @@ def configure() -> None:
             LOCAL.warning("diagnostics.configuration_error")
 
 
+def personal_run(user: UUID, revision: int, selection: int) -> UUID:
+    return uuid5(NAMESPACE_URL, f"studgroup/personal/{user}/{revision}/{selection}")
+
+
 def publish(code: Code, *, run: UUID | None = None, count: int | None = None,
+            challenge: UUID | None = None,
             duration_ms: int | None = None, error_kind: str | None = None) -> None:
     if _publisher is None:
         return
     try:
-        _publisher.enqueue(Notice(code, run if run is not None else _job_run.get(), count, duration_ms, error_kind))
+        _publisher.enqueue(Notice(code, run if run is not None else _job_run.get(), count, duration_ms, error_kind, challenge))
     except Exception:
         LOCAL.warning("diagnostics.invalid_event")
 

@@ -10,6 +10,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
 from studgroup_api.main import create_app
+from studgroup_worker.supervisor import supervise
 
 
 class WebAssets(StaticFiles):
@@ -43,7 +44,8 @@ def create_gateway() -> Starlette:
     async def lifespan(_: Starlette) -> AsyncIterator[None]:
         # ASGI mounts do not automatically run their own lifespan.
         async with api.router.lifespan_context(api):
-            yield
+            async with supervise(api.state):
+                yield
 
     return Starlette(
         routes=[

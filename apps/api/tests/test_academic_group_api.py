@@ -472,3 +472,106 @@ async def test_client_edit_preserves_private_scan_and_fences_old_membership(app,
     lk.save(proof, Credentials("test-only", "changed-only-for-local-tests"), consents, 1, uuid4())
     assert job()["account_revision"] == 2 and job()["status"] == "queued"
     assert public.snapshot(second.academic_group.id) == snapshot
+
+
+async def test_login_only_queue_keeps_consent_bound_session_without_collection(app, monkeypatch, request):
+    """Native YDB lease, credential envelope, restart, re-entry and invalidation."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from test_registration_api import TEST_LK_KEYRING
+
+    from studgroup_api.adapters.admin_diagnostics import Code
+    from studgroup_api.adapters.university_account_crypto import ClientKeyProvider, EnvelopeCipher
+    from studgroup_api.application import lk_worker
+    from studgroup_api.application.academic_group import AcademicGroupService
+    from studgroup_api.application.university_account import (
+        RegistrationAccountStore,
+        UniversityAccountService,
+    )
+    from studgroup_api.domain.university_account import ConsentInput, Credentials, SessionProof
+    from studgroup_api.manual.ranepa_manual_captcha import ManualBridge
+    from studgroup_api.storage.bootstrap_ydb import PersonalQueue
+
+    store = app.state.registration_store
+    monkeypatch.setattr(store, "consent_version", None)
+    monkeypatch.setattr(store, "lk_worker", True)
+    tid = synthetic_id()
+    allowed = frozenset({tid})
+    service = RegistrationService(store, settings().registration_test_signing_key.get_secret_value(),
+                                  consent_version=None, allowed_ids=allowed)
+
+    def cipher():
+        return EnvelopeCipher(ClientKeyProvider(TEST_LK_KEYRING.get_secret_value(), environment="staging"))
+
+    groups = AcademicGroupService(service, AcademicGroupCatalog(app.state.database), cipher())
+    account = UniversityAccountService(RegistrationAccountStore(service), cipher(), environment="staging", enabled=True)
+    initial, token = service.authenticate(launch(tid), None, False, None, None)
+    uid, sid = initial.user_id, initial.registration_session_id
+    proof = SessionProof(token, sid)
+    service.save_profile(token, str(sid), "Synthetic")
+    groups.save(token, str(sid), "ranepa", code())
+    consents = tuple(ConsentInput(d.purpose, d.version, d.digest, True) for d in account.documents(proof))
+
+    def cleanup(repo):
+        for table in ("personal_bootstrap_jobs", "lk_browser_sessions"):
+            decl, params = repo.parameters(table, {"user_id": str(uid)})
+            repo.rows(f"{decl} DELETE FROM {table} WHERE user_id=$user_id;", params)
+
+    request.addfinalizer(lambda: store.run_native(cleanup))
+    credentials = Credentials("test-only", "only-for-local-tests")
+    account.save(proof, credentials, consents, 0, uuid4())
+
+    def row(table):
+        return store.run_native(lambda repo: repo.one(table, str(uid)))
+
+    cookies = {"cookies": [{"domain": "my.ranepa.ru", "name": "example", "value": "cookie-sentinel"}], "origins": []}
+    browser = SimpleNamespace(context=SimpleNamespace(storage_state=AsyncMock(return_value=cookies)))
+    notices, observations = [], []
+
+    def fixture_login(factory, creds, *, manual, verified, restored, leased):
+        assert creds == credentials and leased and callable(manual)
+        assert factory() == (cookies if restored else None)
+        assert PersonalQueue(store).claim(login_ids=allowed) is None
+        asyncio.run(verified(browser, restored))
+        observations.append(restored)
+
+    monkeypatch.setattr(lk_worker, "check_login", fixture_login)
+    monkeypatch.setattr(lk_worker, "isolated_page", lambda storage: storage)
+    monkeypatch.setattr(lk_worker, "publish", lambda event, **kw: notices.append(event))
+    queue = PersonalQueue(store)
+    assert queue.claim(login_ids=frozenset({synthetic_id()})) is None
+
+    def run():
+        return lk_worker.LoginWorker(queue, cipher(), allowed, ManualBridge()).run_once()
+
+    assert await asyncio.to_thread(run)
+    assert notices[-1] == Code.LK_AUTH_SUCCESS
+    assert row("university_account_state")["verified_revision"] == 1
+    assert b"cookie-sentinel" not in row("lk_browser_sessions")["ciphertext"]
+    assert row("client_enrollment") is None
+    job = row("personal_bootstrap_jobs")
+    assert job["status"] == "queued" and job["stage"] == "waiting"
+    assert job["verification_revision"] and not job["data_revision"] and not job["enrollment_revision"]
+    assert not run()
+    raw = launch(tid)
+    new, cookie = service.authenticate(raw, None, False, None, None)
+    assert row("university_account_state")["verified_revision"] is None
+    assert await asyncio.to_thread(run)
+    assert observations == [False, True] and notices[-2:] == [Code.LK_SESSION_RESTORED, Code.LK_AUTH_SUCCESS]
+    service.authenticate(raw, None, False, cookie, str(new.registration_session_id))
+    assert not run()
+
+    account.save(proof, Credentials("test-only", "changed-only-for-local-tests"), consents, 1, uuid4())
+    assert row("lk_browser_sessions") is None
+    lease = queue.claim(login_ids=allowed)
+    assert lease and lease.task.account_revision == 2 and queue.renew(lease, True)
+    assert row("personal_bootstrap_jobs")["stage"] == "waiting"
+    assert not queue.claim(login_ids=allowed)
+    groups.save(token, str(sid), "ranepa", code())
+    assert not queue.renew(lease) and not queue.fail(lease, "source_rejected", False)
+    next_lease = queue.claim(login_ids=allowed)
+    assert next_lease and next_lease.task.selection_version == 2
+    assert queue.fail(next_lease, "source_rejected", False)
+    assert row("personal_bootstrap_jobs")["status"] == "failed"
+    assert queue.claim(login_ids=allowed) is None

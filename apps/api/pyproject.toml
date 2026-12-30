@@ -15,6 +15,7 @@ dependencies = [
   "psycopg[binary]==3.2.9",
   "uvicorn==0.48.0",
   "ydb==3.39.0",
+  "playwright==1.62.0",
   "cryptography==46.0.4",
 ]
 
@@ -26,6 +27,7 @@ include = ["studgroup_api*", "studgroup", "studgroup.*"]
 
 [tool.setuptools.package-data]
 "studgroup_api.storage" = ["ydb_migrations/*.yql"]
+"studgroup_api.manual" = ["*.html", "*.js"]
 
 [tool.ruff]
 target-version = "py312"

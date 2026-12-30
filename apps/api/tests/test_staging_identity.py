@@ -114,7 +114,7 @@ def test_release_only_upgrades_approved_db_and_never_steals_webhooks(monkeypatch
     store.migrate.assert_not_called()
     telegram.reset_mock()
     telegram.side_effect = [{"url": ""}, True, {"url": release.URL, "allowed_updates": release.ALLOWED_UPDATES}]
-    store.run_native.side_effect = [5, 7]
+    store.run_native.side_effect = [5, 8]
     release.release(settings, bot)
-    store.migrate.assert_called_once_with(through=7)
+    store.migrate.assert_called_once_with(through=8)
     assert telegram.call_args_list[1].args[2]["drop_pending_updates"] is False

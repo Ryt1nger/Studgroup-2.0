@@ -75,7 +75,7 @@ def main() -> None:
         store.migrate(through=5)
         v5 = store.run_native(lambda repo: repo.one("schema_migrations", 5))
         assert store.run_native(store.read_version) == 5
-        for target in (6, 7):
+        for target in (6, 7, 8):
             store.migrate(through=target)
             assert store.run_native(store.read_version) == target
             assert store.run_native(lambda repo: repo.one("schema_migrations", 5)) == v5
