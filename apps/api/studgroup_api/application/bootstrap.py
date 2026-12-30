@@ -6,7 +6,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, TypeVar
 from uuid import UUID
 
-from studgroup_api.application.client_admission import fresh_chat, valid_enrollment
+from studgroup_api.application.client_admission import (
+    fresh_chat,
+    valid_collection,
+    valid_enrollment,
+)
 from studgroup_api.application.registration import RegistrationService
 from studgroup_api.application.telegram_connection_budget import phase_deadline, request_budget
 from studgroup_api.domain.bootstrap import RECEIPT, JobStatus, JobView
@@ -142,7 +146,12 @@ class BootstrapService:
                     academic = {**academic, "valid_until": timestamp(academic["valid_until"])}
                 if not valid_enrollment(academic, row, account, auth.user_id, group_id, selection.version, now):
                     blockers.append("academic_enrollment_required")
-                if personal.status == JobStatus.SUCCEEDED and (not row or not RECEIPT.fullmatch(row["data_revision"])):
+                collection = repo.one("personal_collection", str(auth.user_id))
+                if collection:
+                    collection = {**collection, "expires_at": timestamp(collection["expires_at"])}
+                if personal.status == JobStatus.SUCCEEDED and not valid_collection(
+                    collection, row, academic, account.revision, selection.version, now,
+                ):
                     blockers.append("personal_evidence_changed")
                 chat = repo.one("telegram_onboarding", str(auth.user_id))
                 if chat:

@@ -21,12 +21,12 @@ def promotion(monkeypatch):
     slot1, slot2 = SimpleNamespace(event_id=uuid4(), synthetic=False), SimpleNamespace(event_id=uuid4(), synthetic=False)
     account = SimpleNamespace(saved=True, revision=2, verified_revision=2,
                               storage=SimpleNamespace(acceptance=slot1), access=SimpleNamespace(acceptance=slot2))
-    job = dict(status="succeeded", data_revision="data", verification_revision="v", enrollment_revision="e")
+    job = dict(status="succeeded", data_revision="a" * 64, verification_revision="v", enrollment_revision="e")
     proof = dict(user_id=str(owner.user_id), group_id=str(owner.group), selection_revision=owner.revision,
                  account_revision=owner.account, valid_until=now + timedelta(hours=1),
                  storage_event_id=str(slot1.event_id), access_event_id=str(slot2.event_id),
                  verification_revision="v", enrollment_revision="e")
-    collection = dict(account_revision=owner.account, selection_revision=owner.revision, data_revision="data",
+    collection = dict(account_revision=owner.account, selection_revision=owner.revision, data_revision="a" * 64,
                       storage_event_id=str(slot1.event_id), access_event_id=str(slot2.event_id),
                       expires_at=now + timedelta(hours=1))
     state = SimpleNamespace(observation=initial, binding=None)

@@ -14,7 +14,7 @@ from studgroup_api.adapters.telegram_updates import (
     TelegramUpdateHandler,
     UpdateRejected,
 )
-from studgroup_api.application.client_admission import valid_enrollment
+from studgroup_api.application.client_admission import valid_collection, valid_enrollment
 from studgroup_api.application.onboarding_chat import TTL, Observation, OnboardingChat, Owner
 from studgroup_api.application.registration import is_active
 from studgroup_api.application.telegram_connection import require
@@ -118,12 +118,8 @@ class OnboardingBoundary:
         now = clock()
         if not valid_enrollment(proof, job, account, owner.user_id, owner.group, owner.revision, now):
             return None
-        if (collection["account_revision"] != owner.account
-                or collection["selection_revision"] != owner.revision
-                or collection["data_revision"] != job["data_revision"]
-                or collection["storage_event_id"] != proof["storage_event_id"]
-                or collection["access_event_id"] != proof["access_event_id"]
-                or timestamp(collection["expires_at"]) <= now):
+        collection = {**collection, "expires_at": timestamp(collection["expires_at"])}
+        if not valid_collection(collection, job, proof, owner.account, owner.revision, now):
             return None
         return (owner, observation, proof["verification_revision"], proof["enrollment_revision"],
                 min(proof["valid_until"], timestamp(collection["expires_at"])))

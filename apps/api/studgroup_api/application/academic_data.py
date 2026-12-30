@@ -88,6 +88,12 @@ def merge_schedule(shared: list[Row], own: list[Row]) -> list[Row]:
     common_slots = {slot(row) for row in shared if not choice(row)}
     public_slots = {slot(row) for row in shared}
     resolved: set[tuple[str, ...]] = set()
+    consumed = set(public_slots)
+    choices_by_time: dict[tuple[str, ...], set[tuple[str, ...]]] = {}
+    for row in shared:
+        if choice(row):
+            key = slot(row)
+            choices_by_time.setdefault(key[:3], set()).add(key)
     rows = [dict(row, source="public") for row in shared if not choice(row)]
     for row in shared:
         key = slot(row)
@@ -95,6 +101,15 @@ def merge_schedule(shared: list[Row], own: list[Row]) -> list[Row]:
             continue
         resolved.add(key)
         candidates = own_by_slot.get(key, [])
+        # The public portal may show a generic elective name while the LK
+        # names the actual course. Match the time only when a single public
+        # choice and one independently verified LK-only lesson are present.
+        if not candidates and len(choices_by_time[key[:3]]) == 1:
+            unmatched = [r for r in private if slot(r)[:3] == key[:3] and slot(r) not in public_slots]
+            distinct = {pack(r): r for r in unmatched}
+            if len(distinct) == 1:
+                candidates = list(distinct.values())
+                consumed.add(slot(candidates[0]))
         verified = {pack(r): r for r in candidates if not r.get("choice_generic")}
         if len(verified) == 1 and not any(r.get("choice_generic") for r in candidates):
             rows.append(dict(next(iter(verified.values())), source="lk"))
@@ -107,7 +122,7 @@ def merge_schedule(shared: list[Row], own: list[Row]) -> list[Row]:
             rows.append(dict(generic, source="public", choice_generic=True))
     # Genuine LK-only lessons supplement the common schedule. An ordinary
     # lesson already supplied by the common source is not overwritten by LK.
-    rows.extend(dict(r, source="lk") for r in private if slot(r) not in public_slots)
+    rows.extend(dict(r, source="lk") for r in private if slot(r) not in consumed)
     return sorted({pack(r): r for r in rows}.values(), key=slot)
 
 

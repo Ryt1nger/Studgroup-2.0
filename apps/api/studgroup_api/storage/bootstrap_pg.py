@@ -38,7 +38,8 @@ def enqueue_public(session: Session, group_id: UUID) -> None:
             attempts=0,available_at=now(),updated_at=now(),error_code='',data_revision=''
         WHERE public_bootstrap_jobs.status='succeeded' AND NOT EXISTS (
             SELECT 1 FROM studgroup_product.public_schedule s
-            WHERE s.group_id=:group AND s.observed_at >= now() - interval '24 hours'
+            WHERE s.group_id=:group AND s.revision=public_bootstrap_jobs.data_revision
+              AND s.observed_at >= now() - interval '24 hours'
               AND s.period <= CAST(timezone('Europe/Moscow',now()) AS date)::text
               AND (CAST(s.payload AS jsonb)->'period'->>1) >= CAST(timezone('Europe/Moscow',now()) AS date)::text
         )
@@ -72,12 +73,16 @@ class PublicQueue:
         try:
             with self.database.transaction() as session:
                 row = session.execute(text("""
-                    SELECT j.status,j.stage,j.attempts,j.error_code,j.data_revision
+                    SELECT j.status,j.stage,j.attempts,j.error_code,j.data_revision,
+                        EXISTS (SELECT 1 FROM studgroup_product.public_schedule s
+                                WHERE s.group_id=j.group_id AND s.revision=j.data_revision) AS materialized
                     FROM studgroup_product.public_bootstrap_jobs j
                     JOIN studgroup_product.academic_groups g ON g.id=j.group_id
                     WHERE j.group_id=:group AND g.status <> 'archived'
                 """), {"group": group_id}).mappings().one_or_none()
                 if row is None:
+                    return JobView(), ""
+                if self.require_payload and row["status"] == "succeeded" and not row["materialized"]:
                     return JobView(), ""
                 return JobView(
                     JobStatus(row["status"]), JobStage(row["stage"]),

@@ -54,9 +54,11 @@ class PreparationStateResponse(BaseModel):
 
 def bootstrap_service(request: Request) -> BootstrapService:
     database = cast(Database, request.app.state.database)
+    registration = service(request)
     return BootstrapService(
-        service(request), cast(YdbStore, request.app.state.registration_store),
-        PublicQueue(database), PostgresTelegramGroups(database, lambda: datetime.now(UTC)),
+        registration, cast(YdbStore, request.app.state.registration_store),
+        PublicQueue(database, require_payload=registration.consent_version is None),
+        PostgresTelegramGroups(database, lambda: datetime.now(UTC)),
     )
 
 

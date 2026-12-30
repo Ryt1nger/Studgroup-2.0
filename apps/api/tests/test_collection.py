@@ -81,3 +81,12 @@ def test_public_payload_must_be_materialized_and_scope_checked():
                     dict(body, period=["20261228", "20270103"]), dict(body, lessons=[])]:
         with pytest.raises(BootstrapFailure):
             validate_public(result(invalid), task, require_payload=True)
+
+
+def test_exactly_one_lk_elective_replaces_generic_public_title():
+    slot = dict(day="2026-12-28", starts="09:00", ends="10:30", cancelled=False)
+    shared = [dict(slot, subject="Электив", choice_generic=True)]
+    own = [dict(slot, subject="Волейбол", personal_verified=True, room="Sport hall")]
+    result = merge_schedule(shared, own)
+    assert len(result) == 1
+    assert result[0]["subject"] == "Волейбол" and result[0]["source"] == "lk"
