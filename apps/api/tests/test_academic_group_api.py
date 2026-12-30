@@ -478,7 +478,7 @@ async def test_client_edit_preserves_private_scan_and_fences_old_membership(app,
 async def test_login_only_queue_keeps_consent_bound_session_without_collection(app, monkeypatch, request):
     """Native YDB lease, credential envelope, restart, re-entry and invalidation."""
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
 
     from test_registration_api import TEST_LK_KEYRING
 
@@ -566,6 +566,27 @@ async def test_login_only_queue_keeps_consent_bound_session_without_collection(a
 
     from studgroup_api.application.academic_data import owner_snapshot, pack
     from studgroup_api.domain.bootstrap import Collection, PersonalResult, RealEnrollment
+    from studgroup_api.domain.telegram_connection import Member, StartEvent
+    from studgroup_api.onboarding_boundary import OnboardingBoundary
+    from studgroup_api.storage.telegram_connection_pg import PostgresTelegramGroups
+
+    # Real isolated stores, with only Telegram transport substituted. The
+    # student's explicit chat selection must remain preliminary while the
+    # authoritative collection is pending, then become one durable binding.
+    shared_chats = PostgresTelegramGroups(app.state.database, lambda: datetime.now(UTC))
+    bot = Mock()
+    bot.config.namespace = "telegram:" + service.signing_key.partition(":")[0]
+    bot.launch_url.side_effect = lambda value: value
+    bot.bot.return_value = Member("administrator", can_manage_chat=True)
+    bot.member.return_value = Member("creator")
+    boundary = OnboardingBoundary(service, bot, shared_chats, promotion_allowed=allowed)
+    chat, active_sid = boundary.for_request(token, str(sid))
+    issued = chat.issue(active_sid)
+    chat_id = -synthetic_id()
+    assert boundary.start(StartEvent(bot.config.namespace, 1, issued.launch_url, tid, chat_id, "group", "Synthetic chat"))
+    assert chat.confirm(active_sid, chat.state(active_sid).candidate_id).status == "verified"
+    assert not boundary.reconcile(token, str(sid))
+    assert shared_chats.binding(store.run_native(lambda repo: repo.get_group_selection(uid)).group.id) is None
 
     collecting = PersonalQueue(store, collection_ids=allowed, cipher=cipher())
     claimed = collecting.claim()
@@ -582,6 +603,11 @@ async def test_login_only_queue_keeps_consent_bound_session_without_collection(a
     assert row("client_enrollment") and b"private-sentinel" not in row("personal_collection")["ciphertext"]
     saved = owner_snapshot(service, store, app.state.database, cipher(), token, str(sid), allowed)
     assert saved and saved["attendance"]["cards"] == ["private-sentinel"] and not saved["personal_stale"]
+    assert boundary.reconcile(token, str(sid))
+    bound = shared_chats.binding(claimed.task.group_id)
+    assert bound and bound.chat_id == chat_id and bound.installation.value == "active"
+    assert boundary.reconcile(token, str(sid))
+    assert shared_chats.binding(claimed.task.group_id) == bound
 
     account.save(proof, Credentials("test-only", "changed-only-for-local-tests"), consents, 1, uuid4())
     assert row("lk_browser_sessions") is None and row("personal_collection") is None

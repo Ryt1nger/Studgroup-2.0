@@ -1,27 +1,33 @@
 """Authenticated private observations for step four, never enrollment evidence."""
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, Request, Response
 from starlette.concurrency import run_in_threadpool
 
+from studgroup_api.adapters.admin_diagnostics import Code, publish
 from studgroup_api.adapters.telegram_updates import (
     MAX_UPDATE_BYTES,
     SECRET_HEADER,
     TelegramUpdateHandler,
     UpdateRejected,
 )
-from studgroup_api.application.onboarding_chat import Observation, OnboardingChat, Owner
+from studgroup_api.application.client_admission import valid_enrollment
+from studgroup_api.application.onboarding_chat import TTL, Observation, OnboardingChat, Owner
 from studgroup_api.application.registration import is_active
 from studgroup_api.application.telegram_connection import require
+from studgroup_api.application.telegram_connection_budget import bounded
 from studgroup_api.domain.telegram_connection import (
     ChangeEvent,
     ConnectionCode,
     ConnectionError,
+    Installation,
     StartEvent,
 )
 from studgroup_api.domain.university_account import ConsentStatus, view
+from studgroup_api.storage.bootstrap_ydb import current_task
 from studgroup_api.storage.telegram_connection_ydb import validated_native
 from studgroup_api.storage.ydb_repository import timestamp, uuid_value
 
@@ -61,9 +67,13 @@ def persist(repo: Any, owner: Owner, row: Observation | None) -> None:
 
 
 class OnboardingBoundary:
-    def __init__(self, registration: Any, bot: Any, groups: Any) -> None:
+    def __init__(self, registration: Any, bot: Any, groups: Any, *,
+                 promotion_allowed: frozenset[int] = frozenset()) -> None:
         self.registration, self.bot, self.groups = registration, bot, groups
         self.store = registration.database
+        # Only the explicitly enabled closed collection pilot can promote a
+        # confirmed observation. No new public registration entitlement.
+        self.promotion_allowed = promotion_allowed
 
     def owner(self, repo: Any, uid: UUID) -> Owner:
         selection = repo.get_group_selection(uid)
@@ -87,6 +97,102 @@ class OnboardingBoundary:
             return validated_native(self.store, work)
         return OnboardingChat(transaction, self.bot, self.groups, clock), transaction(None, None)
 
+    def _eligible(self, repo: Any, token: str | None, context: str | None) -> tuple[Owner, Observation, str, str, datetime] | None:
+        auth = self.registration.require_session(repo, token, context)
+        task = current_task(repo, auth.user_id)
+        if task is None:
+            return None
+        owner = self.owner(repo, auth.user_id)
+        if owner.actor not in self.promotion_allowed:
+            return None
+        observation = observe(repo, owner)
+        if not observation or not observation.confirmed or observation.chat >= 0:
+            return None
+        account = repo.university_account_state(auth.user_id, task.institution_id)
+        job = repo.one("personal_bootstrap_jobs", str(auth.user_id))
+        proof = repo.one("client_enrollment", str(auth.user_id))
+        collection = repo.one("personal_collection", str(auth.user_id))
+        if not job or job["status"] != "succeeded" or not proof or not collection:
+            return None
+        proof = {**proof, "valid_until": timestamp(proof["valid_until"])}
+        now = clock()
+        if not valid_enrollment(proof, job, account, owner.user_id, owner.group, owner.revision, now):
+            return None
+        if (collection["account_revision"] != owner.account
+                or collection["selection_revision"] != owner.revision
+                or collection["data_revision"] != job["data_revision"]
+                or collection["storage_event_id"] != proof["storage_event_id"]
+                or collection["access_event_id"] != proof["access_event_id"]
+                or timestamp(collection["expires_at"]) <= now):
+            return None
+        return (owner, observation, proof["verification_revision"], proof["enrollment_revision"],
+                min(proof["valid_until"], timestamp(collection["expires_at"])))
+
+    @bounded
+    def reconcile(self, token: str | None, context: str | None) -> bool:
+        """Promote a selected chat only after authoritative own-account collection.
+
+        The confirmation attempt UUID is the stable PG operation key. Fresh
+        Telegram observations and a second YDB authorization check precede a
+        new bind. An unknown PG commit is reconciled on the next poll; no
+        failed/expired observation grants product access.
+        """
+        if not self.promotion_allowed:
+            return False
+        def read(repo: Any) -> tuple[Owner, Observation, str, str, datetime] | None:
+            return self._eligible(repo, token, context)
+        initial = validated_native(self.store, read)
+        if initial is None:
+            return False
+        owner, observation, _, _, evidence_expiry = initial
+        binding = self.groups.binding(owner.group)
+        if binding and binding.chat_id != observation.chat:
+            return False  # never silently switch a group's selected chat
+        now = clock()
+        if binding and binding.installation == Installation.ACTIVE and now < observation.checked + TTL:
+            return True
+        epoch = self.groups.epoch(observation.chat)
+        bot = self.bot.bot(observation.chat)
+        member = self.bot.member(observation.chat, owner.actor)
+        if not bot.known or not member.known:
+            raise ConnectionError(ConnectionCode.DEPENDENCY)
+        if not bot.bot_ready or not member.present or (not binding and not member.administrator):
+            # Require explicit re-verification of the chosen chat, not repeated
+            # unsuccessful Bot API requests on every preparation poll.
+            def clear(repo: Any) -> None:
+                if read(repo) == initial:
+                    persist(repo, owner, None)
+            validated_native(self.store, clear)
+            return False
+        # Sixty seconds is sufficient for the verified PG operation and makes
+        # an old authorization unusable if the service is delayed.
+        valid_until = min(now + timedelta(seconds=60), evidence_expiry)
+        if validated_native(self.store, read) != initial or clock() >= valid_until:
+            return False
+        changed = not binding or binding.installation != Installation.ACTIVE
+        if changed:
+            publish(Code.TELEGRAM_BINDING_STARTED, run=observation.attempt)
+        try:
+            if binding is None:
+                binding = self.groups.bind(owner.group, observation.chat, observation.attempt, epoch, valid_until)
+            elif binding.installation != Installation.ACTIVE:
+                binding = self.groups.restore(binding, valid_until)
+        except ConnectionError:
+            publish(Code.TELEGRAM_BINDING_NOT_SAVED, run=observation.attempt)
+            raise
+        if binding.chat_id != observation.chat or binding.installation != Installation.ACTIVE:
+            return False
+        def finish(repo: Any) -> bool:
+            if read(repo) != initial:
+                return False
+            persist(repo, owner, replace(observation, checked=clock()))
+            return True
+        completed = validated_native(self.store, finish)
+        if changed:
+            publish(Code.TELEGRAM_BINDING_SAVED if completed else Code.TELEGRAM_BINDING_NOT_SAVED,
+                    run=observation.attempt)
+        return completed
+
     def start(self, event: StartEvent) -> bool:
         def work(repo: Any) -> bool:
             account = repo.one("telegram_accounts", event.actor_id)
@@ -108,11 +214,14 @@ class OnboardingBoundary:
         return validated_native(self.store, work)
 
     def changed(self, event: ChangeEvent) -> None:
-        # Invalidate observations only. Never grant rights from a membership update.
+        # Invalidate observations and any permanent pilot binding. Never grant rights from a membership update.
         def work(repo: Any) -> None:
             decl, params = repo.parameters(TABLE, {"chat_id": event.chat_id, "bot_namespace": event.namespace})
             repo.rows(f"{decl}\nDELETE FROM {TABLE} WHERE chat_id = $chat_id AND bot_namespace = $bot_namespace AND confirmed = true;", params)
         if event.bot_changed:
+            if self.promotion_allowed:
+                operation = uuid5(NAMESPACE_URL, f"studgroup:telegram:{event.namespace}:{event.update_id}:bot")
+                self.groups.invalidate(event.chat_id, operation, Installation.LOST)
             validated_native(self.store, work)
         elif event.departed_telegram_id:
             def remove(repo: Any) -> None:
