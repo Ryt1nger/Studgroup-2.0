@@ -137,3 +137,32 @@ it("bounds a stalled Telegram operation without replaying it", async () => {
     vi.useRealTimers();
   }
 });
+
+it.each(["state", "university-account", "academic-group", "preparation"])(
+  "bounds stalled registration/%s and cancels the underlying fetch",
+  async (path) => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockImplementation(
+          (_url, init) =>
+            new Promise((_resolve, reject) =>
+              init?.signal?.addEventListener("abort", () =>
+                reject(new Error("aborted")),
+              ),
+            ),
+        );
+      const api = createApiClient(base, fetcher, () => true);
+      const error = expect(
+        api.request({ path: "/registration/" + path, decode }),
+      ).rejects.toMatchObject({ kind: "network" });
+      await vi.advanceTimersByTimeAsync(6000);
+      await error;
+      expect(fetcher).toHaveBeenCalledOnce();
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

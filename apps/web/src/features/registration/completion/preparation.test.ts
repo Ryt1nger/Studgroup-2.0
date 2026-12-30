@@ -140,3 +140,22 @@ it("distinguishes confirmed credential rejection from source and CAPTCHA outages
     expect(result.credentialsRejected).toBe(code === "credentials_rejected");
   }
 });
+
+it("distinguishes a failed CAPTCHA from credentials and infrastructure", () => {
+  for (const error_code of [
+    "captcha_expired",
+    "source_unavailable",
+    "credentials_rejected",
+  ]) {
+    const decoded = decodePreparation({
+      ...pending,
+      blockers: ["university_verification_required"],
+      personal: { ...job, status: "failed", stage: "done", error_code },
+    });
+    expect(decoded.credentialsRejected).toBe(
+      error_code === "credentials_rejected",
+    );
+    expect(!!decoded.captchaFailed).toBe(error_code === "captcha_expired");
+    expect(decoded.canComplete).toBe(false);
+  }
+});

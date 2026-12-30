@@ -124,7 +124,14 @@ export function createAcademicIntegration(
       return current(request, async (check) => {
         const saved = await account.save(request, operation, input);
         check();
-        if (useConfirmedState) onStored?.();
+        if (
+          useConfirmedState &&
+          saved.credentials_status === "saved" &&
+          saved.storage_consent_status === "accepted" &&
+          saved.access_consent_status === "accepted" &&
+          saved.revision === operation.expected_revision + 1
+        )
+          onStored?.();
         return account.recover(
           request,
           operation,
@@ -139,8 +146,14 @@ export function createAcademicIntegration(
         return account.recover(request, operation);
       });
     },
-    recoverAccount(request: AcademicRequest, operation: AccountOperation) {
-      return current(request, () => account.recover(request, operation));
+    recoverAccount(
+      request: AcademicRequest,
+      operation: AccountOperation,
+      verifySave = false,
+    ) {
+      return current(request, () =>
+        account.recover(request, operation, undefined, verifySave),
+      );
     },
     invalidate() {
       generation++;
@@ -165,7 +178,7 @@ const sessionIssue: AcademicIssue = {
 function temporaryIssue(write: boolean): AcademicIssue {
   return {
     message: write
-      ? "Результат сохранения неизвестен. Сначала восстановите состояние."
+      ? "Результат сохранения пока не получен. Проверьте подключение и повторите проверку."
       : "Не удалось загрузить данные. Проверьте сеть и повторите.",
     action: write ? "recover" : "reload",
   };
@@ -192,7 +205,7 @@ export function groupIssue(
       return { message: "Проверьте введённые данные.", action: "edit" };
     case "restore-state":
       return {
-        message: "Выбор группы уже изменился. Восстановите состояние.",
+        message: "Группа изменилась. Проверьте выбор ещё раз.",
         action: "recover",
       };
     case "group-unavailable":
@@ -226,7 +239,7 @@ export function accountIssue(
     case "operation-conflict":
     case "step-conflict":
       return {
-        message: "Состояние аккаунта изменилось. Восстановите данные.",
+        message: "Данные изменились. Проверьте их ещё раз.",
         action: "recover",
       };
     case "invalid-request":

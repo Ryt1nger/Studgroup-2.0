@@ -183,6 +183,7 @@ function RegistrationStage({
         <footer
           key={stepKey}
           className="reg-footer"
+          data-direction={direction}
           data-motion={interrupted || !revealing ? "idle" : phase}
           inert={playing}
           aria-hidden={playing || undefined}

@@ -133,3 +133,18 @@ def test_job_correlation_is_nested_and_reset(monkeypatch):
     module.publish(Code.WORKER_STOPPED)
     assert [call.args[0].run for call in publisher.enqueue.call_args_list] == [outer, inner, outer, None]
     assert current_run() not in {outer, inner}
+
+
+def test_every_event_and_reason_has_a_safe_russian_explanation():
+    import re
+
+    from studgroup_api.adapters.admin_diagnostics import ERROR_KINDS, MESSAGES, REASONS
+
+    assert set(MESSAGES) == set(Code)
+    assert set(REASONS) == ERROR_KINDS
+    for code in Code:
+        for reason in ERROR_KINDS:
+            text = Notice(code, count=2, duration_ms=15, error_kind=reason).render()
+            assert all(re.search("[а-яА-ЯёЁ]", line) for line in text.splitlines()[:3])
+            assert REASONS[reason] in text and reason not in text and code.value not in text
+            assert "15 мс" in text

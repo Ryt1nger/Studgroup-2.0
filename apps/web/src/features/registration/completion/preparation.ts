@@ -26,6 +26,7 @@ export interface PreparationProjection {
   readonly canComplete: boolean;
   readonly admitted: boolean;
   readonly blockers: readonly string[];
+  readonly captchaFailed?: boolean;
   readonly credentialsRejected: boolean;
 }
 
@@ -117,6 +118,11 @@ export function decodePreparation(value: unknown): PreparationProjection {
     canComplete: data.can_complete,
     admitted,
     blockers,
+    ...(personal === "error" &&
+    typeof personalJob.error_code === "string" &&
+    personalJob.error_code.startsWith("captcha_")
+      ? { captchaFailed: true }
+      : {}),
     credentialsRejected:
       personal === "error" &&
       personalJob.error_code === "credentials_rejected" &&
@@ -129,6 +135,7 @@ export function preparationView(state: PreparationProjection): CompletionState {
   return {
     kind: "preparing",
     rows: state.rows,
+    ...(state.captchaFailed ? { captchaFailed: true } : {}),
     telegram: state.blockers.includes("telegram_membership_required")
       ? "pending"
       : "done",

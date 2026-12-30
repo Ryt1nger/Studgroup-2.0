@@ -321,4 +321,20 @@ describe("confirmed-state fast path", () => {
     expect(result.account).toEqual(saved);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+
+  it("scopes the recovery GET to the original save and never sends its body", async () => {
+    const { api, fetcher } = fastSetup();
+    const request = scope("university_account");
+    const operation = api.beginAccount(request, "save", empty);
+    fetcher
+      .mockResolvedValueOnce(response(saved))
+      .mockResolvedValueOnce(response(scope("bot_connection").state));
+    await api.recoverAccount(request, operation, true);
+    const init = fetcher.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get("X-Operation-ID")).toBe(
+      operation.operation_id,
+    );
+    expect(init?.method).toBe("GET");
+    expect(init?.body).toBeUndefined();
+  });
 });

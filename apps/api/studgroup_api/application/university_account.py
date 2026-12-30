@@ -103,11 +103,16 @@ class UniversityAccountService:
             return self._documents
         return self._store.run_transaction(read)
 
-    def state(self, proof: SessionProof) -> AccountView:
+    def state(self, proof: SessionProof, save_id: UUID | None = None) -> AccountView:
         def read(repo: UniversityAccountRepository) -> AccountView:
             context = repo.authorize(proof)
             state = repo.state(context)
             validate_owner(state, context)
+            if save_id is not None:
+                saved = repo.operation(context, save_id)
+                if saved is None or saved.action != "save":
+                    raise AccountError("operation_id_conflict")
+                check_revision(state, saved.applied_revision)
             return view(state)
         return self._store.run_transaction(read)
 

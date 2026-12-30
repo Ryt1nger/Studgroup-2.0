@@ -83,6 +83,10 @@ async def test_real_envelope_consent_update_delete_and_resume(app, caplog, monke
         assert response.headers["Cache-Control"] == "no-store"
         assert "set-cookie" not in response.headers
         saved = response.json()
+        receipt = {**h, "X-Operation-ID": body["operation_id"]}
+        assert (await client.get(PATH, headers=receipt)).json() == saved
+        unknown = await client.get(PATH, headers={**h, "X-Operation-ID": str(uuid4())})
+        assert unknown.status_code == 409 and unknown.json()["error"]["code"] == "operation_id_conflict"
         assert saved == {
             "credentials_status": "saved", "verification_status": "not_verified",
             "revision": 1, "storage_consent_status": "accepted",
@@ -117,6 +121,7 @@ async def test_real_envelope_consent_update_delete_and_resume(app, caplog, monke
         update["password"] += "updated"
         updated = await client.put(PATH, json=update, headers=h)
         assert updated.status_code == 200 and updated.json()["revision"] == 2
+        assert (await client.get(PATH, headers=receipt)).status_code == 409
         assert updated.json()["verification_status"] == "not_verified"
         edited = await client.put("/registration/profile", json={"display_name": "Synthetic edited"}, headers=h)
         assert edited.json()["next_step"] == "bot_connection"

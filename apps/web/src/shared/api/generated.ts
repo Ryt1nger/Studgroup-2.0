@@ -1997,6 +1997,8 @@ export interface operations {
             header: {
                 /** @description Required with a known cookie. Missing, malformed, duplicate or mismatch: 409. */
                 "X-Registration-Session-ID": string;
+                /** @description Optional prior PUT ID. 409 unless that save owns the current revision. */
+                "X-Operation-ID"?: string;
             };
             path?: never;
             cookie?: never;

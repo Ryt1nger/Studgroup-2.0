@@ -58,7 +58,8 @@ function Back({
 
 function issueLabel(action: IssueAction) {
   if (action === "reauthenticate") return "Войти заново";
-  if (action === "recover") return "Восстановить состояние";
+  if (action === "recover" && import.meta.env.MODE !== "production")
+    return "Восстановить состояние";
   return "Повторить";
 }
 
@@ -102,7 +103,13 @@ function StatusStep({
             backLabel={props.backLabel}
           />
         )}
-        <StepHeading step={step}>{loadingText}</StepHeading>
+        <StepHeading step={step}>
+          {props.loading
+            ? loadingText
+            : step === 3
+              ? "Личный кабинет"
+              : "Учебная группа"}
+        </StepHeading>
         {props.loading ? (
           <p role="status" aria-busy="true">
             {loadingText}

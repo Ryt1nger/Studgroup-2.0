@@ -1162,3 +1162,105 @@ it("returns to step three when the login worker confirms rejected credentials", 
   expect(account.save).not.toHaveBeenCalled();
   controller.dispose();
 });
+
+it.each(["committed", "late", "offline", "unchanged", "session"])(
+  "reconciles an ambiguous client save without replay (%s)",
+  async (scenario) => {
+    vi.useFakeTimers();
+    const { initial, api, academic, publish, account, transport } = setup();
+    const before = universityState(initial);
+    const after = { ...before, next_step: "bot_connection" as const };
+    api.authenticate.mockResolvedValue(before);
+    api.state.mockResolvedValue(before);
+    const client = createApiClient(
+      new URL("https://studgroup.test/api/"),
+      transport,
+      () => true,
+    );
+    const c = createRegistrationController(api, publish, {
+      client,
+      academic,
+      clientLaunch: true,
+    });
+    try {
+      await c.authenticate("signed");
+      account.save.mockRejectedValueOnce(new ApiFailure("network"));
+      if (scenario === "offline")
+        account.recover.mockRejectedValueOnce(new ApiFailure("offline"));
+      if (scenario === "late")
+        account.recover.mockRejectedValueOnce(
+          new ApiFailure("http", 409, {
+            code: "operation_id_conflict",
+            message: "test",
+            request_id: "test",
+          }),
+        );
+      account.recover.mockResolvedValue(
+        scenario === "unchanged"
+          ? { account: absent, registration: before, revisionChanged: false }
+          : {
+              account: stored,
+              registration:
+                scenario === "session"
+                  ? { ...after, user_id: group.id }
+                  : after,
+              revisionChanged: true,
+            },
+      );
+      transport.mockResolvedValueOnce(
+        Response.json({
+          group_id: group.id,
+          mode: "install",
+          status: "not_started",
+          action: "install",
+          candidate: null,
+          attempt_expires_at: null,
+          verified_at: null,
+          registration_complete: false,
+          access_scope: "registration",
+        }),
+      );
+      const input = {
+        login: "draft",
+        password: "synthetic-secret",
+        consents: [],
+      };
+      const save = c.saveAccount(input);
+      await Promise.all([c.saveAccount(input), c.poll(), c.resumeFromHost()]);
+      await vi.advanceTimersByTimeAsync(400);
+      await save;
+      if (scenario === "offline") {
+        expect(publish.mock.lastCall?.[0]).toMatchObject({
+          kind: "account",
+          submitting: false,
+          issue: { action: "reload" },
+        });
+        expect(c.loginDraft()).toBe(input.login);
+        await c.resumeFromHost();
+      }
+      expect(account.save).toHaveBeenCalledOnce();
+      expect(account.begin).toHaveBeenCalledOnce();
+      for (const call of account.recover.mock.calls) {
+        expect(call[1]).toBe(account.save.mock.calls[0]![1]);
+        expect(call[2]).toBe(true);
+      }
+      if (scenario === "session")
+        expect(publish.mock.lastCall?.[0].kind).toBe("auth-error");
+      else if (scenario === "unchanged") {
+        expect(publish.mock.lastCall?.[0]).toMatchObject({
+          kind: "account",
+          issue: { action: "edit" },
+        });
+        expect(c.loginDraft()).toBe(input.login);
+        expect(transport).not.toHaveBeenCalled();
+      } else
+        expect(publish.mock.lastCall?.[0]).toMatchObject({
+          kind: "completion",
+          state: { kind: "install" },
+        });
+      expect(JSON.stringify(publish.mock.calls)).not.toContain(input.password);
+    } finally {
+      c.dispose();
+    }
+  },
+);

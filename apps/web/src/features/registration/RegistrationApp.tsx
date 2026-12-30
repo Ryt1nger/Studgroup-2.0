@@ -47,7 +47,27 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
         schedule();
       }
       waitingForBot = waiting;
-      if (alive) setSnapshot({ owner: platform, view: next });
+      if (!alive) return;
+      // The controller can prepare a dependent draft early. Keep the actual
+      // submitted form on screen until the previous mutation is acknowledged.
+      setSnapshot((previous) => {
+        const old = previous.view;
+        if (
+          previous.owner === platform &&
+          ((old.kind === "name" &&
+            next.kind === "group" &&
+            next.pendingPrevious) ||
+            (old.kind === "group" &&
+              next.kind === "account" &&
+              next.pendingPrevious) ||
+            (old.kind === "account" &&
+              next.kind === "completion" &&
+              next.state.kind === "install" &&
+              next.state.saving))
+        )
+          return { owner: platform, view: { ...old, submitting: true } };
+        return { owner: platform, view: next };
+      });
     };
     if (!syntheticOnly() && import.meta.env.MODE !== "production") {
       setView({
@@ -242,10 +262,14 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           onOpenTelegram={() =>
             void controller.current?.connectionIntent("open")
           }
-          onCheck={() => void controller.current?.connectionIntent("check")}
-          onConfirmChat={() =>
-            void controller.current?.connectionIntent("confirm")
-          }
+          onCheck={() => {
+            forward();
+            void controller.current?.connectionIntent("check");
+          }}
+          onConfirmChat={() => {
+            forward();
+            void controller.current?.connectionIntent("confirm");
+          }}
           onCancelChat={() =>
             void controller.current?.connectionIntent("cancel")
           }
@@ -255,7 +279,10 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
           onRefreshConnection={() =>
             void controller.current?.connectionIntent("refresh")
           }
-          onContinue={() => void controller.current?.continueCompletion()}
+          onContinue={() => {
+            forward();
+            void controller.current?.continueCompletion();
+          }}
           onRetryPreparation={retry}
           onEnterApp={() => void controller.current?.enterApp()}
         />

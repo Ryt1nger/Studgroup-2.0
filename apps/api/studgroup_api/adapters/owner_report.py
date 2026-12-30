@@ -33,8 +33,14 @@ def send_document(config: Config, filename: str, data: dict[str, Any]) -> None:
     payload = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False).encode()
     if len(payload) > 4_000_000:
         raise ValueError("Report exceeds limit")
+    caption = (
+        "Общее расписание группы. В файле собраны занятия с открытого сайта РАНХиГС."
+        if filename == "public-schedule.json" else
+        "Отчёт из личного кабинета. В файле собраны расписание, посещаемость и данные об учёбе."
+    )
     boundary = uuid4().hex
     body = b"".join([
+        f'--{boundary}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n{caption}\r\n'.encode(),
         f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{config.admin_id}\r\n'.encode(),
         f'--{boundary}\r\nContent-Disposition: form-data; name="protect_content"\r\n\r\ntrue\r\n'.encode(),
         f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{filename}"\r\nContent-Type: application/json\r\n\r\n'.encode(),

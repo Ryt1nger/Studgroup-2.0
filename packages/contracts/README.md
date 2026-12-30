@@ -27,3 +27,12 @@ The registration OpenAPI contract is unchanged. The owner-only WebApp is a separ
 | POST `/{uuid}/cancel` | Same fields without `drag` | `status=cancelled` |
 
 Every POST requires the exact staging Origin, JSON content type, fresh Telegram signature and configured owner. Failed authorization, stale frames and unavailable challenges return 404. Each accepted action consumes its frame. The opening expires within 240 seconds. Submitted only means the browser can resume observing the portal. The server verifies the protected page independently before committing an encrypted session.
+
+## Reconcile a university account save
+
+After an ambiguous PUT, GET `/registration/university-account` accepts the
+original UUID in `X-Operation-ID` alongside the usual cookie and session header.
+The server reads the authenticated user's operation and current revision in
+one transaction. An unknown save returns 409 (it may still commit). A superseded
+revision also returns 409. Never replay a password. On a matching response,
+check the revision and both consents and read registration progress separately.

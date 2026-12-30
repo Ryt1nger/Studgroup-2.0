@@ -106,3 +106,29 @@ def test_real_admission_needs_current_independent_enrollment_and_matching_chat()
     assert fresh_chat(chat, "telegram:123", uid, group, 1, 2, -5, now)
     assert not fresh_chat(chat, "telegram:123", uid, group, 1, 2, -6, now)
     assert not fresh_chat(chat, "telegram:123", uid, group, 1, 2, -5, now + timedelta(minutes=5))
+
+
+def test_issue_keeps_auth_and_owner_checks_without_a_preflight(monkeypatch):
+    from studgroup_api import onboarding_boundary as boundary
+
+    auth = SimpleNamespace(id=uuid4(), user_id=uuid4())
+    registration, bot, groups, repo = Mock(), Mock(), Mock(), Mock()
+    registration.require_session.return_value = auth
+    groups.binding.return_value = None
+    repo.one.return_value = None
+    service = boundary.OnboardingBoundary(registration, bot, groups)
+    owner = Owner(auth.user_id, uuid4(), 1, 2, 777, "telegram:123")
+    monkeypatch.setattr(service, "owner", Mock(return_value=owner))
+    monkeypatch.setattr(boundary, "validated_native", lambda _, work: work(repo))
+    persist = Mock()
+    monkeypatch.setattr(boundary, "persist", persist)
+    chat, sid = service.for_request("test", str(auth.id))
+    chat.issue(sid)
+    assert registration.require_session.call_count == 2
+    persist.assert_called_once()
+    bot.bot.assert_not_called()
+    bot.member.assert_not_called()
+    registration.require_session.return_value = SimpleNamespace(id=uuid4())
+    with pytest.raises(ConnectionError):
+        chat.issue(sid)
+    persist.assert_called_once()

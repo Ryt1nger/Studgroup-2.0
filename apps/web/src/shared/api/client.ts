@@ -84,11 +84,22 @@ export function createApiClient(
         headers.set("Content-Type", "application/json");
       // Preserve the host cancellation reason. A stalled Telegram API request
       // is a network failure, never permission to replay a write.
-      const deadline = path.startsWith("registration/telegram-connection")
-        ? new AbortController()
-        : undefined;
+      const telegram = path.startsWith("registration/telegram-connection");
+      const bounded =
+        telegram ||
+        [
+          "registration/state",
+          "registration/university-account",
+          "registration/profile",
+          "registration/academic-group",
+          "registration/preparation",
+          "registration/complete",
+        ].includes(path);
+      const deadline = bounded ? new AbortController() : undefined;
       const cancel = () => deadline?.abort();
-      const timer = deadline ? setTimeout(cancel, 10000) : undefined;
+      const timer = deadline
+        ? setTimeout(cancel, telegram ? 10000 : 6000)
+        : undefined;
       if (deadline)
         request.signal?.addEventListener("abort", cancel, { once: true });
       try {

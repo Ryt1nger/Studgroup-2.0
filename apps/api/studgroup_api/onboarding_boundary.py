@@ -95,7 +95,15 @@ class OnboardingBoundary:
                 owner = self.owner(repo, auth.user_id)
                 return fn(owner, observe(repo, owner), lambda row: persist(repo, owner, row))
             return validated_native(self.store, work)
-        return OnboardingChat(transaction, self.bot, self.groups, clock), transaction(None, None)
+        # The header is a routing hint only. Every operation starts with a
+        # validated transaction that authenticates cookie AND context, and
+        # repeats both checks on commit. Avoid a third auth-only transaction.
+        try:
+            sid = UUID(context or "")
+        except ValueError:
+            # Preserve the authentication error precedence for missing/bad headers.
+            sid = transaction(None, None)
+        return OnboardingChat(transaction, self.bot, self.groups, clock), sid
 
     def _eligible(self, repo: Any, token: str | None, context: str | None) -> tuple[Owner, Observation, str, str, datetime] | None:
         auth = self.registration.require_session(repo, token, context)
