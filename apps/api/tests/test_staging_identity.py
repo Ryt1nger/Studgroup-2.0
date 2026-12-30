@@ -105,16 +105,31 @@ def test_release_only_upgrades_approved_db_and_never_steals_webhooks(monkeypatch
                                bot_username=PILOT_BOT, webhook_secret=SecretStr("x" * 40))
     store, telegram = Mock(), Mock()
     monkeypatch.setattr(release, "TelegramBotAPI", Mock())
-    monkeypatch.setattr(release, "Database", Mock())
+    migrate_pg = Mock()
+    monkeypatch.setattr(release, "migrate_postgres", migrate_pg)
     monkeypatch.setattr(release, "YdbStore", Mock(return_value=store))
     monkeypatch.setattr(release, "telegram", telegram)
     telegram.return_value = {"url": "https://other.invalid/webhook"}
     with pytest.raises(RuntimeError, match="Another webhook"):
         release.release(settings, bot)
     store.migrate.assert_not_called()
+    migrate_pg.assert_not_called()
     telegram.reset_mock()
     telegram.side_effect = [{"url": ""}, True, {"url": release.URL, "allowed_updates": release.ALLOWED_UPDATES}]
     store.run_native.side_effect = [5, 9]
     release.release(settings, bot)
     store.migrate.assert_called_once_with(through=9)
+    migrate_pg.assert_called_once_with(settings)
     assert telegram.call_args_list[1].args[2]["drop_pending_updates"] is False
+
+
+def test_owner_only_restricts_existing_allowlist(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "123")
+    keyring = SecretStr('{"active_version":"v1","keys":{"v1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}')
+    settings = approved(staging_client_keyring=keyring, staging_owner_only=True,
+                        staging_allowed_telegram_ids="123,456")
+    assert settings.pilot_telegram_ids() == frozenset({123})
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "789")
+    with pytest.raises(ValidationError):
+        approved(staging_client_keyring=keyring, staging_owner_only=True,
+                 staging_allowed_telegram_ids="123,456")

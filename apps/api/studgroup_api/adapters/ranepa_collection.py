@@ -65,16 +65,23 @@ def timetable(weeks: list[Any], source: str, group: str) -> Row:
                     sdo=getattr(lesson, "sdo", None),
                 )
             )
-    if not rows:
+    if not weeks or any(
+        week.week_end != week.week_start + timedelta(days=6)
+        or (i and week.week_start != weeks[i - 1].week_end + timedelta(days=1))
+        for i, week in enumerate(weeks)
+    ):
         raise BootstrapFailure("incomplete_collection")
     publish(Code.PUBLIC_LESSONS if source == "public" else Code.PERSONAL_LESSONS, count=len(rows))
-    return dict(
+    result = dict(
         source=source,
         group=group,
         confirmed=True,
         period=[weeks[0].week_start.isoformat(), weeks[-1].week_end.isoformat()],
         lessons=rows,
     )
+    if not rows:
+        result["empty_confirmed"] = True
+    return result
 
 
 def grades(cards: list[list[str]]) -> list[Row]:

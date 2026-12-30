@@ -90,3 +90,27 @@ def test_exactly_one_lk_elective_replaces_generic_public_title():
     result = merge_schedule(shared, own)
     assert len(result) == 1
     assert result[0]["subject"] == "Волейбол" and result[0]["source"] == "lk"
+
+
+def test_verified_holiday_snapshot_can_be_saved_without_invented_lessons():
+    from datetime import date, timedelta
+    from hashlib import sha256
+    from uuid import uuid4
+
+    from studgroup.ranepa_schedule import WeekSnapshot
+
+    from studgroup_api.adapters.ranepa_collection import pack, timetable
+    from studgroup_api.domain.bootstrap import PublicResult, PublicTask, validate_public
+
+    monday = date(2026, 12, 28)
+    group = str(uuid4())
+    weeks = [WeekSnapshot("TEST-GROUP", monday + timedelta(days=7 * i),
+                          monday + timedelta(days=7 * i + 6), ()) for i in range(2)]
+    data = timetable(weeks, "public", group)
+    assert data["lessons"] == [] and data["empty_confirmed"] is True
+    data["code"] = "TEST-GROUP"
+    body = pack(data)
+    validate_public(PublicResult(sha256(body.encode()).hexdigest(), body),
+                    PublicTask(uuid4(), "ranepa", "TEST-GROUP"), require_payload=True)
+    with pytest.raises(BootstrapFailure):
+        timetable([], "public", group)

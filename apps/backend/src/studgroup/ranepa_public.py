@@ -153,7 +153,7 @@ def public_group_slots(snapshot: WeekSnapshot) -> WeekSnapshot:
     )
 
 
-def verified_public_dom_weeks(days: list[dict], code: str, today: date) -> tuple[WeekSnapshot, ...]:
+def verified_public_dom_weeks(days: list[dict], code: str, today: date, *, allow_empty: bool = False) -> tuple[WeekSnapshot, ...]:
     """Build authoritative candidates from cards bound to their day containers.
 
     The public page uses two adjacent week columns. Flattening the whole page
@@ -232,7 +232,7 @@ def verified_public_dom_weeks(days: list[dict], code: str, today: date) -> tuple
         start.weekday() != 0
         or tuple(observed) != tuple(start + timedelta(days=index) for index in range(14))
         or not start <= today <= observed[-1]
-        or not lessons
+        or (not lessons and not allow_empty)
     ):
         raise SourceAccessError("public_date_coverage_unverified")
     try:
@@ -436,8 +436,7 @@ async def read_public_browser(page, code: str, group_uuid: UUID, today: date, *,
     # Bind each card to its own day container. The source lays two weeks out in
     # adjacent columns, and flattening all text can assign a card to a date in
     # the other column. Do not click the source's alternative-lesson controls.
-    days = await page.evaluate(
-        r"""() => {
+    read_days = r"""() => {
             const text = (root, selector) => root.querySelector(selector)?.textContent?.trim() || '';
             return [...document.querySelectorAll('.schedule-day')].map((day) => ({
                 date: text(day, '.schedule_day_date'),
@@ -459,7 +458,25 @@ async def read_public_browser(page, code: str, group_uuid: UUID, today: date, *,
                 }),
             }));
         }"""
-    )
+    days = await page.evaluate(read_days)
+    empty_confirmed = False
+    if days and all(isinstance(day, dict) and day.get("cards") == [] for day in days):
+        # Holiday coverage is legitimate. A blank/loading page is not. Demand
+        # the same exact group and observed dated grid twice, with the title's
+        # two-week interval matching the rendered calendar.
+        first_title = " ".join((await title.inner_text()).split())
+        await page.wait_for_timeout(1200)
+        second_days = await page.evaluate(read_days)
+        second_title = " ".join((await title.inner_text()).split())
+        busy = await page.evaluate("""() => !![...document.querySelectorAll(
+          '.schedule-container [aria-busy="true"], .schedule-container .loading, .schedule-container .spinner'
+        )].find(e=>e.getBoundingClientRect().width && e.getBoundingClientRect().height)""")
+        empty_confirmed = bool(
+            len(days) == 14 and days == second_days and first_title == second_title
+            and visible_group_identity(second_title, code) and page.url == url.geturl()
+            and days[0].get("date") in second_title and days[-1].get("date") in second_title
+            and not busy and not any(marker in normalized(await page.title()) for marker in ("captcha", "капча"))
+        )
     if len(str(days).encode()) > 2_000_000:
         raise SourceAccessError("response_too_large")
-    return verified_public_dom_weeks(days, code, today)
+    return verified_public_dom_weeks(days, code, today, allow_empty=empty_confirmed)

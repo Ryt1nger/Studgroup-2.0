@@ -1,10 +1,11 @@
 """Login-only consumer for the private pilot. No data or enrollment receipts."""
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import monotonic
 from typing import Any
 from uuid import uuid4
@@ -106,20 +107,30 @@ async def restrict(route: Route) -> None:
         await route.abort()
 
 
+# The free staging service has one small memory budget. Jobs remain leased
+# and independent, but only one Chromium process is admitted at a time.
+_BROWSER_SLOT = BoundedSemaphore(1)
+
+
 @asynccontextmanager
 async def isolated_page(state: Any) -> AsyncIterator[Any]:
-    async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True)
-        try:
-            context = await browser.new_context(
-                locale="ru-RU", timezone_id="Europe/Moscow", accept_downloads=False,
-                service_workers="block", viewport={"width": 1280, "height": 960}, storage_state=state,
-            )
-            await context.route("**/*", restrict)
-            context.set_default_timeout(8000)
-            yield await context.new_page()
-        finally:
-            await browser.close()
+    while not _BROWSER_SLOT.acquire(blocking=False):
+        await asyncio.sleep(0.25)
+    try:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(headless=True)
+            try:
+                context = await browser.new_context(
+                    locale="ru-RU", timezone_id="Europe/Moscow", accept_downloads=False,
+                    service_workers="block", viewport={"width": 1280, "height": 960}, storage_state=state,
+                )
+                await context.route("**/*", restrict)
+                context.set_default_timeout(8000)
+                yield await context.new_page()
+            finally:
+                await browser.close()
+    finally:
+        _BROWSER_SLOT.release()
 
 
 class LoginWorker:

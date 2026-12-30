@@ -361,3 +361,13 @@ def test_public_dom_cancelled_cyrillic_status(status):
         date(2026, 12, 1),
     )
     assert weeks[0].lessons[0].cancelled
+
+
+def test_public_holidays_require_confirmed_complete_empty_window():
+    days = dom_days()
+    with pytest.raises(SourceAccessError, match="public_date_coverage_unverified"):
+        verified_public_dom_weeks(days, CODE, date(2026, 12, 1))
+    weeks = verified_public_dom_weeks(days, CODE, date(2026, 12, 1), allow_empty=True)
+    assert len(weeks) == 2 and all(not week.lessons for week in weeks)
+    with pytest.raises(SourceAccessError):
+        verified_public_dom_weeks(days[:-1], CODE, date(2026, 12, 1), allow_empty=True)

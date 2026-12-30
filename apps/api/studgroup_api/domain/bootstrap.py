@@ -155,7 +155,8 @@ def validate_public(result: PublicResult, task: PublicTask | None = None, *, req
         if len(result.payload.encode()) > 1_000_000 or sha256(result.payload.encode()).hexdigest() != result.data_revision:
             raise ValueError
         data = json.loads(result.payload)
-        if (not isinstance(data, dict) or set(data) != {"source", "group", "code", "confirmed", "period", "lessons"}
+        if (not isinstance(data, dict) or set(data) not in ({"source", "group", "code", "confirmed", "period", "lessons"},
+                    {"source", "group", "code", "confirmed", "period", "lessons", "empty_confirmed"})
                 or data["source"] != "public" or data["confirmed"] is not True
                 or not isinstance(data["code"], str) or not data["code"].strip()
                 or (task is not None and data["code"] != task.group_code)):
@@ -167,7 +168,9 @@ def validate_public(result: PublicResult, task: PublicTask | None = None, *, req
         if ([first.isoformat(), last.isoformat()] != data["period"]
                 or first > last or (last - first).days > 31 or not isinstance(data["lessons"], list)):
             raise ValueError
-        if not data["lessons"]:
+        if not data["lessons"] and (data.get("empty_confirmed") is not True or (last - first).days != 13):
+            raise ValueError
+        if data["lessons"] and "empty_confirmed" in data:
             raise ValueError
         allowed = {"day", "starts", "ends", "subject", "teacher", "room", "lesson_type", "stream_label",
                    "cancelled", "choice_generic", "has_alternatives", "personal_verified", "id", "sdo"}
