@@ -54,6 +54,19 @@
     var(--reg-pad-bottom)
     max(28px, var(--sg-safe-left, 0px), env(safe-area-inset-left, 0px));
 }
+/* Only while a text field is being edited: reclaim the bottom margin and
+   keep the form scrollable without moving the docked header. */
+.reg-screen[data-keyboard-editing="true"] {
+  --reg-bottom-spacing: 8px;
+  overflow-y: auto;
+}
+.reg-screen[data-keyboard-editing="true"] .reg-body {
+  min-height: 76px;
+  padding-block: 8px;
+}
+.reg-screen[data-keyboard-editing="true"] .reg-content {
+  margin-block: 0;
+}
 .reg-screen :focus-visible {
   outline-color: var(--reg-ink);
 }

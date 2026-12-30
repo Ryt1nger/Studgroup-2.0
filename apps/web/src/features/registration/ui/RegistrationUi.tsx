@@ -21,6 +21,7 @@ import type {
   RegistrationTextFieldProps,
 } from "./motion";
 import "./registration.css";
+import { bindRegistrationKeyboard } from "./keyboardViewport";
 
 export { RegistrationStepTransition } from "./RegistrationMotion";
 export type {
@@ -131,12 +132,20 @@ function RegistrationStage({
           !active.matches("input, select, textarea, button")
         )
           return;
-        const field = active.getBoundingClientRect();
+        const field = (
+          active.closest(".reg-field") ?? active
+        ).getBoundingClientRect();
         const visible = body.getBoundingClientRect();
-        if (field.bottom > visible.bottom - 8) {
-          body.scrollTop += field.bottom - visible.bottom + 8;
-        } else if (field.top < visible.top + 8) {
-          body.scrollTop += field.top - visible.top - 8;
+        const viewport = window.visualViewport;
+        const top = Math.max(visible.top, viewport?.offsetTop ?? 0);
+        const bottom = Math.min(
+          visible.bottom,
+          (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight),
+        );
+        if (field.bottom > bottom - 8) {
+          body.scrollTop += field.bottom - bottom + 8;
+        } else if (field.top < top + 8) {
+          body.scrollTop += field.top - top - 8;
         }
       });
     };
@@ -144,11 +153,13 @@ function RegistrationStage({
     observer.observe(body);
     body.addEventListener("focusin", revealFocused);
     window.visualViewport?.addEventListener("resize", revealFocused);
+    window.visualViewport?.addEventListener("scroll", revealFocused);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       body.removeEventListener("focusin", revealFocused);
       window.visualViewport?.removeEventListener("resize", revealFocused);
+      window.visualViewport?.removeEventListener("scroll", revealFocused);
     };
   }, []);
   return (
@@ -215,6 +226,10 @@ function RegistrationShell({
   const markReady = useCallback(() => setLogoReady(true), []);
   const screenRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const screen = screenRef.current;
+    if (screen) return bindRegistrationKeyboard(screen);
+  }, []);
   useLayoutEffect(() => {
     const screen = screenRef.current;
     const header = headerRef.current;
