@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
+from studgroup_api.adapters.admin_diagnostics import publish
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
 
@@ -40,6 +41,8 @@ class Database:
         # SQLAlchemy commits on success, rolls back on exception and closes the session.
         with self.sessions.begin() as session:
             yield session
+        for code, run in session.info.pop("sg_notices", []):
+            publish(code, run=run)
 
     def check(self) -> None:
         try:

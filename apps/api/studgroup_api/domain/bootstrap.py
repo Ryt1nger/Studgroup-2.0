@@ -1,9 +1,10 @@
 """Source-neutral registration preparation contracts. All results are internal receipts."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from hashlib import sha256
 from typing import Protocol
 from uuid import UUID
 
@@ -31,7 +32,7 @@ RECEIPT = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 ERROR_CODES = frozenset({
     "adapter_unavailable", "source_unavailable", "source_rejected",
     "timeout", "captcha_expired", "captcha_cancelled", "captcha_unavailable",
-    "invalid_result", "authorization_changed", "lease_expired",
+    "incomplete_collection", "group_mismatch", "invalid_result", "authorization_changed", "lease_expired",
 })
 
 
@@ -62,6 +63,17 @@ class PersonalTask:
 @dataclass(frozen=True)
 class PublicResult:
     data_revision: str
+    payload: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True, repr=False)
+class Collection:
+    schedule: str
+    attendance: str
+    performance: str
+
+    def revision(self) -> str:
+        return sha256("\x00".join((self.schedule, self.attendance, self.performance)).encode()).hexdigest()
 
 
 @dataclass(frozen=True, repr=False)
@@ -92,6 +104,7 @@ class PersonalResult:
     attendance: bool
     performance: bool
     real_enrollment: RealEnrollment | None = None
+    collection: Collection | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +144,11 @@ class DisabledAdapters:
 
 
 def validate_public(result: PublicResult) -> None:
+    if isinstance(result, PublicResult) and result.payload and (
+        len(result.payload.encode()) > 1_000_000
+        or sha256(result.payload.encode()).hexdigest() != result.data_revision
+    ):
+        raise BootstrapFailure("invalid_result", retryable=False)
     if not isinstance(result, PublicResult) or not isinstance(result.data_revision, str) or not RECEIPT.fullmatch(result.data_revision):
         raise BootstrapFailure("invalid_result", retryable=False)
 

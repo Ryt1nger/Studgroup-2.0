@@ -6,6 +6,7 @@ from typing import TypeVar
 from uuid import UUID, uuid4
 
 from studgroup_api.adapters.admin_diagnostics import Code, personal_run
+from studgroup_api.adapters.university_account_crypto import EnvelopeCipher
 from studgroup_api.domain.academic_group import normalize_group_code
 from studgroup_api.domain.bootstrap import (
     LEASE_SECONDS,
@@ -124,14 +125,18 @@ def ensure_personal(repo: YdbRepository, user_id: UUID, now: datetime) -> None:
 def refresh_authorization(repo: YdbRepository, uid: UUID, now: datetime) -> None:
     """Only on a fresh signed Mini App launch, never on a poll or proof replay."""
     row = repo.one(TABLE, str(uid))
-    if not row or row["data_revision"] or row["enrollment_revision"]:
+    if not row or not row["verification_revision"]:
         return
-    if row["status"] != "queued" or not row["verification_revision"]:
+    if row["status"] == "succeeded" and repo.lk_worker:
+        saved = repo.one("personal_collection", str(uid))
+        if not saved or timestamp(saved["expires_at"]) > now:
+            return
+    elif row["status"] != "queued" or row["data_revision"] or row["enrollment_revision"]:
         return
     task = task_from(row)
     if current_task(repo, uid) != task:
         return
-    update_job(repo, uid, verification_revision="", attempts=0, available_at=now, updated_at=now)
+    update_job(repo, uid, status="queued", stage="waiting", data_revision="", enrollment_revision="", verification_revision="", attempts=0, available_at=now, updated_at=now)
     decl, params = repo.parameters("university_account_state", {"user_id": str(uid)})
     repo.rows(f"{decl} UPDATE university_account_state SET verified_revision=NULL WHERE user_id=$user_id;", params)
     repo.notices.append((Code.LK_QUEUED, personal_run(uid, task.account_revision, task.selection_version)))
@@ -177,7 +182,10 @@ def real_enrollment_row(
 
 
 class PersonalQueue:
-    def __init__(self, store: YdbStore) -> None:
+    def __init__(self, store: YdbStore, *, collection_ids: frozenset[int] | None = None,
+                 cipher: EnvelopeCipher | None = None) -> None:
+        self.collection_ids = collection_ids
+        self.cipher = cipher
         self.store = store
 
     def claim(self, now: datetime | None = None, *, login_ids: frozenset[int] | None = None) -> PersonalLease | None:
@@ -188,12 +196,15 @@ class PersonalQueue:
             # A bounded candidate scan. Serializable selection + write fences
             # competing workers. No external operation inside this callback.
             scope = ""
-            if login_ids is not None:
-                if repo.consent_version is not None or not repo.lk_worker or not login_ids:
+            pilot = login_ids if login_ids is not None else self.collection_ids
+            if repo.lk_worker and pilot is None:
+                return None
+            if pilot is not None:
+                if repo.consent_version is not None or not repo.lk_worker or not pilot:
                     return None
                 # Resolve only the closed allowlist, never take another user's lease.
                 keys = []
-                for i, tid in enumerate(sorted(login_ids)):
+                for i, tid in enumerate(sorted(pilot)):
                     account = repo.one("telegram_accounts", tid)
                     if account is not None:
                         key = f"$pilot{i}"
@@ -204,6 +215,8 @@ class PersonalQueue:
                     return None
                 scope = ("AND verification_revision='' AND data_revision='' AND enrollment_revision='' "
                          "AND user_id IN (" + ", ".join(keys) + ")")
+                if self.collection_ids is not None:
+                    scope = scope.replace("verification_revision=''", "verification_revision<>''")
             rows = repo.rows(f"""{decl}
                 SELECT * FROM {TABLE}
                 WHERE ((status IN ('queued','retry_wait') AND available_at<=$available_at)
@@ -290,7 +303,7 @@ class PersonalQueue:
             if not self._owns(repo, lease, instant):
                 return False
             current = current_task(repo, task.user_id)
-            if current != task and repo.consent_version is None and current is not None:
+            if current != task and repo.consent_version is None and current is not None and self.collection_ids is None:
                 row = repo.one(TABLE, str(task.user_id))
                 if row and task_from(row) == current:
                     # Data is personal. Enrollment must be proven independently
@@ -312,6 +325,11 @@ class PersonalQueue:
                     update_job(repo, task.user_id, status="failed", stage="done",
                                error_code="invalid_result", lease_token="", updated_at=instant)
                     return False
+                if self.collection_ids is not None:
+                    from studgroup_api.application.academic_data import save_collection
+                    if self.cipher is None or repo.identity_telegram_id(task.user_id) not in self.collection_ids:
+                        raise broken()
+                    save_collection(repo, self.cipher, task, result, instant)
                 decl, params = repo.parameters("client_enrollment", {"user_id": str(task.user_id)})
                 repo.rows(f"{decl} DELETE FROM client_enrollment WHERE user_id=$user_id;", params)
                 repo.insert("client_enrollment", proof)
@@ -347,6 +365,9 @@ class PersonalQueue:
             if not self._owns(repo, lease, instant):
                 return False
             retry = retryable and lease.attempts < MAX_ATTEMPTS
+            if self.collection_ids is not None and code == "source_rejected" and retry:
+                repo._lk_delete("lk_browser_sessions", lease.task.user_id)
+                update_job(repo, lease.task.user_id, verification_revision="")
             if repo.lk_worker and not retry:
                 repo._lk_delete("lk_browser_sessions", lease.task.user_id)
             update_job(repo, lease.task.user_id, status="retry_wait" if retry else "failed",

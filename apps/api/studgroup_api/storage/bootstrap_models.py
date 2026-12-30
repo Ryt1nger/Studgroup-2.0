@@ -8,6 +8,7 @@ from sqlalchemy import (
     Integer,
     String,
     Table,
+    Text,
     Uuid,
 )
 
@@ -30,5 +31,15 @@ public_bootstrap_jobs = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
     CheckConstraint("attempts >= 0 AND attempts <= 5", name="ck_bootstrap_attempts"),
     CheckConstraint("status IN ('queued','running','retry_wait','succeeded','failed')", name="ck_bootstrap_status"),
+    schema=SCHEMA,
+)
+
+public_schedule = Table(
+    "public_schedule", Base.metadata,
+    Column("group_id", Uuid, ForeignKey(f"{SCHEMA}.academic_groups.id", ondelete="RESTRICT"), primary_key=True),
+    Column("period", String(10), primary_key=True),
+    Column("revision", String(128), nullable=False),
+    Column("payload", Text, nullable=False),
+    Column("observed_at", DateTime(timezone=True), nullable=False),
     schema=SCHEMA,
 )

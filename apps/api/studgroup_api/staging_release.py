@@ -55,15 +55,15 @@ def release(settings: Settings, bot: TelegramLiveSettings) -> None:
     try:
         store.connect(monotonic() + 30)
         version = store.run_native(store.read_version)
-        if version not in {5, 6, 7, 8}:
+        if version not in {5, 6, 7, 8, 9}:
             raise RuntimeError("Unexpected database history")
         print(f"sg.release.schema_before={version}", flush=True)
-        if version < 8:
-            store.migrate(through=8)
-        store.verify_schema(monotonic() + 30, through=8)
-        if store.run_native(store.read_version) != 8:
+        if version < 9:
+            store.migrate(through=9)
+        store.verify_schema(monotonic() + 30, through=9)
+        if store.run_native(store.read_version) != 9:
             raise RuntimeError("Schema verification failed")
-        print("sg.release.ydb_v8_verified", flush=True)
+        print("sg.release.ydb_v9_verified", flush=True)
     finally:
         store.close()
     if telegram(bot, "setWebhook", {

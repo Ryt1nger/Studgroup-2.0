@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     database_ca_file: str | None = None
     staging_initialize_schema: bool = False
     staging_identity_enabled: bool = False
+    staging_collection_enabled: bool = False
     staging_lk_worker_enabled: bool = False
     staging_client_keyring: SecretStr | None = None
 
@@ -96,6 +97,8 @@ class Settings(BaseSettings):
         elif any(x is not None for x in (self.registration_client_bot_token, self.registration_client_lk_keyring,
                                          self.registration_client_bot_username, self.registration_client_webhook_secret)):
             raise ValueError("Client secrets require an explicit client origin")
+        if self.staging_collection_enabled and not self.staging_lk_worker_enabled:
+            raise ValueError("Collection requires the closed login runtime")
         if self.staging_lk_worker_enabled and not (self.environment == "staging" and self.staging_client
                                                 and self.staging_identity_enabled):
             raise ValueError("Worker requires the closed staging client")

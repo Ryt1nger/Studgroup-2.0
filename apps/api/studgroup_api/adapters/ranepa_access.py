@@ -102,7 +102,7 @@ def schedule_identity(url: str, body: str, code: str) -> UUID | None:
     if (
         parts.path.rstrip("/") != "/schedule"
         or params.get("type") != ["schedule"]
-        or params.get("by") != ["agroup"]
+        or params.get("by") not in (["agroup"], ["group"])
         or len(params.get("f", [])) != 1
     ):
         return None
@@ -234,7 +234,7 @@ async def discover_public_group(page: Any, code: str) -> PublicGroupResult:
             tab = page.get_by_text("Академ. группы", exact=False).first
             if await tab.is_visible():
                 await tab.click(timeout=5000)
-            control = page.locator("input.schedule-control-input").first
+            control = page.locator("#schedule-control-input, input.schedule-control-input").first
             await control.wait_for(state="visible", timeout=15000)
             if not trusted_origin(str(page.url)):
                 return PublicGroupResult(GroupStatus.UNCONFIRMED)
@@ -282,6 +282,14 @@ async def discover_public_group(page: Any, code: str) -> PublicGroupResult:
                 body = str(await page.locator("body").inner_text(timeout=5000))
                 if challenge_visible(str(await page.title()), body):
                     return PublicGroupResult(GroupStatus.ACTION_REQUIRED)
+                if parse_qs(urlsplit(str(page.url)).query).get("by") == ["group"]:
+                    title = page.locator(".schedule-table-title:visible")
+                    if await title.count() != 1:
+                        await asyncio.sleep(.5)
+                        continue
+                    body = " ".join((await title.inner_text()).split())
+                    if exact_group_label(body, code):
+                        body = "Расписание: " + body
                 source_id = schedule_identity(str(page.url), body, code)
                 if source_id is not None:
                     return PublicGroupResult(GroupStatus.FOUND, source_id)

@@ -6,6 +6,7 @@ from threading import Event, Thread
 from types import FrameType
 
 from studgroup_api.adapters.admin_diagnostics import Config, flush
+from studgroup_api.adapters.ranepa_collection import RanepaAdapters
 from studgroup_api.adapters.university_account_crypto import ClientKeyProvider, EnvelopeCipher
 from studgroup_api.application.bootstrap_worker import BootstrapWorker
 from studgroup_api.application.lk_worker import LoginWorker
@@ -63,6 +64,11 @@ def run_worker(
                 allowed = resolved.pilot_telegram_ids()
                 login = LoginWorker(PersonalQueue(store), cipher, allowed, bridge)
                 consumers = [(f"lk-{i}", login.run_once) for i in range(min(2, len(allowed)))]
+                if resolved.staging_collection_enabled:
+                    collector = BootstrapWorker(PublicQueue(database),
+                        PersonalQueue(store, collection_ids=allowed, cipher=cipher),
+                        RanepaAdapters(store,cipher,allowed,bridge))
+                    consumers.extend([("public",collector.run_public),("personal",collector.run_personal)])
                 pipe.send("ready")
             else:
                 worker = BootstrapWorker(PublicQueue(database), PersonalQueue(store), adapters)

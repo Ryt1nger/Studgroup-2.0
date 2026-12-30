@@ -510,7 +510,8 @@ async def test_login_only_queue_keeps_consent_bound_session_without_collection(a
     uid, sid = initial.user_id, initial.registration_session_id
     proof = SessionProof(token, sid)
     service.save_profile(token, str(sid), "Synthetic")
-    groups.save(token, str(sid), "ranepa", code())
+    selected_code = code()
+    groups.save(token, str(sid), "ranepa", selected_code)
     consents = tuple(ConsentInput(d.purpose, d.version, d.digest, True) for d in account.documents(proof))
 
     def cleanup(repo):
@@ -562,8 +563,27 @@ async def test_login_only_queue_keeps_consent_bound_session_without_collection(a
     service.authenticate(raw, None, False, cookie, str(new.registration_session_id))
     assert not run()
 
+    from studgroup_api.application.academic_data import owner_snapshot, pack
+    from studgroup_api.domain.bootstrap import Collection, PersonalResult, RealEnrollment
+
+    collecting = PersonalQueue(store, collection_ids=allowed, cipher=cipher())
+    claimed = collecting.claim()
+    assert claimed and collecting.renew(claimed) and not collecting.claim()
+    access = store.run_native(lambda repo: lk_worker.authorize(repo, claimed.task, allowed))
+    enrollment = RealEnrollment(uid, 1, selected_code, claimed.task.selection_version,
+                                UUID(access.storage_id), UUID(access.access_id), datetime.now(UTC))
+    data = Collection(pack({"lessons": []}), pack({"cards": ["private-sentinel"]}),
+                      pack({"current": [{"score": 0}]}))
+    result = PersonalResult(data.revision(), uuid4().hex, uuid4().hex, claimed.task.group_id,
+                            True, True, True, enrollment, data)
+    assert collecting.persisting(claimed) and collecting.succeed(claimed, result)
+    assert not collecting.succeed(claimed, result)
+    assert row("client_enrollment") and b"private-sentinel" not in row("personal_collection")["ciphertext"]
+    saved = owner_snapshot(service, store, app.state.database, cipher(), token, str(sid), allowed)
+    assert saved and saved["attendance"]["cards"] == ["private-sentinel"] and not saved["personal_stale"]
+
     account.save(proof, Credentials("test-only", "changed-only-for-local-tests"), consents, 1, uuid4())
-    assert row("lk_browser_sessions") is None
+    assert row("lk_browser_sessions") is None and row("personal_collection") is None
     lease = queue.claim(login_ids=allowed)
     assert lease and lease.task.account_revision == 2 and queue.renew(lease, True)
     assert row("personal_bootstrap_jobs")["stage"] == "waiting"

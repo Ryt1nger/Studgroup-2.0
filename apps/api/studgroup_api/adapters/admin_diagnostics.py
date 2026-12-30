@@ -35,6 +35,13 @@ class Code(StrEnum):
     PG_MIGRATION_VERIFIED = "PG_MIGRATION_VERIFIED"
     YDB_MIGRATION_STARTED = "YDB_MIGRATION_STARTED"
     YDB_MIGRATION_VERIFIED = "YDB_MIGRATION_VERIFIED"
+    PUBLIC_SCHEDULE_QUEUED = "PUBLIC_SCHEDULE_QUEUED"
+    PERSONAL_DATA_PARTIAL = "PERSONAL_DATA_PARTIAL"
+    GRADE_ROWS = "GRADE_ROWS"
+    ATTENDANCE_ROWS = "ATTENDANCE_ROWS"
+    PLAN_ROWS = "PLAN_ROWS"
+    PERSONAL_LESSONS = "PERSONAL_LESSONS"
+    PUBLIC_LESSONS = "PUBLIC_LESSONS"
     LK_QUEUED = "LK_QUEUED"
     LK_CANCELLED = "LK_CANCELLED"
     LK_SESSION_RESTORED = "LK_SESSION_RESTORED"
@@ -93,7 +100,7 @@ SYSTEM = {
 ERROR_KINDS = frozenset({
     "unexpected", "configuration_error", "dependency_unavailable", "database_error",
     "captcha_expired", "captcha_cancelled", "captcha_unavailable",
-    "invalid_result", "authorization_changed", "lease_expired",
+    "group_mismatch", "incomplete_collection", "invalid_result", "authorization_changed", "lease_expired",
     "source_rejected", "adapter_unavailable", "timeout", "runtime_error", "source_unavailable", "action_required",
 })
 
@@ -280,6 +287,10 @@ def configure() -> None:
                 _publisher = Publisher(config)
         except Exception:
             LOCAL.warning("diagnostics.configuration_error")
+
+
+def public_run(group: UUID) -> UUID:
+    return uuid5(NAMESPACE_URL, f"studgroup/public/{group}")
 
 
 def personal_run(user: UUID, revision: int, selection: int) -> UUID:

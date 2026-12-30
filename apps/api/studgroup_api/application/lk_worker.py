@@ -113,7 +113,7 @@ async def isolated_page(state: Any) -> AsyncIterator[Any]:
         try:
             context = await browser.new_context(
                 locale="ru-RU", timezone_id="Europe/Moscow", accept_downloads=False,
-                service_workers="block", viewport={"width": 1200, "height": 960}, storage_state=state,
+                service_workers="block", viewport={"width": 1280, "height": 960}, storage_state=state,
             )
             await context.route("**/*", restrict)
             context.set_default_timeout(8000)
@@ -200,7 +200,7 @@ class LoginWorker:
             repo.rows(f"{decl} UPDATE university_account_state SET verified_revision=$verified_revision "
                       "WHERE user_id=$user_id;", params)
             # Leave collection queued. Auth is neither enrollment nor a completed bootstrap.
-            update_job(repo, task.user_id, status="queued", stage="waiting", attempts=0,
+            update_job(repo, task.user_id, status="queued", stage="waiting", attempts=lease.attempts - 1,
                        verification_revision=uuid4().hex, data_revision="", enrollment_revision="",
                        lease_token="", error_code="", available_at=now, lease_until=now, updated_at=now)
 

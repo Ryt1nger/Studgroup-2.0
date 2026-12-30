@@ -67,6 +67,7 @@ class ExternalLesson:
     choice_generic: bool = False
     has_alternatives: bool = False
     personal_only: bool = False
+    sdo: str | None = None
 
     def __post_init__(self):
         if self.ends <= self.starts:
