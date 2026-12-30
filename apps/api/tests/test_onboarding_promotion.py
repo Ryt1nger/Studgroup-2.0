@@ -104,3 +104,14 @@ def test_disabled_closed_pilot_never_attempts_promotion(promotion):
     assert not svc.reconcile("cookie", "context")
     groups.bind.assert_not_called()
     bot.bot.assert_not_called()
+
+
+@pytest.mark.parametrize("status", ["queued", "running", "retry_wait", "failed"])
+def test_no_promotion_reads_before_personal_success(promotion, status):
+    svc, _, records, bot, groups = promotion
+    records["personal_bootstrap_jobs"]["status"] = status
+    assert not svc.reconcile("cookie", "context")
+    svc.registration.require_session.assert_called_once()
+    svc.owner.assert_not_called()
+    groups.binding.assert_not_called()
+    bot.bot.assert_not_called()

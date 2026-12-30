@@ -1002,6 +1002,11 @@ it.each(["ready", "waiting", "check", "back"])(
           },
         };
         expect(publish.mock.lastCall?.[0]).toMatchObject({ state: expected });
+        transport.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+        await c.poll();
+        expect(publish.mock.lastCall?.[0]).toMatchObject({
+          state: { ...expected, offline: true, serviceUnavailable: true },
+        });
         transport.mockRejectedValueOnce(new TypeError("fetch failed"));
         await c.poll();
         expect(publish.mock.lastCall?.[0]).toMatchObject({

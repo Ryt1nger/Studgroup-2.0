@@ -361,7 +361,12 @@ export function createRegistrationController(
       // Keep the last statuses, but never trust stale admission.
       emit({
         kind: "completion",
-        state: { ...view.state, canComplete: false, offline: true },
+        state: {
+          ...view.state,
+          canComplete: false,
+          offline: true,
+          serviceUnavailable: error.status === 503,
+        },
       });
       return;
     }

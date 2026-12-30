@@ -92,6 +92,8 @@ class BootstrapService:
     def _native(self, callback: Callable[[YdbRepository], T]) -> T:
         def checked(repo: YdbRepository) -> T:
             self.store.check_version(repo)
+            if isinstance(repo, YdbRepository):
+                repo.reuse_snapshot_reads()
             return callback(repo)
 
         return self.store.run_native(checked, deadline=phase_deadline())

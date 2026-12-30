@@ -29,7 +29,7 @@ from studgroup_api.domain.telegram_connection import (
 from studgroup_api.domain.university_account import ConsentStatus, view
 from studgroup_api.storage.bootstrap_ydb import current_task
 from studgroup_api.storage.telegram_connection_ydb import validated_native
-from studgroup_api.storage.ydb_repository import timestamp, uuid_value
+from studgroup_api.storage.ydb_repository import YdbRepository, timestamp, uuid_value
 
 TABLE = "telegram_onboarding"
 router = APIRouter()
@@ -106,7 +106,14 @@ class OnboardingBoundary:
         return OnboardingChat(transaction, self.bot, self.groups, clock), sid
 
     def _eligible(self, repo: Any, token: str | None, context: str | None) -> tuple[Owner, Observation, str, str, datetime] | None:
+        if isinstance(repo, YdbRepository):
+            repo.reuse_snapshot_reads()
         auth = self.registration.require_session(repo, token, context)
+        # No binding can be promoted before collection succeeds. Avoid repeated
+        # consent, identity and chat reads on every poll for an unfinished job.
+        job = repo.one("personal_bootstrap_jobs", str(auth.user_id))
+        if not job or job["status"] != "succeeded":
+            return None
         task = current_task(repo, auth.user_id)
         if task is None:
             return None
@@ -117,10 +124,9 @@ class OnboardingBoundary:
         if not observation or not observation.confirmed or observation.chat >= 0:
             return None
         account = repo.university_account_state(auth.user_id, task.institution_id)
-        job = repo.one("personal_bootstrap_jobs", str(auth.user_id))
         proof = repo.one("client_enrollment", str(auth.user_id))
         collection = repo.one("personal_collection", str(auth.user_id))
-        if not job or job["status"] != "succeeded" or not proof or not collection:
+        if not proof or not collection:
             return None
         proof = {**proof, "valid_until": timestamp(proof["valid_until"])}
         now = clock()

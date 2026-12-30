@@ -103,8 +103,20 @@ class YdbRepository:
         self.request_settings = request_settings
         self.consent_version = consent_version
         self.allow_prior_pilot = allow_prior_pilot
+        # A repository lives for exactly one serializable transaction. Never
+        # share results between requests, retries or authorization phases.
+        self._reuse_reads = False
+        self._snapshot: dict[tuple[str, object], Row | None] = {}
+
+    def reuse_snapshot_reads(self) -> None:
+        self._reuse_reads = True
 
     def rows(self, statement: str, params: dict[str, tuple[Any, Any]] | None = None) -> list[Row]:
+        # Arbitrary SQL may write. Invalidate before executing, even on failure.
+        self._snapshot.clear()
+        return self._execute(statement, params)
+
+    def _execute(self, statement: str, params: dict[str, tuple[Any, Any]] | None) -> list[Row]:
         with self.tx.execute(statement, parameters=params, settings=self.request_settings()) as results:
             rows = [
                 {column.name: row[column.name] for column in result.columns}
@@ -146,7 +158,18 @@ class YdbRepository:
         return self.rows(f"{decl}\nSELECT * FROM {table} WHERE {predicate};", params)
 
     def one(self, table: str, value: object) -> Row | None:
-        rows = self.select(table, {TABLES[table].key: value})
+        key = TABLES[table].key
+        if self._reuse_reads:
+            lookup = (table, value)
+            if lookup not in self._snapshot:
+                decl, params = self.parameters(table, {key: value})
+                result = self._execute(f"{decl}\nSELECT * FROM {table} WHERE {key} = ${key};", params)
+                if len(result) > 1:
+                    raise broken()
+                self._snapshot[lookup] = result[0] if result else None
+            row = self._snapshot[lookup]
+            return None if row is None else dict(row)
+        rows = self.select(table, {key: value})
         if len(rows) > 1:
             raise broken()
         return rows[0] if rows else None

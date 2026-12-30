@@ -90,6 +90,7 @@ export type CompletionState =
       checkingOnly?: boolean;
       telegram?: PreparationTaskState;
       offline?: boolean;
+      serviceUnavailable?: boolean;
       captchaFailed?: boolean;
       canComplete?: boolean;
       refreshing?: boolean;
@@ -202,19 +203,9 @@ function Matter({ confirmed = false }: { confirmed?: boolean }) {
 
 // Shared immutable element: polling never rebuilds the sixteen SVG children.
 const runningIndicator = (
-  <svg viewBox="0 0 24 24">
-    {Array.from({ length: 16 }, (_, i) => (
-      <circle
-        key={i}
-        cx="12"
-        cy="2"
-        r="1.15"
-        fill="currentColor"
-        opacity={0.2 + i / 19}
-        transform={`rotate(${i * 22.5} 12 12)`}
-      />
-    ))}
-  </svg>
+  <span className="task-track">
+    <span className="task-glide" />
+  </span>
 );
 
 type Preparing = Extract<CompletionState, { kind: "preparing" }>;
@@ -582,7 +573,11 @@ export function CompletionView({
             <PreparationPanel state={state} />
           </div>
           {"rows" in state && state.offline && (
-            <p role="status">Восстанавливаем соединение…</p>
+            <p role="status">
+              {state.serviceUnavailable
+                ? "Сервер не ответил. Проверим прогресс ещё раз."
+                : "Восстанавливаем соединение…"}
+            </p>
           )}
           {state.failed && (
             <div className="reg-error" role="alert">

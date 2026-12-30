@@ -60,3 +60,23 @@ def test_no_retry_on_denied_connection():
         store.transaction_once(callback, monotonic() + 3)
     callback.assert_not_called()
     store.driver.wait.assert_called_once()
+
+
+def test_snapshot_reuse_is_local_and_invalidated_before_sql():
+    from studgroup_api.storage.ydb_repository import YdbRepository
+
+    repo = YdbRepository(Mock(), Mock())
+    repo.reuse_snapshot_reads()
+    execute = Mock(side_effect=[[{"id": "a"}], [], [], [], [{"id": "b"}]])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(repo, "_execute", execute)
+        row = repo.one("users", "a")
+        row["id"] = "changed"
+        assert repo.one("users", "a") == {"id": "a"}
+        assert repo.one("users", "b") is None
+        assert repo.one("users", "b") is None
+        assert execute.call_count == 2
+        repo.rows("UPDATE users SET display_name = 'x' WHERE id = 'a';")
+        assert repo.one("users", "a") is None
+        assert repo.one("users", "b") == {"id": "b"}
+        assert execute.call_count == 5

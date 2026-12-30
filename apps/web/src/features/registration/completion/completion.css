@@ -184,33 +184,52 @@
 }
 .completion-task-done,
 .completion-task-reused {
-  background: #070709;
+  background: #138557;
   color: white;
-  border-color: #070709;
+  border-color: #138557;
 }
-.completion-task-running {
+.completion-task-running,
+.completion-task-pending {
   border: 0;
 }
-.completion-task-running svg {
-  inline-size: 100%;
-  block-size: 100%;
+.completion-task-pending::before {
+  content: "";
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: #c8c9cd;
+}
+.task-track {
+  display: block;
+  width: 23px;
+  height: 4px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #dedfe3;
+}
+.task-glide {
+  display: block;
+  width: 11px;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--reg-ink);
+  transform: translateX(6px);
 }
 .completion-task-error {
-  border-color: var(--reg-ink);
-  color: var(--reg-ink);
+  border-color: #bd3737;
+  color: #bd3737;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .completion-task-running svg {
-    transform-origin: center;
-    transform-box: view-box;
-    backface-visibility: hidden;
-    animation: preparation-wait 1.65s linear infinite;
-    will-change: transform;
+  .task-glide {
+    animation: task-sweep 0.9s ease-in-out infinite alternate;
   }
 }
-@keyframes preparation-wait {
+@keyframes task-sweep {
+  from {
+    transform: translateX(0);
+  }
   to {
-    transform: rotateZ(1turn);
+    transform: translateX(12px);
   }
 }
 @media (max-height: 510px) {
