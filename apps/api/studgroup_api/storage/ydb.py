@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 
 import ydb
 
+from studgroup_api.adapters.admin_diagnostics import publish
 from studgroup_api.adapters.yandex_iam import ServiceAccountCredentials
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
@@ -45,6 +46,7 @@ class YdbStore:
     def __init__(self, settings: Settings) -> None:
         self.database = settings.ydb_database
         self.allow_prior_pilot = settings.staging_client
+        self.lk_worker = settings.staging_lk_worker_enabled
         self.consent_version = (
             None if settings.registration_client_origin or settings.staging_client else
             PILOT_CONSENT_VERSION if settings.staging_identity_enabled else TEST_CONSENT_VERSION
@@ -100,9 +102,12 @@ class YdbStore:
             tx = session.transaction(ydb.QuerySerializableReadWrite())  # type: ignore[no-untyped-call]
             try:
                 tx.begin(settings=request_settings(deadline))
-                result = callback(YdbRepository(tx, lambda: request_settings(deadline), self.consent_version,
-                                                allow_prior_pilot=self.allow_prior_pilot))
+                repo = YdbRepository(tx, lambda: request_settings(deadline), self.consent_version,
+                                     allow_prior_pilot=self.allow_prior_pilot, lk_worker=self.lk_worker)
+                result = callback(repo)
                 self.commit(tx, deadline)
+                for code, run in repo.notices:
+                    publish(code, run=run)
             except BaseException:
                 # Best effort bounded rollback; failure to roll back is not a
                 # basis to retry an ambiguous commit. Preserve original error.

@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from studgroup_api.adapters.admin_diagnostics import Code, publish
+from studgroup_api.adapters.admin_diagnostics import Code, current_run, publish
 from studgroup_api.domain.academic_group import normalize_group_code
 from studgroup_api.domain.registration import RegistrationError
 
@@ -151,7 +151,7 @@ async def login_cabinet(page: Any, login: str, password: str) -> CabinetStatus:
     for an authorized human/official flow on that same isolated page.
     The caller must separately verify account identity and academic enrollment.
     """
-    run = uuid4()
+    run = current_run()
 
     def finish(state: CabinetStatus) -> CabinetStatus:
         code = {

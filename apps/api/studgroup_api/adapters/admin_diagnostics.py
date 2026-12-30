@@ -5,13 +5,16 @@ import logging
 import os
 import re
 import ssl
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
 from queue import Full, Queue
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
 from typing import Any
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 HOST = "api.telegram.org"
 BOT_USERNAME = "stgp_bot"
@@ -32,6 +35,15 @@ class Code(StrEnum):
     PG_MIGRATION_VERIFIED = "PG_MIGRATION_VERIFIED"
     YDB_MIGRATION_STARTED = "YDB_MIGRATION_STARTED"
     YDB_MIGRATION_VERIFIED = "YDB_MIGRATION_VERIFIED"
+    LK_QUEUED = "LK_QUEUED"
+    LK_CANCELLED = "LK_CANCELLED"
+    LK_SESSION_RESTORED = "LK_SESSION_RESTORED"
+    LK_RETRY_WAIT = "LK_RETRY_WAIT"
+    LK_LEASE_LOST = "LK_LEASE_LOST"
+    CAPTCHA_WAITING = "CAPTCHA_WAITING"
+    CAPTCHA_CANCELLED = "CAPTCHA_CANCELLED"
+    CAPTCHA_TIMEOUT = "CAPTCHA_TIMEOUT"
+    JOB_TIMEOUT = "JOB_TIMEOUT"
     LK_JOB_STARTED = "LK_JOB_STARTED"
     LK_PAGE_OPEN = "LK_PAGE_OPEN"
     LK_PAGE_LOADED = "LK_PAGE_LOADED"
@@ -46,14 +58,22 @@ class Code(StrEnum):
     LK_AUTH_FAILED = "LK_AUTH_FAILED"
     LK_AUTH_SUCCESS = "LK_AUTH_SUCCESS"
     LK_BROWSER_CLOSED = "LK_BROWSER_CLOSED"
+    PERSONAL_DATA_RESULT_NOT_SAVED = "PERSONAL_DATA_RESULT_NOT_SAVED"
+    PUBLIC_SCHEDULE_RESULT_NOT_SAVED = "PUBLIC_SCHEDULE_RESULT_NOT_SAVED"
+    PERSONAL_DATA_LEASE_LOST = "PERSONAL_DATA_LEASE_LOST"
+    PUBLIC_SCHEDULE_LEASE_LOST = "PUBLIC_SCHEDULE_LEASE_LOST"
+    PERSONAL_DATA_PERSISTING = "PERSONAL_DATA_PERSISTING"
+    PUBLIC_SCHEDULE_PERSISTING = "PUBLIC_SCHEDULE_PERSISTING"
     PERSONAL_DATA_STARTED = "PERSONAL_DATA_STARTED"
     PERSONAL_DATA_VALIDATED = "PERSONAL_DATA_VALIDATED"
     PERSONAL_DATA_SAVED = "PERSONAL_DATA_SAVED"
     PERSONAL_DATA_FAILED = "PERSONAL_DATA_FAILED"
+    PERSONAL_DATA_RETRY_WAIT = "PERSONAL_DATA_RETRY_WAIT"
     PUBLIC_SCHEDULE_STARTED = "PUBLIC_SCHEDULE_STARTED"
     PUBLIC_SCHEDULE_VALIDATED = "PUBLIC_SCHEDULE_VALIDATED"
     PUBLIC_SCHEDULE_SAVED = "PUBLIC_SCHEDULE_SAVED"
     PUBLIC_SCHEDULE_FAILED = "PUBLIC_SCHEDULE_FAILED"
+    PUBLIC_SCHEDULE_RETRY_WAIT = "PUBLIC_SCHEDULE_RETRY_WAIT"
 
 
 SYSTEM = {
@@ -72,7 +92,9 @@ SYSTEM = {
 }
 ERROR_KINDS = frozenset({
     "unexpected", "configuration_error", "dependency_unavailable", "database_error",
-    "timeout", "runtime_error", "source_unavailable", "action_required",
+    "captcha_expired", "captcha_cancelled", "captcha_unavailable",
+    "invalid_result", "authorization_changed", "lease_expired",
+    "source_rejected", "adapter_unavailable", "timeout", "runtime_error", "source_unavailable", "action_required",
 })
 
 
@@ -84,7 +106,11 @@ class Notice:
     duration_ms: int | None = None
     error_kind: str | None = None
 
+    challenge: UUID | None = None
+
     def __post_init__(self) -> None:
+        if self.challenge is not None and (self.code != Code.CAPTCHA_WAITING or not isinstance(self.challenge, UUID)):
+            raise ValueError("Invalid manual challenge")
         if not isinstance(self.code, Code) or (self.run is not None and not isinstance(self.run, UUID)):
             raise ValueError("Invalid diagnostics event")
         for value in (self.count, self.duration_ms):
@@ -99,7 +125,7 @@ class Notice:
             level = "🚨 CRITICAL"
         elif value.endswith(("_FAILED", "_ERROR", "_REJECTED")):
             level = "🔴 ERROR"
-        elif value.endswith(("_REQUIRED", "_TIMEOUT", "_DISABLED")):
+        elif value.endswith(("_REQUIRED", "_TIMEOUT", "_DISABLED", "_RETRY_WAIT", "_LEASE_LOST", "_NOT_SAVED")):
             level = "🟡 WARNING"
         elif value.endswith(("_VERIFIED", "_VALIDATED", "_SAVED", "_SUCCESS", "_VISIBLE")):
             level = "🟢 SUCCESS"
@@ -193,8 +219,14 @@ class Publisher:
             ):
                 raise RuntimeError("Dedicated diagnostic bot not verified")
             self._verified = True
-        post(self.config, "sendMessage", {"chat_id": self.config.admin_id,
-                                         "text": notice.render()})
+        fields: dict[str, object] = {"chat_id": self.config.admin_id, "text": notice.render()}
+        if notice.challenge is not None:
+            from studgroup_api.staging_targets import PILOT_ORIGIN
+            url = f"{PILOT_ORIGIN}/api/manual/{notice.challenge}"
+            fields.update(protect_content=True, reply_markup={"inline_keyboard": [[
+                {"text": "Пройти CAPTCHA", "web_app": {"url": url}}
+            ]]})
+        post(self.config, "sendMessage", fields)
 
     def _run(self) -> None:
         next_send = 0.0
@@ -212,6 +244,23 @@ class Publisher:
                     self.queue.task_done()
                     if self.queue.empty():
                         self.idle.set()
+
+
+_job_run: ContextVar[UUID | None] = ContextVar("diagnostic_job_run", default=None)
+
+
+@contextmanager
+def job_run(run: UUID) -> Iterator[None]:
+    """Correlate nested adapter events without passing identity or session secrets."""
+    token = _job_run.set(run)
+    try:
+        yield
+    finally:
+        _job_run.reset(token)
+
+
+def current_run() -> UUID:
+    return _job_run.get() or uuid4()
 
 
 _publisher: Publisher | None = None
@@ -233,12 +282,17 @@ def configure() -> None:
             LOCAL.warning("diagnostics.configuration_error")
 
 
+def personal_run(user: UUID, revision: int, selection: int) -> UUID:
+    return uuid5(NAMESPACE_URL, f"studgroup/personal/{user}/{revision}/{selection}")
+
+
 def publish(code: Code, *, run: UUID | None = None, count: int | None = None,
+            challenge: UUID | None = None,
             duration_ms: int | None = None, error_kind: str | None = None) -> None:
     if _publisher is None:
         return
     try:
-        _publisher.enqueue(Notice(code, run, count, duration_ms, error_kind))
+        _publisher.enqueue(Notice(code, run if run is not None else _job_run.get(), count, duration_ms, error_kind, challenge))
     except Exception:
         LOCAL.warning("diagnostics.invalid_event")
 

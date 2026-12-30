@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import ydb
 
+from studgroup_api.adapters.admin_diagnostics import Code, personal_run
 from studgroup_api.adapters.university_account_crypto import Envelope, WrappedKey
 from studgroup_api.domain.academic_group import normalize_group_code, valid_institution_id
 from studgroup_api.domain.bootstrap import PersonalTask
@@ -92,10 +93,12 @@ def telegram_id(value: object) -> int:
 class YdbRepository:
     def __init__(
         self, tx: Any, request_settings: Callable[[], Any],
-        consent_version: str | None = TEST_CONSENT_VERSION, *, allow_prior_pilot: bool = False,
+        consent_version: str | None = TEST_CONSENT_VERSION, *, allow_prior_pilot: bool = False, lk_worker: bool = False,
     ) -> None:
         if consent_version not in {None, TEST_CONSENT_VERSION, PILOT_CONSENT_VERSION}:
             raise broken()
+        self.lk_worker = lk_worker
+        self.notices: list[tuple[Code, UUID]] = []
         self.tx = tx
         self.request_settings = request_settings
         self.consent_version = consent_version
@@ -340,8 +343,18 @@ class YdbRepository:
                     UPDATE personal_bootstrap_jobs SET group_id=$group_id, selection_version=$selection_version,
                     enrollment_revision=$enrollment_revision WHERE user_id=$user_id;
                 """, params)
+            if self.lk_worker and job is not None and not job["data_revision"]:
+                from studgroup_api.storage.bootstrap_ydb import update_job
+                if job["status"] in {"running", "queued", "retry_wait"} and not job["verification_revision"]:
+                    self.notices.append((Code.LK_CANCELLED, personal_run(uid, account.revision, expected.version)))
+                self.notices.append((Code.LK_QUEUED, personal_run(uid, account.revision, version)))
+                update_job(self, uid, status="queued", stage="waiting", attempts=0,
+                           available_at=now, lease_until=now, lease_token="", error_code="",
+                           data_revision="", verification_revision="", enrollment_revision="", updated_at=now)
+                decl, params = self.parameters("university_account_state", {"user_id": str(uid)})
+                self.rows(f"{decl} UPDATE university_account_state SET verified_revision=NULL WHERE user_id=$user_id;", params)
             step = RegistrationStep.BOT_CONNECTION
-        for table in ("telegram_onboarding", "client_enrollment", "telegram_synthetic_prerequisites",
+        for table in ("lk_browser_sessions", "telegram_onboarding", "client_enrollment", "telegram_synthetic_prerequisites",
                       "registration_academic_groups"):
             decl, params = self.parameters(table, {"user_id": str(uid)})
             self.rows(f"{decl} DELETE FROM {table} WHERE user_id = $user_id;", params)
@@ -451,6 +464,9 @@ class YdbRepository:
             "proof_digest": auth.proof_digest, "session_id": str(auth.id),
             "proof_valid_until": auth.proof_valid_until,
         })
+        if self.lk_worker and self.consent_version is None:
+            from studgroup_api.storage.bootstrap_ydb import refresh_authorization
+            refresh_authorization(self, auth.user_id, auth.created_at)
 
     def state(self, auth: AuthSession) -> RegistrationState:
         user, progress = self.identity(auth.user_id)
@@ -594,7 +610,7 @@ class YdbRepository:
         return Operation(operation_id, row["action"], row["expected_revision"], row["applied_revision"])
 
     def _lk_delete(self, table: str, user_id: UUID) -> None:
-        if table not in {"university_account_state", "university_account_secrets"}:
+        if table not in {"university_account_state", "university_account_secrets", "lk_browser_sessions"}:
             raise broken()
         decl, params = self.parameters(table, {"user_id": str(user_id)})
         self.rows(f"{decl} DELETE FROM {table} WHERE user_id = $user_id;", params)
@@ -646,6 +662,7 @@ class YdbRepository:
                 "synthetic": int(event.synthetic),
             })
         # Replace rows only within the same serializable transaction; no independent commit.
+        self._lk_delete("lk_browser_sessions", user_id)
         self._lk_delete("university_account_secrets", user_id)
         self._lk_delete("university_account_state", user_id)
         self.insert("university_account_state", {

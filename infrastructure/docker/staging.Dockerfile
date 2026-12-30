@@ -24,7 +24,11 @@ RUN python -m pip install --no-cache-dir --no-deps -r /app/apps/api/requirements
     && usermod -g 1000 -a -G 1000 appuser
 COPY infrastructure/render/staging_gateway.py /app/staging_gateway.py
 COPY --from=web /build/apps/web/dist /app/web
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/studgroup-browsers
+RUN python -m playwright install --with-deps --only-shell chromium \
+    && chmod -R a+rX /opt/studgroup-browsers \
+    && rm -rf /var/lib/apt/lists/*
 USER 10001:1000
 RUN python -c "from pathlib import Path; from studgroup import ranepa_browser, ranepa_ui; from studgroup_api.adapters import ranepa_registration; from studgroup_worker import main; assert all(Path(m.__file__).resolve().parent == Path('/app/apps/backend/src/studgroup') for m in (ranepa_browser, ranepa_ui))"
 EXPOSE 10000
-CMD ["sh", "-c", "if [ \"$SG_STAGING_RELEASE_7\" = true ]; then python -m studgroup_api.staging_release || exit 1; elif [ \"$SG_STAGING_INITIALIZE_SCHEMA\" = true ]; then python -m studgroup_api.staging_initialize || exit 1; fi; if [ \"$SG_STAGING_RESET_20261218\" = true ]; then python -m studgroup_api.staging_reset_accounts || exit 1; fi; exec uvicorn staging_gateway:create_gateway --factory --host 0.0.0.0 --port ${PORT:-10000} --no-access-log"]
+CMD ["sh", "-c", "if [ \"$SG_STAGING_RELEASE_8\" = true ]; then python -m studgroup_api.staging_release || exit 1; elif [ \"$SG_STAGING_INITIALIZE_SCHEMA\" = true ]; then python -m studgroup_api.staging_initialize || exit 1; fi; exec uvicorn staging_gateway:create_gateway --factory --host 0.0.0.0 --port ${PORT:-10000} --no-access-log"]

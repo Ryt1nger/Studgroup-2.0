@@ -73,15 +73,37 @@ class EnvelopeCipher:
                 or len(wrapped.ciphertext) != 48):
             raise AccountError("credential_integrity_error")
 
-    def _key(self, envelope: Envelope, aad: bytes) -> bytes:
+    def _key(self, envelope: Envelope, aad: bytes, maximum: int = 8192) -> bytes:
         if (envelope.version != 1 or envelope.algorithm != "AES-256-GCM"
-                or len(envelope.nonce) != 12 or not 16 <= len(envelope.ciphertext) <= 8192):
+                or len(envelope.nonce) != 12 or not 16 <= len(envelope.ciphertext) <= maximum):
             raise AccountError("credential_integrity_error")
         self._validate_wrapped(envelope.wrapped_key)
         key = self._provider.unwrap(envelope.wrapped_key, aad)
         if len(key) != 32:
             raise AccountError("credential_integrity_error")
         return key
+
+    def seal_session(self, payload: bytes, scope: bytes) -> Envelope:
+        if not payload or len(payload) > 262144:
+            raise AccountError("invalid_session")
+        aad = b"lk-browser-v1\x00" + scope
+        dek = AESGCM.generate_key(bit_length=256)
+        nonce = urandom(12)
+        try:
+            wrapped = self._provider.wrap(dek, aad)
+            self._validate_wrapped(wrapped)
+            return Envelope(nonce, AESGCM(dek).encrypt(nonce, payload, aad), wrapped)
+        except Exception:
+            raise AccountError("session_encryption_unavailable") from None
+
+    def open_session(self, envelope: Envelope, scope: bytes) -> bytes:
+        aad = b"lk-browser-v1\x00" + scope
+        try:
+            return AESGCM(self._key(envelope, aad, 262160)).decrypt(
+                envelope.nonce, envelope.ciphertext, aad,
+            )
+        except Exception:
+            raise AccountError("session_integrity_error") from None
 
     def open(self, envelope: Envelope, context: AuthorizedContext, revision: int) -> Credentials:
         aad = binding(context, revision, self.environment)

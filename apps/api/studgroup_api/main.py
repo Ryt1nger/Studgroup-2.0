@@ -37,6 +37,7 @@ from studgroup_api.application.registration import RegistrationService
 from studgroup_api.config import Settings
 from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.domain.registration import RegistrationError
+from studgroup_api.manual.routes import router as manual_router
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.onboarding_boundary import OnboardingBoundary
 from studgroup_api.onboarding_boundary import router as onboarding_router
@@ -169,6 +170,7 @@ def create_app(
     app.include_router(university_account_router)
     app.include_router(telegram_connection_router)
     app.include_router(onboarding_router)
+    app.include_router(manual_router)
     app.include_router(bootstrap_router)
 
     @app.exception_handler(RegistrationError)

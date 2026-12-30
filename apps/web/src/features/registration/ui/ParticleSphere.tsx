@@ -1,8 +1,10 @@
+import { createPreparationRenderer } from "./preparationSphere";
 import { useEffect, useRef } from "react";
 import { createLivingMatterRenderer } from "./livingMatter";
 import "./livingMatter.css";
 
 export function LivingMatter({ percent }: { percent?: number }) {
+  const preparation = percent !== undefined;
   const target = useRef(percent);
   const redraw = useRef<() => void>(() => {});
   useEffect(() => {
@@ -14,14 +16,15 @@ export function LivingMatter({ percent }: { percent?: number }) {
     const c = canvas.current;
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
-    const draw = createLivingMatterRenderer(ctx);
+    const draw = preparation
+      ? createPreparationRenderer(ctx)
+      : createLivingMatterRenderer(ctx);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frameId = 0;
-    let time = 2;
+    let time = preparation ? 0 : 2;
     let last = 0;
     let lastDraw = 0;
-    let shown = target.current;
-    let lastStep = time;
+
     const render = () => {
       const w = c.clientWidth;
       if (!w) return;
@@ -32,15 +35,7 @@ export function LivingMatter({ percent }: { percent?: number }) {
         c.height = pixels;
       }
       ctx.setTransform(d, 0, 0, d, 0, 0);
-      const goal = target.current;
-      if (goal === undefined || shown === undefined || reduced.matches) {
-        shown = goal;
-      } else if (goal < shown) {
-        shown = goal;
-      } else if (goal > shown && time - lastStep >= 0.54) {
-        shown = Math.min(goal, shown + 5);
-        lastStep = time;
-      }
+      const shown = target.current;
       draw(time, w, shown, reduced.matches);
       if (shown !== undefined && c.dataset.percent !== String(shown)) {
         c.dataset.percent = String(shown);
@@ -55,7 +50,7 @@ export function LivingMatter({ percent }: { percent?: number }) {
       if (document.hidden || reduced.matches) return;
       time += Math.min(0.05, (now - last) / 1000);
       last = now;
-      if (now - lastDraw > 26) {
+      if (now - lastDraw >= (preparation ? 14 : 26)) {
         render();
         lastDraw = now;
       }
@@ -88,7 +83,7 @@ export function LivingMatter({ percent }: { percent?: number }) {
       document.removeEventListener("visibilitychange", sync);
       reduced.removeEventListener("change", sync);
     };
-  }, []);
+  }, [preparation]);
   return (
     <div className="living-matter">
       <canvas ref={canvas} aria-hidden="true" />

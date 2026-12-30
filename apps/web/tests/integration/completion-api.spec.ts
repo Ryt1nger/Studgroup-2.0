@@ -293,6 +293,62 @@ test("Registration UI completion preparation", async ({ page }, info) => {
   await expect(back).toHaveClass("reg-primary");
   await expect(page.locator(".reg-back")).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
+  const spinner = page.locator(".completion-task-running svg");
+  await expect(spinner).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(spinner).toHaveCSS("animation-name", "preparation-wait");
+  await expect(spinner).toHaveCSS("animation-timing-function", "linear");
+  await expect(spinner).toHaveCSS("animation-duration", "1.65s");
+  await expect(spinner.locator("circle")).toHaveCount(16);
+  await expect(spinner.locator("circle").first()).toHaveCSS(
+    "animation-name",
+    "none",
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const [width, height] of [
+    [320, 568],
+    [360, 677],
+    [360, 690],
+    [400, 644],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    // WebView/Chromium applies resize and canvas ResizeObserver work on a
+    // rendering frame. Measure the settled layout, not mixed viewport frames.
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
+    });
+    const layout = await page.evaluate(() => {
+      const title = document.querySelector(".completion-cloud h1")!;
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      const cloud = title.parentElement!.getBoundingClientRect();
+      const list = document
+        .querySelector(".completion-tasks")!
+        .getBoundingClientRect();
+      return {
+        ratio: range.getBoundingClientRect().width / cloud.width,
+        offset: Math.abs(list.left + list.width / 2 - innerWidth / 2),
+        inset: list.left,
+        bottom: list.bottom,
+        footerTop: document
+          .querySelector(".reg-footer .reg-primary")!
+          .getBoundingClientRect().top,
+        viewport: [innerWidth, innerHeight],
+      };
+    });
+    expect(layout.ratio).toBeLessThan(0.61);
+    expect(layout.offset).toBeLessThan(1);
+    expect(layout.inset).toBeGreaterThan(width * 0.1);
+    expect(layout.viewport).toEqual([width, height]);
+    expect(layout.bottom).toBeLessThan(layout.footerTop);
+    await page.screenshot({
+      path: info.outputPath(`preparation-${width}-${height}.png`),
+    });
+  }
   await page.screenshot({ path: info.outputPath("06-preparation.png") });
   await back.click();
   await expect(page.getByRole("heading", { name: "Шаг 4" })).toBeVisible();

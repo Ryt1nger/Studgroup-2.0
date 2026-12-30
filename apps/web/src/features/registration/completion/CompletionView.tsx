@@ -241,7 +241,7 @@ function PreparationPanel({ state }: { state: Preparing }) {
                         key={i}
                         cx="12"
                         cy="2"
-                        r={0.65 + i / 22}
+                        r="1.15"
                         fill="currentColor"
                         opacity={0.2 + i / 19}
                         transform={`rotate(${i * 22.5} 12 12)`}

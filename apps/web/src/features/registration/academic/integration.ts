@@ -119,10 +119,12 @@ export function createAcademicIntegration(
       request: AcademicRequest,
       operation: AccountOperation,
       input: Pick<SaveAccount, "login" | "password" | "consents">,
+      onStored?: () => void,
     ) {
       return current(request, async (check) => {
         const saved = await account.save(request, operation, input);
         check();
+        if (useConfirmedState) onStored?.();
         return account.recover(
           request,
           operation,

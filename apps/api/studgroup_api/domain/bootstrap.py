@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
@@ -29,6 +30,7 @@ PRIORITY = 100
 RECEIPT = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 ERROR_CODES = frozenset({
     "adapter_unavailable", "source_unavailable", "source_rejected",
+    "timeout", "captcha_expired", "captcha_cancelled", "captcha_unavailable",
     "invalid_result", "authorization_changed", "lease_expired",
 })
 
@@ -62,6 +64,24 @@ class PublicResult:
     data_revision: str
 
 
+@dataclass(frozen=True, repr=False)
+class RealEnrollment:
+    """Internal evidence from the authenticated university source, not a UI assertion.
+
+    The adapter must independently observe the academic group and account
+    identity, then bind the observation to the exact authorized job generation.
+    No raw account identifiers or personal source contents belong in this receipt.
+    """
+
+    user_id: UUID
+    account_revision: int
+    observed_group_code: str
+    selection_version: int
+    storage_event_id: UUID
+    access_event_id: UUID
+    observed_at: datetime
+
+
 @dataclass(frozen=True)
 class PersonalResult:
     data_revision: str
@@ -71,6 +91,7 @@ class PersonalResult:
     individual_schedule: bool
     attendance: bool
     performance: bool
+    real_enrollment: RealEnrollment | None = None
 
 
 @dataclass(frozen=True)

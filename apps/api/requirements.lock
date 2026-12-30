@@ -23,6 +23,8 @@ Mako==1.4.3
 MarkupSafe==3.0.4
 multidict==7.2.1
 packaging==26.4
+playwright==1.62.0
+pyee==13.0.1
 propcache==0.5.4
 protobuf==6.33.6
 psycopg==3.2.9
