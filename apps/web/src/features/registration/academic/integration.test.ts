@@ -322,6 +322,32 @@ describe("confirmed-state fast path", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it("bounds a stalled document read without invalidating the host operation", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, fetcher } = fastSetup();
+      const request = scope("university_account");
+      fetcher
+        .mockResolvedValueOnce(response(empty))
+        .mockImplementationOnce(
+          (_url, init) =>
+            new Promise<Response>((_, reject) =>
+              init?.signal?.addEventListener("abort", () =>
+                reject(new Error("timeout")),
+              ),
+            ),
+        );
+      const pending = expect(api.loadAccount(request)).rejects.toMatchObject({
+        kind: "network",
+      });
+      await vi.advanceTimersByTimeAsync(6000);
+      await pending;
+      expect(request.signal.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("scopes the recovery GET to the original save and never sends its body", async () => {
     const { api, fetcher } = fastSetup();
     const request = scope("university_account");

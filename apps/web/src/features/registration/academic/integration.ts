@@ -50,6 +50,29 @@ export function createAcademicIntegration(
     }
   }
 
+  // The catalog and consent document reads share one form deadline.
+  // Keep the host signal independent so a timeout can show an actionable retry.
+  async function loadForm<T>(
+    request: AcademicRequest,
+    read: (scope: AcademicRequest) => Promise<T>,
+  ) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    request.signal.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, 6000);
+    try {
+      return await read({ ...request, signal: controller.signal });
+    } catch (error) {
+      if (controller.signal.aborted && !request.signal.aborted)
+        throw new ApiFailure("network");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      request.signal.removeEventListener("abort", abort);
+      abort();
+    }
+  }
+
   return {
     loadGroup(request: AcademicRequest, review = false) {
       return current(request, async (check) => {
@@ -70,10 +93,10 @@ export function createAcademicIntegration(
         ) {
           return { registration, catalog: cachedCatalog.value };
         }
-        const catalog = await group.institutions({
-          ...request,
-          state: registration,
-        });
+        const scope = { ...request, state: registration };
+        const catalog = useConfirmedState
+          ? await loadForm(scope, group.institutions)
+          : await group.institutions(scope);
         check();
         if (useConfirmedState) {
           cachedCatalog = {
@@ -105,7 +128,7 @@ export function createAcademicIntegration(
         check();
         const scoped = { ...request, state: registration };
         if (useConfirmedState) {
-          const form = await account.form(scoped);
+          const form = await loadForm(scoped, account.form);
           check();
           return { registration, ...form };
         }

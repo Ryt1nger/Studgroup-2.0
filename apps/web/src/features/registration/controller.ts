@@ -426,6 +426,23 @@ export function createRegistrationController(
     issue?: AcademicIssue,
   ) {
     const scope = { state, signal: request.signal };
+    if (clientLaunch && accountOperation?.action === "save") {
+      // A manual return through earlier steps must use the same receipt check.
+      return reconcileSave(
+        state,
+        request,
+        view.kind === "account"
+          ? view
+          : {
+              kind: "account",
+              registration: state,
+              contextKey: ++formKey,
+              account: accountSnapshot,
+              documents: accountDocs,
+              submitting: true,
+            },
+      );
+    }
     if (accountOperation) {
       const operation = accountOperation;
       const recovered = await academic.recoverAccount(scope, operation);
@@ -880,12 +897,20 @@ export function createRegistrationController(
       clientLaunch &&
       kind === "account" &&
       old.kind === "account" &&
-      accountOperation?.action === "save" &&
-      issue.action === "recover" &&
-      (!(error instanceof ApiFailure) || error.status !== 409)
+      accountOperation?.action === "save"
     ) {
-      await reconcileSave(prior, request, old);
-      return;
+      if (
+        issue.action === "recover" &&
+        (!(error instanceof ApiFailure) || error.status !== 409)
+      ) {
+        await reconcileSave(prior, request, old);
+        return;
+      }
+      // A definite refusal cannot be turned into our success by a later
+      // revision from another client. Re-read the form for an explicit edit.
+      accountOperation = undefined;
+      review = "account";
+      if (issue.action === "recover") issue.action = "edit";
     }
     if (kind === "group" && old.kind === "group" && issue.action === "edit") {
       active = undefined;
@@ -968,6 +993,7 @@ export function createRegistrationController(
           });
           return;
         }
+        emit({ ...view, submitting: true });
       } else if (
         view.kind === "completion" &&
         (view.state.kind === "install" ||
@@ -1230,6 +1256,7 @@ export function createRegistrationController(
       if (clientLaunch && review === "name" && prior.display_name === name) {
         pendingWrite = undefined;
         review = "group";
+        emit({ ...old, submitting: true });
         try {
           await render(prior, request);
         } catch (error) {
@@ -1320,7 +1347,7 @@ export function createRegistrationController(
       ) {
         review = "account";
         pendingWrite = undefined;
-        if (accountSnapshot && accountDocs) {
+        if (!accountOperation && accountSnapshot && accountDocs) {
           active = undefined;
           emit({
             kind: "account",
@@ -1377,6 +1404,7 @@ export function createRegistrationController(
           (review === "group" || review === "name")
         ) {
           if (correcting) {
+            accountOperation = undefined;
             forgetLaunch();
             reviewingConnection = false;
           }
@@ -1385,6 +1413,7 @@ export function createRegistrationController(
           return;
         }
         if (correcting) {
+          accountOperation = undefined;
           forgetLaunch();
           reviewingConnection = false;
           review =

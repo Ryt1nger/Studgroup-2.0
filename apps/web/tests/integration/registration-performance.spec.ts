@@ -242,7 +242,14 @@ test("Registration UI: confirmed step and chooser timings", async ({
         "click",
         (e) => {
           const el = (e.target as Element).closest("button");
-          if (el) stamp(el.matches(".completion-telegram") ? "tap" : "submit");
+          if (el)
+            stamp(
+              el.matches(".reg-back")
+                ? "back"
+                : el.matches(".completion-telegram")
+                  ? "tap"
+                  : "submit",
+            );
         },
         true,
       );
@@ -253,6 +260,14 @@ test("Registration UI: confirmed step and chooser timings", async ({
           const key = action ? "chooserFeedback" : "feedback";
           stamp(key);
           requestAnimationFrame(() => stamp(key + "Frame"));
+        }
+        if (
+          !action &&
+          seen.has("back") &&
+          document.querySelector(".reg-step-motion[data-direction=back] input")
+        ) {
+          stamp("backRender");
+          requestAnimationFrame(() => stamp("backFrame"));
         }
         if (action) {
           stamp("render");
@@ -275,6 +290,13 @@ test("Registration UI: confirmed step and chooser timings", async ({
     await page.waitForFunction(
       () => performance.getEntriesByName("opened").length > 0,
     );
+    await page.getByRole("button", { name: "Назад" }).click();
+    await expect(page.getByLabel("Логин ЛК/СДО", { exact: true })).toHaveValue(
+      "synthetic",
+    );
+    await page.waitForFunction(
+      () => performance.getEntriesByName("backFrame").length > 0,
+    );
     const m: Record<string, number> = await page.evaluate(() =>
       Object.fromEntries(
         performance.getEntriesByType("mark").map((e) => [e.name, e.startTime]),
@@ -292,10 +314,13 @@ test("Registration UI: confirmed step and chooser timings", async ({
       issue: diff("issue", "issueEnd"),
       busy: slow ? diff("tap", "chooserFeedbackFrame") : null,
       open: diff("tap", "opened"),
+      backRender: diff("back", "backRender"),
+      backFrame: diff("back", "backFrame"),
     };
     process.stdout.write("SG transition ms " + JSON.stringify(stats) + "\n");
     expect(m.replaced).toBeUndefined();
     expect(stats.feedback).toBeLessThanOrEqual(200);
+    expect(stats.backFrame).toBeLessThanOrEqual(200);
     expect(m.render!).toBeGreaterThanOrEqual(m.putEnd!);
     expect(stats.open).toBeLessThan(slow ? 2000 : 1000);
     if (slow) expect(stats.busy).toBeLessThanOrEqual(200);

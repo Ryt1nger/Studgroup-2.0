@@ -216,7 +216,7 @@ class Notice:
         if self.error_kind is not None and self.error_kind not in ERROR_KINDS:
             raise ValueError("Invalid diagnostics error category")
 
-    def render(self) -> str:
+    def render(self, *, technical_level: bool = True) -> str:
         value = self.code.value
         if value == "API_STARTUP_FAILED":
             icon = "🚨"
@@ -239,7 +239,7 @@ class Notice:
         if self.duration_ms is not None:
             parts.append(f"Время обработки — {self.duration_ms} мс")
         if self.run is not None:
-            marker = "WARNING · " if icon == "🟡" else ""
+            marker = "WARNING · " if technical_level and icon == "🟡" else ""
             parts.append(f"Запуск · {marker}{self.run}")
         return "\n".join(parts)
 
@@ -318,7 +318,7 @@ class Publisher:
             ):
                 raise RuntimeError("Dedicated diagnostic bot not verified")
             self._verified = True
-        fields: dict[str, object] = {"chat_id": self.config.admin_id, "text": notice.render(), "protect_content": True}
+        fields: dict[str, object] = {"chat_id": self.config.admin_id, "text": notice.render(technical_level=False), "protect_content": True}
         if notice.challenge is not None:
             from studgroup_api.staging_targets import pilot_origin
             url = f"{pilot_origin()}/api/manual/{notice.challenge}"

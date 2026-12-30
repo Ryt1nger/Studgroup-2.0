@@ -60,6 +60,10 @@ def test_bot_verification_and_fixed_admin(monkeypatch):
     assert [name for name, _ in calls] == ["getMe", "sendMessage"]
     assert calls[-1][1]["chat_id"] == 456
     assert config.token not in calls[-1][1]["text"]
+    run = uuid4()
+    publisher._send(Notice(Code.LK_ACTION_REQUIRED, run=run, error_kind="action_required"))
+    text = calls[-1][1]["text"]
+    assert str(run) in text and "WARNING" not in text and "ручное подтверждение" in text
 
 
 @pytest.mark.parametrize("kind", ["personal", "public"])

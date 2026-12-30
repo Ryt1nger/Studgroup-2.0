@@ -1370,3 +1370,107 @@ it.each(["ready", "suspend", "timeout", "wrong-session", "expired"])(
     }
   },
 );
+
+it("does not accept another client's revision after a refused PUT", async () => {
+  const { initial, api, academic, publish, account, transport } = setup();
+  const before = universityState(initial);
+  api.authenticate.mockResolvedValue(before);
+  api.state
+    .mockResolvedValueOnce(before)
+    .mockResolvedValue({ ...before, next_step: "bot_connection" });
+  account.state.mockResolvedValueOnce(absent).mockResolvedValue(stored);
+  account.save.mockRejectedValueOnce(
+    new ApiFailure("http", 409, {
+      code: "university_account_revision_conflict",
+      message: "test",
+      request_id: "test",
+    }),
+  );
+  const c = createRegistrationController(api, publish, {
+    client: createApiClient(
+      new URL("https://studgroup.test/api/"),
+      transport,
+      () => true,
+    ),
+    academic,
+    clientLaunch: true,
+  });
+  await c.authenticate("synthetic");
+  await c.saveAccount({ login: "draft", password: "synthetic", consents: [] });
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    kind: "account",
+    account: stored,
+    issue: { action: "edit" },
+  });
+  expect(c.loginDraft()).toBe("draft");
+  expect(account.recover).not.toHaveBeenCalled();
+  expect(transport).not.toHaveBeenCalled();
+  c.dispose();
+});
+
+it.each(["credentials_rejected", "captcha_expired", "source_unavailable"])(
+  "checks worker rejection on idle step four without inventing credential errors (%s)",
+  async (reason) => {
+    const { initial, api, academic, publish, account, transport } = setup();
+    const next = { ...universityState(initial), next_step: "bot_connection" };
+    api.authenticate.mockResolvedValue(next);
+    api.state.mockResolvedValue(next);
+    account.state.mockResolvedValue(stored);
+    transport
+      .mockResolvedValueOnce(
+        Response.json({
+          group_id: group.id,
+          mode: "install",
+          status: "not_started",
+          action: "install",
+          candidate: null,
+          attempt_expires_at: null,
+          verified_at: null,
+          registration_complete: false,
+          access_scope: "registration",
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          shared: {
+            status: "succeeded",
+            stage: "done",
+            attempts: 1,
+            error_code: null,
+          },
+          personal: {
+            status: "failed",
+            stage: "done",
+            attempts: 1,
+            error_code: reason,
+          },
+          registration_complete: false,
+          access_scope: "registration",
+          can_complete: false,
+          blockers: [
+            "university_verification_required",
+            "personal_data_pending",
+          ],
+        }),
+      );
+    const c = createRegistrationController(api, publish, {
+      client: createApiClient(
+        new URL("https://studgroup.test/api/"),
+        transport,
+        () => true,
+      ),
+      academic,
+      clientLaunch: true,
+    });
+    await c.authenticate("synthetic");
+    await c.poll();
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(publish.mock.lastCall?.[0]).toMatchObject(
+      reason === "credentials_rejected"
+        ? { kind: "account", issue: { field: "credentials", action: "edit" } }
+        : { kind: "completion", state: { kind: "install" } },
+    );
+    expect(account.save).not.toHaveBeenCalled();
+    c.dispose();
+  },
+);
