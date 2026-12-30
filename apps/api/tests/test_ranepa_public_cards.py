@@ -305,6 +305,9 @@ def test_public_date_heading_can_be_split_and_alternative_marker_is_retained():
     result = extract_public_schedule(html, CODE, MON, SUN)
     assert len(result.lessons) == 1
     assert result.lessons[0].has_alternatives
+    generic = public_group_slots(result).lessons[0]
+    assert generic.choice_generic and generic.has_alternatives
+    assert generic.room is None and generic.teacher is None and generic.upstream_id is None
 
 
 def test_public_today_heading_uses_numeric_date_and_checks_reference_day():

@@ -69,27 +69,45 @@ def save_collection(
 
 
 def merge_schedule(shared: list[Row], own: list[Row]) -> list[Row]:
+    """Use common timetable for ordinary lessons; resolve choices from this LK only."""
     def slot(r: Row) -> tuple[str, ...]:
         return tuple(
-            " ".join(str(r[k]).casefold().split()) for k in ("day", "starts", "ends", "subject")
+            " ".join(str(r[k]).casefold().replace("ё", "е").split())
+            for k in ("day", "starts", "ends", "subject")
         )
 
-    private = personal_student_rows(own)
-    taken = {slot(row) for row in private}
-    rows = [dict(row, source="lk") for row in private]
+    def choice(row: Row) -> bool:
+        return bool(row.get("choice_generic") or row.get("has_alternatives"))
+
+    # Discard unverified private rows before resolving alternatives. The public
+    # site never supplies a student's selected subgroup or personal variant.
+    private = personal_student_rows([r for r in own if r.get("personal_verified") is True])
+    own_by_slot: dict[tuple[str, ...], list[Row]] = {}
+    for row in private:
+        own_by_slot.setdefault(slot(row), []).append(row)
+    common_slots = {slot(row) for row in shared if not choice(row)}
+    public_slots = {slot(row) for row in shared}
+    resolved: set[tuple[str, ...]] = set()
+    rows = [dict(row, source="public") for row in shared if not choice(row)]
     for row in shared:
-        if slot(row) in taken:
+        key = slot(row)
+        if not choice(row) or key in common_slots or key in resolved:
             continue
-        if row.get("choice_generic") or row.get("has_alternatives"):
-            rows.append(
-                {
-                    **{k: row[k] for k in ("day", "starts", "ends", "subject", "cancelled")},
-                    "source": "public",
-                    "choice_generic": True,
-                }
-            )
+        resolved.add(key)
+        candidates = own_by_slot.get(key, [])
+        verified = {pack(r): r for r in candidates if not r.get("choice_generic")}
+        if len(verified) == 1 and not any(r.get("choice_generic") for r in candidates):
+            rows.append(dict(next(iter(verified.values())), source="lk"))
         else:
-            rows.append(dict(row, source="public"))
+            # Unresolved or conflicting choices must never inherit a public
+            # variant's room, teacher, link or subgroup as personal evidence.
+            generic = {k: row[k] for k in ("day", "starts", "ends", "subject", "cancelled")}
+            if candidates:
+                generic.update(teacher=None, room=None, stream_label=None)
+            rows.append(dict(generic, source="public", choice_generic=True))
+    # Genuine LK-only lessons supplement the common schedule. An ordinary
+    # lesson already supplied by the common source is not overwritten by LK.
+    rows.extend(dict(r, source="lk") for r in private if slot(r) not in public_slots)
     return sorted({pack(r): r for r in rows}.values(), key=slot)
 
 

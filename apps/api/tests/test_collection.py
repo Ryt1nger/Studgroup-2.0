@@ -34,3 +34,25 @@ def test_private_choices_never_modify_public_or_guess():
     assert "room" not in merge_schedule(shared, [])[0]
     ambiguous = merge_schedule(shared, [own, dict(own, room="Z")])
     assert len(ambiguous) == 1 and ambiguous[0]["choice_generic"] and not ambiguous[0]["room"]
+
+
+def test_public_ordinary_lesson_uses_shared_source_and_lk_only_is_added():
+    slot = dict(day="2026-12-28", starts="09:00", ends="10:30", subject="История", cancelled=False)
+    shared = [dict(slot, room="Public room", teacher="Public teacher")]
+    own = [dict(slot, personal_verified=True, room="Different room"),
+           dict(slot, personal_verified=True, subject="Личный предмет", starts="11:00", ends="12:30"),
+           dict(slot, personal_verified=False, subject="Неподтвержденный предмет")]
+    result = merge_schedule(shared, own)
+    assert len(result) == 2
+    assert result[0]["source"] == "public" and result[0]["room"] == "Public room"
+    assert result[1]["source"] == "lk" and result[1]["subject"] == "Личный предмет"
+    assert shared == [dict(slot, room="Public room", teacher="Public teacher")]
+
+
+def test_ambiguous_choice_without_explicit_subgroup_is_not_a_personal_variant():
+    slot = dict(day="2026-12-28", starts="09:00", ends="10:30", subject="Английский", cancelled=False)
+    shared = [dict(slot, has_alternatives=True, room="X", sdo="public-variant")]
+    own = [dict(slot, personal_verified=True, room="Y"), dict(slot, personal_verified=True, room="Z")]
+    result = merge_schedule(shared, own)
+    assert len(result) == 1 and result[0]["source"] == "public"
+    assert result[0]["choice_generic"] and not result[0].get("room") and "sdo" not in result[0]

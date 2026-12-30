@@ -109,6 +109,7 @@ def public_group_slots(snapshot: WeekSnapshot) -> WeekSnapshot:
         slot(row)
         for row in rows
         if is_choice_subject(row.subject)
+        or row.has_alternatives
         or bool(SUBGROUP_RE.fullmatch(row.subgroup_hint or ""))
         or len(variants[slot(row)]) > 1
     }
