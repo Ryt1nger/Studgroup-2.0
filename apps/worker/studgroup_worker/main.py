@@ -6,16 +6,18 @@ from threading import Event, Thread
 from types import FrameType
 
 from studgroup_api.adapters.admin_diagnostics import Config, flush
+from studgroup_api.adapters.owner_report import OwnerReports
 from studgroup_api.adapters.ranepa_collection import RanepaAdapters
 from studgroup_api.adapters.university_account_crypto import ClientKeyProvider, EnvelopeCipher
 from studgroup_api.application.bootstrap_worker import BootstrapWorker
-from studgroup_api.application.lk_worker import LoginWorker
+from studgroup_api.application.lk_worker import LoginWorker, authorize
 from studgroup_api.config import Settings
 from studgroup_api.domain.bootstrap import BootstrapAdapters
+from studgroup_api.domain.health import DependencyUnavailable
 from studgroup_api.manual.ranepa_manual_captcha import ManualBridge
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.bootstrap_pg import PublicQueue
-from studgroup_api.storage.bootstrap_ydb import PersonalQueue, pilot_public_groups
+from studgroup_api.storage.bootstrap_ydb import PersonalQueue, pilot_public_groups, validated
 from studgroup_api.storage.database import Database
 from studgroup_api.storage.ydb import YdbStore
 
@@ -28,6 +30,23 @@ def consume(stop: Event, step: Callable[[], bool]) -> None:
         except Exception as exc:
             emit_failure("worker.bootstrap_dependency", exc)
             stop.wait(5)
+
+
+def verify_dependencies(database: Database, store: YdbStore, stop: Event) -> None:
+    # A new spawned process must establish its own IAM token, driver and sessions.
+    # Keep ordinary request budgets unchanged; still verify the complete schema and ledger.
+    for attempt in range(3):
+        if stop.is_set():
+            raise DependencyUnavailable()
+        try:
+            database.check()
+            store.check(budget=18.0)
+            return
+        except DependencyUnavailable:
+            if attempt == 2:
+                raise
+            emit_event("worker.startup_dependency_retry")
+            stop.wait(2)
 
 
 def run_worker(
@@ -52,12 +71,12 @@ def run_worker(
         try:
             if adapters is None:
                 keyring = resolved.staging_client_keyring
+                diagnostic = Config.from_env()
                 if (not resolved.staging_lk_worker_enabled or not resolved.staging_client
                         or resolved.environment != "staging" or not keyring
-                        or not resolved.staging_identity_enabled or pipe is None or Config.from_env() is None):
+                        or not resolved.staging_identity_enabled or pipe is None or diagnostic is None):
                     raise RuntimeError("Closed pilot dependency unavailable")
-                database.check()
-                store.check()
+                verify_dependencies(database, store, stop)
                 bridge = ManualBridge()
                 bridge.serve(pipe, stop)
                 cipher = EnvelopeCipher(ClientKeyProvider(keyring.get_secret_value(), environment="staging"))
@@ -65,10 +84,17 @@ def run_worker(
                 login = LoginWorker(PersonalQueue(store), cipher, allowed, bridge)
                 consumers = [(f"lk-{i}", login.run_once) for i in range(min(2, len(allowed)))]
                 if resolved.staging_collection_enabled:
+                    reports = None
+                    if resolved.staging_owner_data_reports:
+                        if allowed != frozenset({diagnostic.admin_id}):
+                            raise RuntimeError("Owner report recipient not authorized")
+                        reports = OwnerReports(diagnostic,
+                            public_allowed=lambda task: task.group_id in pilot_public_groups(store, allowed),
+                            personal_allowed=lambda task: bool(validated(store, lambda repo: authorize(repo, task, allowed))))
                     collector = BootstrapWorker(PublicQueue(database,
                         allowed_groups=lambda: pilot_public_groups(store, allowed), require_payload=True),
                         PersonalQueue(store, collection_ids=allowed, cipher=cipher),
-                        RanepaAdapters(store,cipher,allowed,bridge))
+                        RanepaAdapters(store,cipher,allowed,bridge), reports=reports)
                     consumers.extend([("public",collector.run_public),("personal",collector.run_personal)])
                 pipe.send("ready")
             else:

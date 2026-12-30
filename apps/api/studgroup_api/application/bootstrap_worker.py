@@ -9,6 +9,7 @@ from studgroup_api.adapters.admin_diagnostics import (
     public_run,
     publish,
 )
+from studgroup_api.adapters.owner_report import OwnerReports
 from studgroup_api.application.lease_guard import lease_guard
 from studgroup_api.domain.bootstrap import (
     MAX_ATTEMPTS,
@@ -22,11 +23,13 @@ from studgroup_api.storage.bootstrap_ydb import PersonalQueue
 
 
 class BootstrapWorker:
-    def __init__(self, public: PublicQueue, personal: PersonalQueue, adapters: BootstrapAdapters) -> None:
+    def __init__(self, public: PublicQueue, personal: PersonalQueue, adapters: BootstrapAdapters,
+                 reports: OwnerReports | None = None) -> None:
         self.public = public
         self.personal = personal
         self.adapters = adapters
         self.personal_first = True
+        self.reports = reports
 
     def run_personal(self) -> bool:
         lease = self.personal.claim()
@@ -75,6 +78,8 @@ class BootstrapWorker:
                         Code.PERSONAL_DATA_SAVED, run=run, count=lease.attempts,
                         duration_ms=int((monotonic() - started) * 1000),
                     )
+                    if self.reports is not None:
+                        self.reports.personal(lease.task, result)
                     return True
                 publish(Code.PERSONAL_DATA_RESULT_NOT_SAVED, run=run, count=lease.attempts)
             else:
@@ -123,6 +128,8 @@ class BootstrapWorker:
                         Code.PUBLIC_SCHEDULE_SAVED, run=run, count=lease.attempts,
                         duration_ms=int((monotonic() - started) * 1000),
                     )
+                    if self.reports is not None:
+                        self.reports.public(lease.task, result)
                     return True
                 publish(Code.PUBLIC_SCHEDULE_RESULT_NOT_SAVED, run=run, count=lease.attempts)
             else:

@@ -181,8 +181,8 @@ class YdbStore:
         except RuntimeError:
             raise DependencyUnavailable() from None
 
-    def check(self) -> None:
-        deadline = monotonic() + BUDGET
+    def check(self, *, budget: float = BUDGET) -> None:
+        deadline = monotonic() + budget
         try:
             self.verify_schema(deadline)
             self.run_native(self.check_version, deadline=deadline)

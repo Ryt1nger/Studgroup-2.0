@@ -633,6 +633,18 @@ export function createRegistrationController(
       return;
     }
     entered = false;
+    if (p.credentialsRejected) {
+      loginDraft = savedInput?.login ?? loginDraft;
+      savedInput = undefined;
+      review = "account";
+      forgetLaunch();
+      await renderAccount(state, request, {
+        field: "credentials",
+        action: "edit",
+        message: "Неверно указаны логин или пароль. Введите реквизиты заново.",
+      });
+      return;
+    }
     if (p.blockers.includes("university_consent_required")) {
       await renderAccount(state, request, issue);
       return;

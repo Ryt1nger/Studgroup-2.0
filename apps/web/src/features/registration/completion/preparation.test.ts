@@ -124,3 +124,19 @@ it.each(["queued", "not_started", "retry_wait"])(
     }
   },
 );
+
+it("distinguishes confirmed credential rejection from source and CAPTCHA outages", () => {
+  for (const code of [
+    "credentials_rejected",
+    "source_rejected",
+    "source_unavailable",
+    "captcha_unavailable",
+  ]) {
+    const result = decodePreparation({
+      ...pending,
+      personal: { ...job, status: "failed", stage: "done", error_code: code },
+      blockers: ["university_verification_required", "personal_data_pending"],
+    });
+    expect(result.credentialsRejected).toBe(code === "credentials_rejected");
+  }
+});

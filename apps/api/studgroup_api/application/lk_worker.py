@@ -231,7 +231,7 @@ class LoginWorker:
                 reused = self.login(lease)
             except RegistrationError as exc:
                 if exc.code == RegistrationCode.LK_REJECTED:
-                    failure = BootstrapFailure("source_rejected", retryable=False)
+                    failure = BootstrapFailure("credentials_rejected", retryable=False)
                 elif exc.code == RegistrationCode.LK_ACTION:
                     failure = BootstrapFailure("captcha_unavailable")
                 else:
@@ -250,7 +250,7 @@ class LoginWorker:
             if not self.queue.fail(lease, failure.code, failure.retryable):
                 publish(Code.LK_LEASE_LOST, count=lease.attempts)
                 return True
-            if failure.code == "source_rejected":
+            if failure.code == "credentials_rejected":
                 publish(Code.LK_LOGIN_REJECTED)
             if failure.code == "timeout":
                 publish(Code.JOB_TIMEOUT)

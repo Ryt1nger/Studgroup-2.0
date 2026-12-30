@@ -154,7 +154,7 @@ export type IssueAction = "edit" | "reload" | "recover" | "reauthenticate";
 export interface AcademicIssue {
   message: string;
   action: IssueAction;
-  field?: "group";
+  field?: "group" | "credentials";
 }
 
 const sessionIssue: AcademicIssue = {

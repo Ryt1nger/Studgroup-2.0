@@ -1116,3 +1116,49 @@ it("opens a committed installation link before the registration refresh returns"
     factory.mockRestore();
   }
 });
+
+it("returns to step three when the login worker confirms rejected credentials", async () => {
+  const { initial, api, account, publish, controller, transport } = setup();
+  const next = {
+    ...universityState(initial),
+    next_step: "preparation",
+  } satisfies RegistrationState;
+  api.authenticate.mockResolvedValue(next);
+  api.state.mockResolvedValue(next);
+  account.state.mockResolvedValue(stored);
+  transport.mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify({
+          shared: {
+            status: "succeeded",
+            stage: "done",
+            attempts: 1,
+            error_code: null,
+          },
+          personal: {
+            status: "failed",
+            stage: "done",
+            attempts: 1,
+            error_code: "credentials_rejected",
+          },
+          registration_complete: false,
+          access_scope: "registration",
+          can_complete: false,
+          blockers: [
+            "university_verification_required",
+            "personal_data_pending",
+          ],
+        }),
+      ),
+  );
+  await controller.authenticate("synthetic");
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      kind: "account",
+      issue: expect.objectContaining({ field: "credentials", action: "edit" }),
+    }),
+  );
+  expect(account.save).not.toHaveBeenCalled();
+  controller.dispose();
+});

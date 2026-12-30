@@ -31,7 +31,7 @@ LEASE_SECONDS = 120
 PRIORITY = 100
 RECEIPT = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 ERROR_CODES = frozenset({
-    "adapter_unavailable", "source_unavailable", "source_rejected",
+    "adapter_unavailable", "source_unavailable", "source_rejected", "credentials_rejected",
     "timeout", "captcha_expired", "captcha_cancelled", "captcha_unavailable",
     "incomplete_collection", "group_mismatch", "invalid_result", "authorization_changed", "lease_expired",
 })

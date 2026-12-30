@@ -26,6 +26,7 @@ export interface PreparationProjection {
   readonly canComplete: boolean;
   readonly admitted: boolean;
   readonly blockers: readonly string[];
+  readonly credentialsRejected: boolean;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -62,6 +63,7 @@ export function decodePreparation(value: unknown): PreparationProjection {
   const data = record(value);
   const shared = decodeJob(data.shared);
   const personal = decodeJob(data.personal);
+  const personalJob = record(data.personal);
   if (
     typeof data.registration_complete !== "boolean" ||
     typeof data.can_complete !== "boolean" ||
@@ -115,6 +117,10 @@ export function decodePreparation(value: unknown): PreparationProjection {
     canComplete: data.can_complete,
     admitted,
     blockers,
+    credentialsRejected:
+      personal === "error" &&
+      personalJob.error_code === "credentials_rejected" &&
+      blockers.includes("university_verification_required"),
   };
 }
 
