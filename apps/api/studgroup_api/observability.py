@@ -68,7 +68,8 @@ def emit_failure(
     # Fixed categories, not exception messages, arbitrary class names or arguments.
     kind = "unexpected"
     if isinstance(exc, DependencyUnavailable):
-        kind = "dependency_unavailable"
+        category = getattr(exc, "category", None)
+        kind = category if category in {"ydb_overloaded", "ydb_timeout", "ydb_unauthorized", "ydb_session", "ydb_connection", "ydb_unknown"} else "dependency_unavailable"
     elif isinstance(exc, SQLAlchemyError):
         kind = "database_error"
     elif isinstance(exc, ValidationError):

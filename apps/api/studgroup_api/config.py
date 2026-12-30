@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     staging_identity_enabled: bool = False
     staging_collection_enabled: bool = False
     staging_owner_only: bool = False
+    staging_vps_enabled: bool = False
     staging_owner_data_reports: bool = False
     staging_lk_worker_enabled: bool = False
     staging_client_keyring: SecretStr | None = None
@@ -100,6 +101,8 @@ class Settings(BaseSettings):
         elif any(x is not None for x in (self.registration_client_bot_token, self.registration_client_lk_keyring,
                                          self.registration_client_bot_username, self.registration_client_webhook_secret)):
             raise ValueError("Client secrets require an explicit client origin")
+        if self.staging_vps_enabled and not self.staging_owner_only:
+            raise ValueError("VPS pilot requires owner-only staging")
         if self.staging_owner_data_reports and not (self.staging_owner_only and self.staging_collection_enabled):
             raise ValueError("Owner reports require a closed owner-only collection pilot")
         if self.staging_owner_only and not (self.environment == "staging" and self.staging_client and self.staging_identity_enabled):

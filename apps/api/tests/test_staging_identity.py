@@ -133,3 +133,37 @@ def test_owner_only_restricts_existing_allowlist(monkeypatch):
     with pytest.raises(ValidationError):
         approved(staging_client_keyring=keyring, staging_owner_only=True,
                  staging_allowed_telegram_ids="123,456")
+
+
+def test_vps_origin_is_explicit_and_owner_only(monkeypatch):
+    from studgroup_api.staging_targets import PILOT_ORIGIN, VPS_PILOT_ORIGIN, pilot_origin
+
+    with pytest.raises(ValidationError):
+        approved(staging_vps_enabled=True)
+    monkeypatch.setenv("SG_STAGING_VPS_ENABLED", "true")
+    monkeypatch.setenv("SG_ENVIRONMENT", "staging")
+    monkeypatch.delenv("SG_STAGING_OWNER_ONLY", raising=False)
+    assert pilot_origin() == PILOT_ORIGIN
+    monkeypatch.setenv("SG_STAGING_OWNER_ONLY", "true")
+    assert pilot_origin() == VPS_PILOT_ORIGIN
+    assert pilot_origin(False) == PILOT_ORIGIN
+
+
+def test_vps_cutover_does_not_replace_unrelated_webhook(monkeypatch):
+    from unittest.mock import Mock
+
+    from studgroup_api import staging_vps_cutover as vps
+    from studgroup_api.adapters.admin_diagnostics import Config
+
+    api = Mock(return_value={"url": "https://unknown.invalid"})
+    monkeypatch.setattr(vps, "telegram", api)
+    with pytest.raises(RuntimeError, match="Unexpected existing webhook"):
+        vps.switch(Mock(), Config("123:" + "a" * 30, 456))
+    assert api.call_count == 1
+    api.reset_mock()
+    api.side_effect = [{"url": vps.OLD_WEBHOOK}, True,
+                       {"type": "web_app", "web_app": {"url": vps.VPS_PILOT_ORIGIN}}, True,
+                       {"url": vps.NEW_WEBHOOK, "allowed_updates": vps.ALLOWED_UPDATES}]
+    vps.switch(Mock(), Config("123:" + "a" * 30, 456))
+    assert api.call_args_list[1].args[2]["chat_id"] == 456
+    assert api.call_args_list[3].args[2]["drop_pending_updates"] is False

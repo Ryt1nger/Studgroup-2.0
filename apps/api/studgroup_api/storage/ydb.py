@@ -42,8 +42,30 @@ def request_settings(deadline: float) -> Any:
     return ydb.BaseRequestSettings().with_timeout(remaining(deadline))
 
 
+class YdbDependencyUnavailable(DependencyUnavailable):
+    def __init__(self, category: str) -> None:
+        self.category = category
+        super().__init__(category)
+
+
+def classified_dependency(exc: Exception) -> YdbDependencyUnavailable:
+    # Fixed categories only; never retain exception messages, query parameters, or URLs.
+    if isinstance(exc, ydb.Overloaded):
+        return YdbDependencyUnavailable("ydb_overloaded")
+    if isinstance(exc, ydb.Timeout | TimeoutError):
+        return YdbDependencyUnavailable("ydb_timeout")
+    if isinstance(exc, ydb.Unauthorized):
+        return YdbDependencyUnavailable("ydb_unauthorized")
+    if isinstance(exc, ydb.BadSession | ydb.SessionExpired | ydb.SessionBusy):
+        return YdbDependencyUnavailable("ydb_session")
+    if isinstance(exc, ydb.Unavailable | ydb.ConnectionError):
+        return YdbDependencyUnavailable("ydb_connection")
+    return YdbDependencyUnavailable("ydb_unknown")
+
+
 class YdbStore:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, worker: bool = False) -> None:
+        self.operation_budget = 8.0 if worker else BUDGET
         self.database = settings.ydb_database
         self.allow_prior_pilot = settings.staging_client
         self.lk_worker = settings.staging_lk_worker_enabled
@@ -71,7 +93,7 @@ class YdbStore:
             credentials=credentials, root_certificates=root_certificates,
         )
         try:
-            self.pool = ydb.QuerySessionPool(self.driver, size=5)
+            self.pool = ydb.QuerySessionPool(self.driver, size=2 if worker else 5)
         except Exception:
             self.driver.stop()
             raise
@@ -89,8 +111,8 @@ class YdbStore:
             raise DependencyUnavailable()
         try:
             self.driver.wait(timeout=remaining(deadline), fail_fast=True)
-        except (ydb.Error, TimeoutError):
-            raise DependencyUnavailable() from None
+        except (ydb.Error, TimeoutError) as exc:
+            raise classified_dependency(exc) from None
 
     def commit(self, tx: Any, deadline: float) -> None:
         # Explicit commit seam allows both sides of uncertain commit to be tested.
@@ -129,7 +151,7 @@ class YdbStore:
         return self.run_native(validated, deadline=min(until, deadline) if deadline is not None else until)
 
     def run_native(self, callback: Callable[[YdbRepository], T], *, deadline: float | None = None) -> T:
-        until = deadline if deadline is not None else monotonic() + BUDGET
+        until = deadline if deadline is not None else monotonic() + self.operation_budget
         for attempt in range(ATTEMPTS):
             try:
                 return self.transaction_once(callback, until)
@@ -145,10 +167,10 @@ class YdbStore:
                 if attempt + 1 == ATTEMPTS:
                     raise RuntimeError("YDB precondition failure") from None
                 sleep(min(uniform(0.005, 0.025), remaining(until)))
-            except (ydb.Error, TimeoutError):
+            except (ydb.Error, TimeoutError) as exc:
                 # Including UNDETERMINED, transport/timeout during commit.
                 # Never reissue or return the raw token when outcome is unknown.
-                raise DependencyUnavailable() from None
+                raise classified_dependency(exc) from None
         raise DependencyUnavailable()
 
     def verify_schema(self, deadline: float, *, through: int = VERSION) -> None:

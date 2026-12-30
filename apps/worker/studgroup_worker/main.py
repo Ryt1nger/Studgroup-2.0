@@ -2,7 +2,8 @@
 import signal
 from collections.abc import Callable
 from multiprocessing.connection import Connection
-from threading import Event, Thread
+from threading import Event, Lock, Thread
+from time import monotonic
 from types import FrameType
 
 from studgroup_api.adapters.admin_diagnostics import Config, flush
@@ -22,14 +23,33 @@ from studgroup_api.storage.database import Database
 from studgroup_api.storage.ydb import YdbStore
 
 
-def consume(stop: Event, step: Callable[[], bool]) -> None:
+class FailureThrottle:
+    def __init__(self) -> None:
+        self.lock = Lock()
+        self.next_notice = 0.0
+
+    def failure(self, exc: Exception) -> None:
+        with self.lock:
+            now = monotonic()
+            if now >= self.next_notice:
+                self.next_notice = now + 120.0
+                emit_failure("worker.bootstrap_dependency", exc)
+
+
+def consume(stop: Event, step: Callable[[], bool], throttle: FailureThrottle, delay: float = 0) -> None:
+    if stop.wait(delay):
+        return
+    failures = 0
     while not stop.is_set():
         try:
-            if not step():
-                stop.wait(1)
+            worked = step()
+            failures = 0
+            # Even completed jobs leave a pause before another database claim.
+            stop.wait(2 if worked else 8)
         except Exception as exc:
-            emit_failure("worker.bootstrap_dependency", exc)
-            stop.wait(5)
+            failures += 1
+            throttle.failure(exc)
+            stop.wait(min(60, 5 * 2 ** min(failures - 1, 4)))
 
 
 def verify_dependencies(database: Database, store: YdbStore, stop: Event) -> None:
@@ -67,7 +87,7 @@ def run_worker(
         raise RuntimeError("Injected sources require the isolated test configuration")
     database = Database(resolved)
     try:
-        store = YdbStore(resolved)
+        store = YdbStore(resolved, worker=adapters is None)
         try:
             if adapters is None:
                 keyring = resolved.staging_client_keyring
@@ -100,8 +120,9 @@ def run_worker(
             else:
                 worker = BootstrapWorker(PublicQueue(database), PersonalQueue(store), adapters)
                 consumers = [("bootstrap", worker.run_once)]
-            lanes = [Thread(target=consume, args=(stop, step), daemon=True, name=name)
-                     for name, step in consumers]
+            throttle = FailureThrottle()
+            lanes = [Thread(target=consume, args=(stop, step, throttle, i * 2), daemon=True, name=name)
+                     for i, (name, step) in enumerate(consumers)]
             for lane in lanes:
                 lane.start()
             emit_event("worker.started")

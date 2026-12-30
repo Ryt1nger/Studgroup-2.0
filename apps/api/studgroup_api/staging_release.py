@@ -77,7 +77,7 @@ def migrate_postgres(settings: Settings) -> None:
 
 
 def release(settings: Settings, bot: TelegramLiveSettings) -> None:
-    if (settings.environment != "staging" or not settings.staging_client
+    if (settings.environment != "staging" or settings.staging_vps_enabled or not settings.staging_client
             or not settings.staging_identity_enabled or not bot.test_bot_enabled
             or bot.username().lower() != PILOT_BOT):
         raise RuntimeError("Staging release is disabled")

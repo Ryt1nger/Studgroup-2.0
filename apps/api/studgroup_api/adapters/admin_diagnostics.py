@@ -102,6 +102,7 @@ SYSTEM = {
 }
 ERROR_KINDS = frozenset({
     "unexpected", "configuration_error", "dependency_unavailable", "database_error",
+    "ydb_overloaded", "ydb_timeout", "ydb_unauthorized", "ydb_session", "ydb_connection", "ydb_unknown",
     "captcha_expired", "captcha_cancelled", "captcha_unavailable",
     "group_mismatch", "incomplete_collection", "invalid_result", "authorization_changed", "lease_expired",
     "source_rejected", "credentials_rejected", "adapter_unavailable", "timeout", "runtime_error", "source_unavailable", "action_required",
@@ -231,8 +232,8 @@ class Publisher:
             self._verified = True
         fields: dict[str, object] = {"chat_id": self.config.admin_id, "text": notice.render()}
         if notice.challenge is not None:
-            from studgroup_api.staging_targets import PILOT_ORIGIN
-            url = f"{PILOT_ORIGIN}/api/manual/{notice.challenge}"
+            from studgroup_api.staging_targets import pilot_origin
+            url = f"{pilot_origin()}/api/manual/{notice.challenge}"
             fields.update(protect_content=True, reply_markup={"inline_keyboard": [[
                 {"text": "Пройти CAPTCHA", "web_app": {"url": url}}
             ]]})

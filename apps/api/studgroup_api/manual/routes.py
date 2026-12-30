@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from studgroup_api.adapters.admin_diagnostics import Config
 from studgroup_api.adapters.telegram_identity import verify_init_data
 from studgroup_api.domain.registration import RegistrationError
-from studgroup_api.staging_targets import PILOT_ORIGIN
+from studgroup_api.staging_targets import pilot_origin
 
 router = APIRouter(include_in_schema=False)
 HEADERS = {
@@ -56,7 +56,7 @@ async def page(identifier: UUID, request: Request) -> Response:
 @router.post("/manual/{identifier}/{action}")
 async def control(identifier: UUID, action: str, request: Request) -> Response:
     controls = getattr(request.app.state, "controls", None)
-    if (controls is None or request.headers.get("origin") != PILOT_ORIGIN
+    if (controls is None or request.headers.get("origin") != pilot_origin()
             or request.headers.get("content-type") != "application/json"
             or action not in {"state", "move", "answer", "finish", "cancel"}):
         return disabled()
