@@ -94,6 +94,11 @@ export function createRegistrationController(
   let loginDraft: string | undefined;
   let savedInput: Pick<AccountInput, "login" | "password"> | undefined;
   let pendingWrite: AbortController | undefined;
+  let loginProbe: AbortController | undefined;
+  function cancelProbe() {
+    loginProbe?.abort();
+    loginProbe = undefined;
+  }
   let writingName: string | undefined;
   let pendingIntent: "open" | "check" | undefined;
   let checkingBot = false;
@@ -200,6 +205,7 @@ export function createRegistrationController(
     return {
       kind: "preparing",
       telegram: "running",
+      checkingOnly: true,
       canComplete: false,
       rows: {
         lk: "pending",
@@ -230,6 +236,7 @@ export function createRegistrationController(
     publish(next);
   };
   const invalidate = () => {
+    cancelProbe();
     active?.abort();
     revalidating = undefined;
     active = undefined;
@@ -399,6 +406,20 @@ export function createRegistrationController(
         code === "personal_evidence_changed",
     );
 
+  async function showRejectedAccount(
+    state: RegistrationState,
+    request: AbortController,
+  ) {
+    loginDraft = savedInput?.login ?? loginDraft;
+    savedInput = undefined;
+    review = "account";
+    forgetLaunch();
+    await renderAccount(state, request, {
+      field: "credentials",
+      action: "edit",
+      message: "Неверно указаны логин или пароль. Введите реквизиты заново.",
+    });
+  }
   async function renderAccount(
     state: RegistrationState,
     request: AbortController,
@@ -675,18 +696,7 @@ export function createRegistrationController(
       return;
     }
     entered = false;
-    if (p.credentialsRejected) {
-      loginDraft = savedInput?.login ?? loginDraft;
-      savedInput = undefined;
-      review = "account";
-      forgetLaunch();
-      await renderAccount(state, request, {
-        field: "credentials",
-        action: "edit",
-        message: "Неверно указаны логин или пароль. Введите реквизиты заново.",
-      });
-      return;
-    }
+    if (p.credentialsRejected) return showRejectedAccount(state, request);
     if (p.blockers.includes("university_consent_required")) {
       await renderAccount(state, request, issue);
       return;
@@ -753,7 +763,7 @@ export function createRegistrationController(
     if (revalidating === request) revalidating = undefined;
     await render(result, request, issue, forceAccount);
   }
-  // A read is not a PUT receipt. Never replay a password or start another
+  // An ordinary read is not a PUT receipt. Never replay a password or start another
   // worker. The operation stays in memory across offline/online transitions.
   async function reconcileSave(
     prior: RegistrationState,
@@ -1052,6 +1062,23 @@ export function createRegistrationController(
         else reset(message(error) + " Откройте приложение заново.");
       }
     },
+    suspend() {
+      cancelProbe();
+      // A late issue result must never open the chooser on a new foreground.
+      // Keep registration writes running. Recheck the session on return.
+      if (clientLaunch && (launch || openTimer !== undefined)) {
+        const openingNow = openTimer !== undefined;
+        if (openingNow) cancelOpening();
+        launch?.signal.abort();
+        launch = undefined;
+        if (
+          openingNow &&
+          view.kind === "completion" &&
+          view.state.kind === "install"
+        )
+          emit({ kind: "completion", state: { kind: "install" } });
+      }
+    },
     async resumeFromHost() {
       // A host focus/visibility event must not abort a user-initiated write.
       if (!active && openTimer === undefined) await controller.resume();
@@ -1078,7 +1105,54 @@ export function createRegistrationController(
       }
     },
     async poll() {
-      if (stopped || active || !confirmed) return;
+      if (
+        stopped ||
+        active ||
+        !confirmed ||
+        loginProbe ||
+        openTimer !== undefined
+      )
+        return;
+      // The worker can reject credentials while the user is still on step 4.
+      // An idle read must never own the action lock or delay the chooser.
+      if (
+        clientLaunch &&
+        view.kind === "completion" &&
+        (view.state.kind === "install" || view.state.kind === "membership") &&
+        !view.busy &&
+        !reviewingConnection &&
+        (!launch || launch.issued) &&
+        confirmed.next_step === "bot_connection"
+      ) {
+        const prior = confirmed;
+        const probe = new AbortController();
+        loginProbe = probe;
+        try {
+          const result = await createPreparationApi(
+            client,
+            context(prior),
+            decodeState,
+          ).read(probe.signal);
+          if (
+            loginProbe !== probe ||
+            prior !== confirmed ||
+            !result.credentialsRejected
+          )
+            return;
+          const request = start();
+          try {
+            await showRejectedAccount(prior, request);
+          } catch (error) {
+            failed(error, request, prior);
+          }
+        } catch (error) {
+          if (loginProbe === probe && sessionFailure(error))
+            reset("Сессия недействительна. Откройте приложение заново.");
+        } finally {
+          if (loginProbe === probe) loginProbe = undefined;
+        }
+        return;
+      }
       if (
         view.kind === "completion" &&
         view.state.kind === "preparing" &&
@@ -1344,6 +1418,7 @@ export function createRegistrationController(
         savedInput = { login: input.login, password: input.password };
         emit({ kind: "completion", state: { kind: "install", saving: true } });
       } else emit({ ...old, submitting: true, issue: undefined });
+      let committed = false;
       try {
         const operation = academic.beginAccount(scope, "save", accountSnapshot);
         accountOperation = operation;
@@ -1351,7 +1426,10 @@ export function createRegistrationController(
           scope,
           operation,
           input,
-          () => {
+          (receipt) => {
+            if (!current(request)) return;
+            committed = true;
+            accountSnapshot = receipt ?? accountSnapshot;
             // The authenticated PUT has committed. Issue the scoped link in
             // parallel with registration recovery, without waiting for two GETs.
             if (clientLaunch && current(request) && !review && !checkingBot) {
@@ -1387,6 +1465,39 @@ export function createRegistrationController(
           failed(error, request, recovered.registration);
         }
       } catch (error) {
+        if (
+          current(request) &&
+          committed &&
+          clientLaunch &&
+          error instanceof ApiFailure &&
+          (error.kind === "network" ||
+            error.kind === "offline" ||
+            (error.status ?? 0) >= 500)
+        ) {
+          // A lost GET after an acknowledged PUT must not rotate a link
+          // already displayed by Telegram, or replay the credential write.
+          pendingWrite = undefined;
+          accountOperation = undefined;
+          if (review) {
+            active = undefined;
+            return;
+          }
+          try {
+            await restore(prior, request);
+          } catch (refreshError) {
+            if (!current(request)) return;
+            if (sessionFailure(refreshError) || checkingBot)
+              return failed(refreshError, request, prior);
+            active = undefined;
+            if (pendingIntent === "open" && openPrepared()) return;
+            cancelOpening();
+            emit({
+              kind: "completion",
+              state: { kind: "install", openError: true },
+            });
+          }
+          return;
+        }
         if (current(request)) {
           loginDraft = input.login;
           savedInput = undefined;
@@ -1437,6 +1548,7 @@ export function createRegistrationController(
     },
     async connectionIntent(intent: ConnectionIntent, queued = false) {
       if (stopped || !confirmed || view.kind !== "completion") return;
+      cancelProbe();
       const prior = confirmed;
       const snapshot = connection;
       // Opening the chooser and confirming installation are separate gestures.
@@ -1459,13 +1571,14 @@ export function createRegistrationController(
         return;
       }
       if (active) return;
+      if (clientLaunch && intent === "open" && openPrepared()) return;
       if (
         clientLaunch &&
         intent === "open" &&
         snapshot &&
         (snapshot.action === "install" || snapshot.action === "await_bot")
       ) {
-        if ((!queued && openTimer !== undefined) || openPrepared()) return;
+        if (!queued && openTimer !== undefined) return;
         const entry = prepareLaunch(prior);
         const ticket = ++opening;
         checkingBot = false;

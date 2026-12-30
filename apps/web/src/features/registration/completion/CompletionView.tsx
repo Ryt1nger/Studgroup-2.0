@@ -87,6 +87,7 @@ export type CompletionState =
   | {
       kind: "preparing";
       rows: PreparationRows;
+      checkingOnly?: boolean;
       telegram?: PreparationTaskState;
       offline?: boolean;
       captchaFailed?: boolean;
@@ -229,7 +230,10 @@ function PreparationPanel({ state }: { state: Preparing }) {
           state.rows["personal-schedule"],
           ready ? "done" : state.rows.admission,
         ];
-  const percent = preparationPercent(tasks, !!ready);
+  const percent =
+    "rows" in state && state.checkingOnly
+      ? 0
+      : preparationPercent(tasks, !!ready);
   return (
     <>
       <div className="completion-cloud">

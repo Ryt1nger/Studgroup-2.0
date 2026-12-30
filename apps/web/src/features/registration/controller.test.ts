@@ -1264,3 +1264,109 @@ it.each(["committed", "late", "offline", "unchanged", "session"])(
     }
   },
 );
+
+it.each(["ready", "suspend", "timeout", "wrong-session", "expired"])(
+  "does not rotate a committed link on a lost state GET (%s)",
+  async (scenario) => {
+    vi.useFakeTimers();
+    const { initial, api, academic, publish, account, transport } = setup();
+    const before = universityState(initial);
+    const after = { ...before, next_step: "bot_connection" as const };
+    api.authenticate.mockResolvedValue(before);
+    api.state.mockResolvedValueOnce(before).mockResolvedValue(after);
+    const client = createApiClient(
+      new URL("https://studgroup.test/api/"),
+      transport,
+      () => true,
+    );
+    const completion = await import("./completion/api");
+    const chat = completion.createCompletionApi(client, {
+      groupId: group.id,
+      sessionId: initial.registration_session_id,
+    });
+    const factory = vi
+      .spyOn(completion, "createCompletionApi")
+      .mockReturnValue(chat);
+    const expires = new Date(Date.now() + 60000).toISOString();
+    const connection = {
+      group_id: group.id,
+      mode: "install",
+      status: "awaiting_bot",
+      action: "await_bot",
+      candidate: null,
+      attempt_expires_at: expires,
+      verified_at: null,
+      registration_complete: false,
+      access_scope: "registration",
+    } as const;
+    const issued = {
+      connection,
+      expires_at: expires,
+      launch_url:
+        "https://t.me/StudyBot?startgroup=" +
+        "x".repeat(43) +
+        "&admin=manage_chat",
+    };
+    let finish!: () => void;
+    const issue = vi.spyOn(chat, "issue").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(issued);
+        }),
+    );
+    vi.spyOn(chat, "read").mockResolvedValue(connection);
+    const openLink = vi.fn();
+    const c = createRegistrationController(api, publish, {
+      client,
+      academic,
+      clientLaunch: true,
+      openLink,
+    });
+    try {
+      await c.authenticate("signed");
+      account.save.mockImplementationOnce(
+        async (_scope, _op, _input, committed) => {
+          committed(stored);
+          throw new ApiFailure("network");
+        },
+      );
+      await c.saveAccount({
+        login: "demo",
+        password: "synthetic",
+        consents: [],
+      });
+      expect(account.save).toHaveBeenCalledOnce();
+      expect(publish.mock.lastCall?.[0]).toMatchObject({
+        kind: "completion",
+        state: { kind: "install" },
+      });
+      if (scenario === "ready") {
+        finish();
+        await Promise.resolve();
+      }
+      const opening = c.connectionIntent("open");
+      if (scenario === "ready") await c.connectionIntent("open");
+      if (scenario === "suspend") c.suspend();
+      if (scenario === "timeout") {
+        await vi.advanceTimersByTimeAsync(8000);
+        expect(publish.mock.lastCall?.[0]).toMatchObject({
+          state: { kind: "install", openError: true },
+        });
+      }
+      if (scenario === "wrong-session") {
+        api.state.mockResolvedValueOnce({ ...after, user_id: group.id });
+        await c.resume();
+        expect(publish.mock.lastCall?.[0].kind).toBe("auth-error");
+      }
+      if (scenario === "expired")
+        issued.expires_at = new Date(Date.now() - 1000).toISOString();
+      finish();
+      await opening;
+      expect(issue).toHaveBeenCalledOnce();
+      expect(openLink).toHaveBeenCalledTimes(scenario === "ready" ? 1 : 0);
+    } finally {
+      c.dispose();
+      factory.mockRestore();
+    }
+  },
+);

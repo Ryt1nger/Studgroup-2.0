@@ -477,6 +477,7 @@ async def test_client_edit_preserves_private_scan_and_fences_old_membership(app,
 
 async def test_login_only_queue_keeps_consent_bound_session_without_collection(app, monkeypatch, request):
     """Native YDB lease, credential envelope, restart, re-entry and invalidation."""
+    from time import perf_counter
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
@@ -580,8 +581,36 @@ async def test_login_only_queue_keeps_consent_bound_session_without_collection(a
     bot.bot.return_value = Member("administrator", can_manage_chat=True)
     bot.member.return_value = Member("creator")
     boundary = OnboardingBoundary(service, bot, shared_chats, promotion_allowed=allowed)
-    chat, active_sid = boundary.for_request(token, str(sid))
-    issued = chat.issue(active_sid)
+    # Exercise the actual private issuance path against isolated PG/YDB.
+    # Only durations leave the test, never a link or an identity.
+    commits = []
+    checkouts = []
+    original_commit = store.commit
+    original_checkout = store.pool.checkout
+
+    def timed_commit(tx, deadline):
+        started = perf_counter()
+        original_commit(tx, deadline)
+        commits.append(round((perf_counter() - started) * 1000, 2))
+
+    @contextmanager
+    def timed_checkout(**kwargs):
+        started = perf_counter()
+        with original_checkout(**kwargs) as session:
+            checkouts.append(round((perf_counter() - started) * 1000, 2))
+            yield session
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "commit", timed_commit)
+        patch.setattr(store, "pool", SimpleNamespace(checkout=timed_checkout))
+        started = perf_counter()
+        chat, active_sid = boundary.for_request(token, str(sid))
+        issued = chat.issue(active_sid)
+        elapsed = round((perf_counter() - started) * 1000, 2)
+    assert len(commits) == 2
+    bot.bot.assert_not_called()
+    bot.member.assert_not_called()
+    print(f"SG issue ms total={elapsed} pool={checkouts} commits={commits}")
     chat_id = -synthetic_id()
     assert boundary.start(StartEvent(bot.config.namespace, 1, issued.launch_url, tid, chat_id, "group", "Synthetic chat"))
     assert chat.confirm(active_sid, chat.state(active_sid).candidate_id).status == "verified"

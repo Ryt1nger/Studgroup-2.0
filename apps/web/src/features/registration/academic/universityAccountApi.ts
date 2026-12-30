@@ -427,8 +427,8 @@ export function createUniversityAccountApi(
         if (account.revision < operation.expected_revision) {
           throw new ApiFailure("invalid-response");
         }
-        // An unscoped GET without a save ID is only a snapshot. An unchanged revision is
-        // only a snapshot: a cancelled write may still be in flight.
+        // Without a save ID, a snapshot cannot prove rollback. A cancelled
+        // mutation can still be in flight.
         const revisionChanged = account.revision > operation.expected_revision;
         return { account, registration: restored, revisionChanged };
       });

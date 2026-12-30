@@ -84,10 +84,11 @@ test("Registration UI: confirmed step and chooser timings", async ({
       },
     },
   });
-  if (Array.isArray(result) || !("output" in result))
-    throw new Error("Missing browser bundle");
-  const js = result.output.find((x) => x.type === "chunk");
-  const css = result.output.find(
+  const chunks = (Array.isArray(result) ? result : [result]).flatMap(
+    (bundle) => ("output" in bundle ? bundle.output : []),
+  );
+  const js = chunks.find((x) => x.type === "chunk");
+  const css = chunks.find(
     (x) => x.type === "asset" && x.fileName.endsWith(".css"),
   );
   if (!js || !css || css.type !== "asset") throw new Error("Missing assets");
@@ -196,6 +197,29 @@ test("Registration UI: confirmed step and chooser timings", async ({
     });
     await page.goto("/probe");
     await page.addStyleTag({ content: String(css.source) });
+    // The client captures its transport at construction.
+    await page.evaluate(() => {
+      const stamp = (key: string) => {
+        if (!performance.getEntriesByName(key).length) performance.mark(key);
+      };
+      const fetch = window.fetch;
+      window.fetch = async (input, init) => {
+        if (!performance.getEntriesByName("submit").length)
+          return fetch(input, init);
+        const key =
+          init?.method === "PUT"
+            ? "put"
+            : String(input).endsWith("/attempt")
+              ? "issue"
+              : "read";
+        stamp(key);
+        try {
+          return await fetch(input, init);
+        } finally {
+          stamp(key + "End");
+        }
+      };
+    });
     await page.addScriptTag({ content: js.code });
     await expect(page.locator(".reg-screen")).toHaveAttribute(
       "data-intro-phase",
@@ -212,21 +236,6 @@ test("Registration UI: confirmed step and chooser timings", async ({
         if (!seen.has(key)) {
           seen.add(key);
           performance.mark(key);
-        }
-      };
-      const fetch = window.fetch;
-      window.fetch = async (input, init) => {
-        const key =
-          init?.method === "PUT"
-            ? "put"
-            : String(input).endsWith("/attempt")
-              ? "issue"
-              : "read";
-        stamp(key);
-        try {
-          return await fetch(input, init);
-        } finally {
-          stamp(key + "End");
         }
       };
       document.addEventListener(

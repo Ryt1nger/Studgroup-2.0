@@ -133,7 +133,8 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
     const resume = () => {
       delay = 4000;
       schedule();
-      if (!document.hidden) void instance.resumeFromHost();
+      if (document.hidden) instance.suspend();
+      else void instance.resumeFromHost();
     };
     schedule();
     window.addEventListener("online", resume);

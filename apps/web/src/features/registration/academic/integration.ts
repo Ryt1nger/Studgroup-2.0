@@ -11,6 +11,7 @@ import {
   createUniversityAccountApi,
   type AccountOperation,
   type SaveAccount,
+  type UniversityAccount,
 } from "./universityAccountApi";
 
 // Feature operations only: the host controller owns the verified state,
@@ -119,7 +120,7 @@ export function createAcademicIntegration(
       request: AcademicRequest,
       operation: AccountOperation,
       input: Pick<SaveAccount, "login" | "password" | "consents">,
-      onStored?: () => void,
+      onStored?: (receipt: UniversityAccount) => void,
     ) {
       return current(request, async (check) => {
         const saved = await account.save(request, operation, input);
@@ -131,7 +132,7 @@ export function createAcademicIntegration(
           saved.access_consent_status === "accepted" &&
           saved.revision === operation.expected_revision + 1
         )
-          onStored?.();
+          onStored?.(saved);
         return account.recover(
           request,
           operation,
