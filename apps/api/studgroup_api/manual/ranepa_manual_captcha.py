@@ -192,7 +192,7 @@ async def _visible(page: Any) -> bool:
         raise BootstrapFailure("source_unavailable")
     for attempt in range(5):
         try:
-            return bool(await page.locator(WIDGET).first.is_visible())
+            return bool(await page.locator(WIDGET).filter(visible=True).first.is_visible())
         except Exception:
             if page.is_closed() or attempt == 4 or not trusted_origin(page.url):
                 raise BootstrapFailure("source_unavailable") from None
@@ -204,28 +204,51 @@ async def _region(page: Any) -> Any:
     # Only the actual widget, never the full window, credentials or account page.
     if not trusted_origin(page.url):
         raise BootstrapFailure("source_rejected", retryable=False)
-    region = page.locator(WIDGET)
-    await region.first.wait_for(state="visible", timeout=6000)
-    if await region.count() != 1:
-        raise BootstrapFailure("captcha_unavailable")
-    return await region.element_handle(timeout=3000)
+    region = page.locator(WIDGET).filter(visible=True)
+    try:
+        await region.first.wait_for(state="visible", timeout=6000)
+        # Outer and inner selectors may identify the same challenge. Choose
+        # the innermost safe visible widget, never an arbitrary first match.
+        indices = await region.evaluate_all("""nodes => {
+          const safe = nodes.map((el, i) => ({el, i, r: el.getBoundingClientRect()}))
+            .filter(({el,r}) => el.isConnected && r.width >= 120 && r.width <= 900
+              && r.height >= 100 && r.height <= 950
+              && !el.querySelector('input:not([type="range"]):not([type="hidden"]),textarea,form,iframe'));
+          return safe.filter(({el}) => !safe.some(s => s.el !== el && el.contains(s.el)))
+            .map(s => s.i);
+        }""")
+        if len(indices) != 1:
+            raise BootstrapFailure("captcha_widget_unsupported", retryable=False)
+        handle = await region.nth(indices[0]).element_handle(timeout=3000)
+        if handle is None:
+            raise BootstrapFailure("captcha_widget_unsupported", retryable=False)
+        return handle
+    except BootstrapFailure:
+        raise
+    except Exception:
+        raise BootstrapFailure("captcha_widget_unsupported", retryable=False) from None
 
 
 async def _bounds(page: Any, region: Any) -> dict[str, float]:
     if not await _visible(page) or await region.query_selector('input:not([type="range"]):not([type="hidden"]),textarea,form,iframe'):
-        raise BootstrapFailure("captcha_unavailable")
+        raise BootstrapFailure("captcha_widget_unsupported", retryable=False)
     box = await region.bounding_box()
     if not box or not (120 <= box["width"] <= 900 and 100 <= box["height"] <= 950):
-        raise BootstrapFailure("captcha_unavailable")
+        raise BootstrapFailure("captcha_capture_failed", retryable=False)
     return {k: float(v) for k, v in box.items()}
 
 
 async def _capture(page: Any, region: Any) -> str:
     await _bounds(page, region)
-    png = await region.screenshot(type="png", timeout=3000)
-    if not await _visible(page):
-        raise BootstrapFailure("captcha_unavailable")
-    return "data:image/png;base64," + _b64(png)
+    try:
+        png = await region.screenshot(type="png", timeout=3000)
+        if not await _visible(page):
+            raise BootstrapFailure("captcha_capture_failed", retryable=False)
+        return "data:image/png;base64," + _b64(png)
+    except BootstrapFailure:
+        raise
+    except Exception:
+        raise BootstrapFailure("captcha_capture_failed", retryable=False) from None
 
 
 async def _move(page: Any, region: Any, drag: list[float]) -> None:

@@ -104,6 +104,7 @@ ERROR_KINDS = frozenset({
     "unexpected", "configuration_error", "dependency_unavailable", "database_error",
     "ydb_overloaded", "ydb_timeout", "ydb_unauthorized", "ydb_session", "ydb_connection", "ydb_unknown",
     "captcha_expired", "captcha_cancelled", "captcha_unavailable",
+    "captcha_widget_unsupported", "captcha_capture_failed",
     "group_mismatch", "incomplete_collection", "invalid_result", "authorization_changed", "lease_expired",
     "source_rejected", "credentials_rejected", "adapter_unavailable", "timeout", "runtime_error", "source_unavailable", "action_required",
 })

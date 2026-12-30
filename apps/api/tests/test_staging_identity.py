@@ -162,8 +162,41 @@ def test_vps_cutover_does_not_replace_unrelated_webhook(monkeypatch):
     assert api.call_count == 1
     api.reset_mock()
     api.side_effect = [{"url": vps.OLD_WEBHOOK}, True,
-                       {"type": "web_app", "web_app": {"url": vps.VPS_PILOT_ORIGIN}}, True,
+                       {"type": "web_app", "web_app": {"url": vps.VPS_PILOT_ORIGIN + "/"}}, True,
                        {"url": vps.NEW_WEBHOOK, "allowed_updates": vps.ALLOWED_UPDATES}]
     vps.switch(Mock(), Config("123:" + "a" * 30, 456))
     assert api.call_args_list[1].args[2]["chat_id"] == 456
     assert api.call_args_list[3].args[2]["drop_pending_updates"] is False
+
+
+def test_vps_explicit_retry_is_only_current_unmaterialized_failed_task(monkeypatch):
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    from studgroup_api import staging_vps_cutover as vps
+    from studgroup_api.domain.bootstrap import PersonalTask
+
+    uid, gid = uuid4(), uuid4()
+    now = datetime.now(UTC)
+    task = PersonalTask(uid, gid, "ranepa", 1, 2)
+    row = dict(user_id=str(uid), group_id=str(gid), institution_id="ranepa",
+               selection_version=1, account_revision=2, status="failed", error_code="captcha_unavailable",
+               data_revision="", verification_revision="", enrollment_revision="")
+    repo = Mock()
+    repo.notices = []
+    monkeypatch.setattr(vps, "current_task", lambda *args: task)
+    update = Mock()
+    monkeypatch.setattr(vps, "update_job", update)
+    for changes in ({"status": "running"}, {"status": "succeeded"}, {"account_revision": 1},
+                    {"error_code": "credentials_rejected"}, {"error_code": "captcha_widget_unsupported"},
+                    {"verification_revision": "verified"}, {"data_revision": "saved"}):
+        repo.one.side_effect = lambda table, key, changes=changes: {**row, **changes} if table == vps.TABLE else None
+        assert not vps.retry_personal(repo, uid, now)
+    repo.one.side_effect = lambda table, key: row if table == vps.TABLE else {"exists": True}
+    assert not vps.retry_personal(repo, uid, now)
+    update.assert_not_called()
+    repo.one.side_effect = lambda table, key: row if table == vps.TABLE else None
+    assert vps.retry_personal(repo, uid, now)
+    update.assert_called_once_with(repo, uid, status="queued", stage="waiting", attempts=0, error_code="",
+                                  lease_token="", available_at=now, lease_until=now, updated_at=now)
+    assert len(repo.notices) == 1

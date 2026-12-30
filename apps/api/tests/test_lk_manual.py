@@ -351,3 +351,24 @@ def test_changed_images_block_even_valid_owner_positions(monkeypatch):
     assert not asyncio.run(owner_controls._apply_manual_rotation(
         page, object(), (90, 180), ("old", "right")))
     page.mouse.move.assert_not_called()
+
+
+def test_region_rejects_ambiguous_widget_instead_of_retrying(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from studgroup_api.manual import ranepa_manual_captcha as module
+
+    monkeypatch.setattr(module, "trusted_origin", lambda url: True)
+    page = Mock(url="https://my.ranepa.ru/lk/login")
+    region = page.locator.return_value.filter.return_value
+    region.first.wait_for = AsyncMock()
+    region.evaluate_all = AsyncMock(return_value=[1, 2])
+    with pytest.raises(BootstrapFailure, match="captcha_widget_unsupported") as error:
+        asyncio.run(module._region(page))
+    assert not error.value.retryable
+    region.nth.assert_not_called()
+    region.evaluate_all.return_value = [1]
+    selected = object()
+    region.nth.return_value.element_handle = AsyncMock(return_value=selected)
+    assert asyncio.run(module._region(page)) is selected
+    region.nth.assert_called_once_with(1)
