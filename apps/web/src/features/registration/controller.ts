@@ -207,7 +207,10 @@ export function createRegistrationController(
       telegram: "running",
       checkingOnly: true,
       canComplete: false,
-      rows: {
+      ...(preparation && Object.values(preparation.rows).includes("error")
+        ? { failed: true, captchaFailed: !!preparation.captchaFailed }
+        : {}),
+      rows: preparation?.rows ?? {
         lk: "pending",
         "group-schedule": "pending",
         "personal-schedule": "pending",
@@ -623,6 +626,20 @@ export function createRegistrationController(
               return;
             }
             if (checkingBot && status.action === "await_bot") {
+              // Telegram verification gates admission, not visibility of confirmed work.
+              const snapshot = await createPreparationApi(
+                client,
+                scope,
+                decodeState,
+              ).read(request.signal);
+              if (!current(request) || !checkingBot) return;
+              if (snapshot.credentialsRejected)
+                return showRejectedAccount(state, request);
+              if (snapshot.blockers.includes("university_consent_required")) {
+                forgetLaunch();
+                return renderAccount(state, request);
+              }
+              preparation = { ...snapshot, canComplete: false };
               publishCompletion(preparingBot());
               return;
             }

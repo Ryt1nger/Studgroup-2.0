@@ -34,19 +34,20 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
   > | null>(null);
   useEffect(() => {
     let alive = true;
-    let waitingForBot = false;
+    let pollingPreparation = false;
     const setView = (next: RegistrationView) => {
       const waiting =
         next.kind === "completion" &&
         (next.state.kind === "awaiting-bot" ||
           (next.state.kind === "preparing" &&
             "rows" in next.state &&
-            next.state.telegram === "running"));
-      if (waiting && !waitingForBot) {
+            !next.state.canComplete &&
+            !next.state.failed));
+      if (waiting && !pollingPreparation) {
         delay = 3000;
         schedule();
       }
-      waitingForBot = waiting;
+      pollingPreparation = waiting;
       if (!alive) return;
       // The controller can prepare a dependent draft early. Keep the actual
       // submitted form on screen until the previous mutation is acknowledged.
@@ -124,7 +125,7 @@ export function RegistrationApp({ platform }: { platform: Platform }) {
         if (!alive || document.hidden) return;
         try {
           await instance.poll();
-          delay = Math.min(waitingForBot ? 6000 : 30000, delay * 1.5);
+          delay = Math.min(pollingPreparation ? 6000 : 30000, delay * 1.5);
         } finally {
           schedule();
         }

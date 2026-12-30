@@ -56,6 +56,29 @@ export function bindRegistrationKeyboard(screen: HTMLElement): () => void {
   let editing = false;
   let observedShrink = false;
   let frame = 0;
+  let dismissed = false;
+  const dismiss = () => {
+    dismissed = true;
+    schedule();
+  };
+  const interact = (e: Event) => {
+    if (textInput(e.target as Element)) {
+      dismissed = false;
+      observedShrink = false;
+      schedule();
+    } else if (editing) dismiss();
+  };
+  const back = (e: KeyboardEvent) => {
+    if (
+      editing &&
+      (e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack")
+    )
+      dismiss();
+  };
+  const nativeChange = () => {
+    dismissed = vk?.boundingRect?.height === 0;
+    schedule();
+  };
   const clear = () => {
     screen.removeAttribute("data-keyboard-editing");
     screen.style.removeProperty("height");
@@ -66,8 +89,13 @@ export function bindRegistrationKeyboard(screen: HTMLElement): () => void {
     const browser = browserHeight();
     if (!active || !screen.contains(active) || !textInput(active)) {
       editing = false;
+      dismissed = false;
       observedShrink = false;
       baseline = browser;
+      clear();
+      return;
+    }
+    if (dismissed) {
       clear();
       return;
     }
@@ -106,23 +134,27 @@ export function bindRegistrationKeyboard(screen: HTMLElement): () => void {
   // can update those while the browser still reports the full layout height.
   const observer = new MutationObserver(schedule);
   observer.observe(root, { attributes: true, attributeFilter: ["style"] });
-  screen.addEventListener("focusin", schedule);
+  screen.addEventListener("focusin", interact);
+  screen.addEventListener("pointerdown", interact, true);
+  window.addEventListener("keyup", back);
   screen.addEventListener("focusout", schedule);
   window.addEventListener("resize", schedule);
   visual?.addEventListener("resize", schedule);
   visual?.addEventListener("scroll", schedule);
-  vk?.addEventListener("geometrychange", schedule);
+  vk?.addEventListener("geometrychange", nativeChange);
   touch.addEventListener("change", schedule);
   sync();
   return () => {
     cancelAnimationFrame(frame);
     observer.disconnect();
-    screen.removeEventListener("focusin", schedule);
+    screen.removeEventListener("focusin", interact);
+    screen.removeEventListener("pointerdown", interact, true);
+    window.removeEventListener("keyup", back);
     screen.removeEventListener("focusout", schedule);
     window.removeEventListener("resize", schedule);
     visual?.removeEventListener("resize", schedule);
     visual?.removeEventListener("scroll", schedule);
-    vk?.removeEventListener("geometrychange", schedule);
+    vk?.removeEventListener("geometrychange", nativeChange);
     touch.removeEventListener("change", schedule);
     clear();
   };

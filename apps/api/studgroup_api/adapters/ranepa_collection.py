@@ -127,7 +127,7 @@ class SessionOnly:
 
     def __getattr__(self, key: str) -> Any:
         if key == "get_by_placeholder" or not trusted_origin(self.page.url):
-            raise BootstrapFailure("source_rejected")
+            raise BootstrapFailure("lk_context_rejected", retryable=False)
         return getattr(self.page, key)
 
 
@@ -188,8 +188,10 @@ class RanepaAdapters:
                 if state == CabinetStatus.ACTION_REQUIRED:
                     await self.manual(page)
                     break
+                if state == CabinetStatus.UNEXPECTED_ORIGIN:
+                    raise BootstrapFailure("lk_context_rejected", retryable=False)
                 if state == CabinetStatus.LOGIN_REQUIRED:
-                    raise BootstrapFailure("source_rejected")
+                    raise BootstrapFailure("lk_session_expired")
                 if state == CabinetStatus.SESSION_VISIBLE:
                     if (
                         not response
@@ -216,13 +218,13 @@ class RanepaAdapters:
                 ).verified_revision
                 != task.account_revision
             ):
-                raise BootstrapFailure("source_rejected")
+                raise BootstrapFailure("authorization_changed", retryable=False)
             return access, selection.group.group_code
 
         access, code = validated(self.store, load)
         state = restored_storage_state(access, self.cipher)
         if not state:
-            raise BootstrapFailure("source_rejected")
+            raise BootstrapFailure("lk_session_missing")
 
         async def collect() -> PersonalResult:
             async with isolated_page(state) as page:
@@ -260,6 +262,14 @@ class RanepaAdapters:
             start = monday + timedelta(weeks=offset)
             for _ in range(3):
                 week = await read_week(SessionOnly(page), "", "", code, start, allow_empty=True)
+                # The legacy reader maps browser exceptions to a generic
+                # result. Never submit credentials from collection code.
+                if week.status == "source_unavailable":
+                    current = await inspect_cabinet(page)
+                    if current == CabinetStatus.LOGIN_REQUIRED:
+                        raise BootstrapFailure("lk_session_expired")
+                    if current == CabinetStatus.UNEXPECTED_ORIGIN:
+                        raise BootstrapFailure("lk_context_rejected", retryable=False)
                 if week.status == "captcha_required":
                     await self.manual(page)
                     continue

@@ -279,6 +279,19 @@ test("Registration UI completion preparation", async ({ page }, info) => {
   await expect(progress).toHaveAttribute("aria-valuenow", "55");
   const canvas = progress.locator("canvas");
   await expect(canvas).toHaveAttribute("data-percent", "55");
+  // A restored 2D context is blank even if width and percent did not change.
+  const beforeLoss = await canvas.evaluate((el: HTMLCanvasElement) => {
+    const saved = el.toDataURL();
+    el.getContext("2d")!.reset();
+    return saved;
+  });
+  expect(
+    await canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL()),
+  ).not.toBe(beforeLoss);
+  await canvas.dispatchEvent("contextrestored");
+  await expect
+    .poll(() => canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL()))
+    .toBe(beforeLoss);
   await expect(page.locator(".completion-task-done")).toHaveCount(2);
   await expect(page.locator(".completion-task-running")).toHaveCount(1);
   await expect(page.locator(".completion-task-pending")).toHaveCount(1);

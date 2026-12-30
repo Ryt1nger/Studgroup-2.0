@@ -12,12 +12,14 @@ from studgroup_api.domain.bootstrap import (
     LEASE_SECONDS,
     MAX_ATTEMPTS,
     PRIORITY,
+    SESSION_FAILURES,
     JobStage,
     JobStatus,
     JobView,
     PersonalLease,
     PersonalResult,
     PersonalTask,
+    personal_retry,
     retry_delay,
     validate_personal,
 )
@@ -382,8 +384,8 @@ class PersonalQueue:
         def finish(repo: YdbRepository) -> bool:
             if not self._owns(repo, lease, instant):
                 return False
-            retry = retryable and lease.attempts < MAX_ATTEMPTS
-            if self.collection_ids is not None and code == "source_rejected" and retry:
+            retry = personal_retry(code, retryable, lease.attempts)
+            if self.collection_ids is not None and code in SESSION_FAILURES and retry:
                 repo._lk_delete("lk_browser_sessions", lease.task.user_id)
                 update_job(repo, lease.task.user_id, verification_revision="")
             if repo.lk_worker and not retry:

@@ -1,6 +1,7 @@
 """Bounded native Query API transactions; the application owns retry policy."""
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
 from random import uniform
@@ -119,8 +120,19 @@ class YdbStore:
         tx.commit(settings=request_settings(deadline))
 
     def transaction_once(self, callback: Callable[[YdbRepository], T], deadline: float) -> T:
-        self.connect(deadline)
-        with self.pool.checkout(timeout=remaining(deadline)) as session:
+        with ExitStack() as stack:
+            # Retry a transient driver or checkout failure once. No business
+            # callback, transaction body or commit belongs in this loop.
+            for attempt in range(2):
+                try:
+                    self.connect(deadline)
+                    session = stack.enter_context(self.pool.checkout(timeout=remaining(deadline)))
+                    break
+                except (YdbDependencyUnavailable, ydb.Error, TimeoutError) as exc:
+                    problem = exc if isinstance(exc, YdbDependencyUnavailable) else classified_dependency(exc)
+                    if attempt or problem.category not in {"ydb_connection", "ydb_session"} or deadline - monotonic() < 0.3:
+                        raise problem from None
+                    sleep(0.08)
             tx = session.transaction(ydb.QuerySerializableReadWrite())  # type: ignore[no-untyped-call]
             try:
                 tx.begin(settings=request_settings(deadline))

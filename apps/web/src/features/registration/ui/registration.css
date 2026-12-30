@@ -333,18 +333,16 @@
   transition: none;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .reg-screen {
+    transition:
+      height 180ms ease-out,
+      padding-bottom 180ms ease-out;
+  }
+  .reg-primary > svg {
+    transition: transform 160ms ease-out;
+  }
   .reg-primary[aria-busy="true"] > svg {
-    animation: reg-busy 850ms ease-in-out infinite alternate;
-  }
-}
-@keyframes reg-busy {
-  from {
-    opacity: 0.4;
-    transform: translateX(-3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
+    transform: translateX(2px);
   }
 }
 .reg-primary:focus:not(:focus-visible) {

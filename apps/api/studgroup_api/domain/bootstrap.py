@@ -31,6 +31,7 @@ LEASE_SECONDS = 120
 PRIORITY = 100
 RECEIPT = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 ERROR_CODES = frozenset({
+    "lk_session_expired", "lk_session_missing", "lk_context_rejected",
     "adapter_unavailable", "source_unavailable", "source_rejected", "credentials_rejected",
     "timeout", "captcha_expired", "captcha_cancelled", "captcha_unavailable",
     "captcha_widget_unsupported", "captcha_capture_failed",
@@ -199,6 +200,14 @@ def validate_personal(task: PersonalTask, result: PersonalResult) -> None:
         ))
     ):
         raise BootstrapFailure("invalid_result", retryable=False)
+
+
+SESSION_FAILURES = frozenset({"lk_session_expired", "lk_session_missing"})
+
+
+def personal_retry(code: str, retryable: bool, attempts: int) -> bool:
+    # The queue and the owner notification must agree on the final attempt.
+    return retryable and attempts < MAX_ATTEMPTS and (code not in SESSION_FAILURES or attempts == 1)
 
 
 def retry_delay(attempts: int) -> int:

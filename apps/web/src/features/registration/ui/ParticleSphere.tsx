@@ -26,6 +26,7 @@ export function LivingMatter({ percent }: { percent?: number }) {
     let width = c.clientWidth;
     let limit = navigator.hardwareConcurrency <= 4 ? 2800 : 5600;
     let slow = 0;
+    let repaint = true;
     const schedule = () => {
       if (!document.hidden && !frameId) frameId = requestAnimationFrame(frame);
     };
@@ -38,14 +39,16 @@ export function LivingMatter({ percent }: { percent?: number }) {
       last = now;
       if (!still) time += Math.min(50, elapsed) / 1000;
       const start = performance.now();
-      const d = Math.min(window.devicePixelRatio || 1, limit < 5600 ? 1.5 : 2);
+      const d = Math.min(window.devicePixelRatio || 1, 2);
       const pixels = Math.round(width * d);
       if (c.width !== pixels || c.height !== pixels) {
+        repaint = true;
         c.width = pixels;
         c.height = pixels;
       }
       ctx.setTransform(d, 0, 0, d, 0, 0);
-      draw(time, width, shown, reduced.matches, limit);
+      draw(time, width, shown, reduced.matches, limit, repaint);
+      repaint = false;
       if (shown !== undefined && c.dataset.percent !== String(shown))
         c.dataset.percent = String(shown);
       if (still) return;
@@ -55,14 +58,15 @@ export function LivingMatter({ percent }: { percent?: number }) {
         elapsed > 24 || performance.now() - start > 10
           ? slow + 1
           : Math.max(0, slow - 1);
-      if (slow >= 5 && limit > 1600 && (!preparation || time % 3.8 < 1)) {
-        limit = limit === 5600 ? 2800 : 1600;
+      if (slow >= 5 && limit > 2800 && (!preparation || time % 3.8 < 1)) {
+        limit = 2800;
         slow = 0;
       }
       schedule();
     };
     const sync = () => {
       cancelAnimationFrame(frameId);
+      repaint = true;
       frameId = last = 0;
       schedule();
     };
@@ -74,6 +78,7 @@ export function LivingMatter({ percent }: { percent?: number }) {
       }
     });
     observer.observe(c);
+    c.addEventListener("contextrestored", sync);
     document.addEventListener("visibilitychange", sync);
     reduced.addEventListener("change", sync);
     schedule();
@@ -81,6 +86,7 @@ export function LivingMatter({ percent }: { percent?: number }) {
       cancelAnimationFrame(frameId);
       redraw.current = () => {};
       observer.disconnect();
+      c.removeEventListener("contextrestored", sync);
       document.removeEventListener("visibilitychange", sync);
       reduced.removeEventListener("change", sync);
     };

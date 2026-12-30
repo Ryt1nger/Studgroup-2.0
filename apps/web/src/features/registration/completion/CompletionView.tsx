@@ -232,7 +232,7 @@ function PreparationPanel({ state }: { state: Preparing }) {
         ];
   const percent =
     "rows" in state && state.checkingOnly
-      ? 0
+      ? preparationPercent(["pending", tasks[1], tasks[2], "pending"], false)
       : preparationPercent(tasks, !!ready);
   return (
     <>

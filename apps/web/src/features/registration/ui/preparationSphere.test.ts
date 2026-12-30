@@ -21,3 +21,9 @@ it("takes the latest value every 3.8s without stepping through missed updates", 
   expect(tick(5, 100)).toEqual({ shown: 100, phase: 2.2 });
   expect(tick(6, 30, true)).toEqual({ shown: 30, phase: 2.2 });
 });
+
+it("keeps the sphere visible instead of morphing into a placeholder zero", () => {
+  const tick = preparationClock();
+  for (const t of [0, 2.2, 6, 9.8]) expect(tick(t, 0).shown).toBeUndefined();
+  expect(tick(10, 25).shown).toBe(25);
+});

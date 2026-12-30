@@ -15,6 +15,7 @@ from studgroup_api.domain.bootstrap import (
     MAX_ATTEMPTS,
     BootstrapAdapters,
     BootstrapFailure,
+    personal_retry,
     validate_personal,
     validate_public,
 )
@@ -50,7 +51,7 @@ class BootstrapWorker:
             if self.personal.fail(lease, exc.code, exc.retryable):
                 if exc.code in {"timeout", "captcha_expired"}:
                     publish(Code.JOB_TIMEOUT, run=run, count=lease.attempts)
-                retry = exc.retryable and lease.attempts < MAX_ATTEMPTS
+                retry = personal_retry(exc.code, exc.retryable, lease.attempts)
                 publish(
                     Code.PERSONAL_DATA_RETRY_WAIT if retry else Code.PERSONAL_DATA_FAILED,
                     run=run, count=lease.attempts, duration_ms=int((monotonic() - started) * 1000),

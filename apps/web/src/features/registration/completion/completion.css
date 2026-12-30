@@ -202,13 +202,15 @@
 @media (prefers-reduced-motion: no-preference) {
   .completion-task-running svg {
     transform-origin: center;
+    transform-box: view-box;
+    backface-visibility: hidden;
     animation: preparation-wait 1.65s linear infinite;
     will-change: transform;
   }
 }
 @keyframes preparation-wait {
   to {
-    transform: rotate(1turn);
+    transform: rotateZ(1turn);
   }
 }
 @media (max-height: 510px) {

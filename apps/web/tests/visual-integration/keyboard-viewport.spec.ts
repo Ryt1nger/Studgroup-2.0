@@ -62,6 +62,11 @@ for (const width of [320, 360, 390]) {
     const name = page.getByRole("textbox", { name: "Имя" });
     // Both native height sources initially remain full-sized despite focus.
     await check(name, 406);
+    await page.keyboard.press("Escape");
+    await expect(screen).not.toHaveAttribute("data-keyboard-editing", "true");
+    await expect(name).toBeFocused();
+    await name.tap();
+    await check(name, 406);
     await name.fill("Демо");
     await setHostHeight(420);
     await check(name, 420);

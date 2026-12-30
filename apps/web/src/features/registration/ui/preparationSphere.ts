@@ -149,6 +149,11 @@ export function preparationClock() {
   return (t: number, percent: number, still = false) => {
     const index = Math.floor(t / cycle),
       phase = t - index * cycle;
+    if (percent === 0) {
+      lastCycle = -1;
+      shown = undefined;
+      return { shown, phase: 0 };
+    }
     if (still || percent === 100) {
       lastCycle = -1;
       shown = percent;
@@ -176,11 +181,20 @@ export function createPreparationRenderer(ctx: CanvasRenderingContext2D) {
   let cached: number | undefined;
   let previousLimit = 0;
   let staticWidth = 0;
-  return (t: number, w: number, percent = 0, still = false, limit = count) => {
+  return (
+    t: number,
+    w: number,
+    percent = 0,
+    still = false,
+    limit = count,
+    force = false,
+  ) => {
     const { shown, phase } = clock(t, percent, still);
     const settled = phase >= 1.96 && phase <= 2.65;
     // The hold is completely static. It needs one paint, including at 100%.
     if (
+      shown !== undefined &&
+      !force &&
       settled &&
       staticWidth === w &&
       cached === shown &&

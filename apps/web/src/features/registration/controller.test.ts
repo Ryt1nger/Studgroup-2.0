@@ -967,6 +967,67 @@ it.each(["ready", "waiting", "check", "back"])(
       resolve(issued);
       await opening;
       expect(issue).toHaveBeenCalledOnce();
+      if (scenario === "check") {
+        const partial = {
+          shared: {
+            status: "succeeded",
+            stage: "done",
+            attempts: 1,
+            error_code: null,
+          },
+          personal: {
+            status: "running",
+            stage: "collecting",
+            attempts: 1,
+            error_code: null,
+          },
+          registration_complete: false,
+          access_scope: "registration",
+          can_complete: false,
+          blockers: [
+            "telegram_membership_required",
+            "academic_enrollment_required",
+          ],
+        };
+        transport.mockResolvedValueOnce(Response.json(partial));
+        await c.poll();
+        const expected = {
+          kind: "preparing",
+          telegram: "running",
+          canComplete: false,
+          rows: {
+            "group-schedule": "done",
+            "personal-schedule": "running",
+            admission: "pending",
+          },
+        };
+        expect(publish.mock.lastCall?.[0]).toMatchObject({ state: expected });
+        transport.mockRejectedValueOnce(new TypeError("fetch failed"));
+        await c.poll();
+        expect(publish.mock.lastCall?.[0]).toMatchObject({
+          state: { ...expected, offline: true },
+        });
+        transport.mockResolvedValueOnce(
+          Response.json({
+            ...partial,
+            personal: {
+              ...partial.personal,
+              status: "failed",
+              stage: "done",
+              error_code: "lk_session_expired",
+            },
+          }),
+        );
+        await c.poll();
+        expect(publish.mock.lastCall?.[0]).toMatchObject({
+          state: {
+            failed: true,
+            canComplete: false,
+            rows: { "group-schedule": "done", "personal-schedule": "error" },
+          },
+        });
+        expect(issue).toHaveBeenCalledOnce();
+      }
       if (scenario === "check" || scenario === "back") {
         expect(openLink).not.toHaveBeenCalled();
         expect(publish.mock.lastCall?.[0]).toMatchObject(
