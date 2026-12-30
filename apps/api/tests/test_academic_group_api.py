@@ -348,6 +348,7 @@ async def test_pg_has_only_catalog_no_personal_columns(app):
             },
             "telegram_applied_events": {"operation_id", "chat_id", "installation"},
             "telegram_binding_rejections": {"operation_id", "group_id", "chat_id", "reason"},
+            "public_schedule": {"group_id", "period", "revision", "payload", "observed_at"},
             "public_bootstrap_jobs": {
                 "group_id", "status", "stage", "attempts", "priority", "available_at", "lease_until",
                 "lease_token", "error_code", "data_revision", "updated_at",

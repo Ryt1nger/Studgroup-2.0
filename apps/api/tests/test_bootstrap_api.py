@@ -1,7 +1,9 @@
 """Native YDB/PG preparation queue, restart and final guard tests (synthetic only)."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from itertools import count
 from uuid import UUID, uuid4
 
@@ -44,7 +46,16 @@ class SyntheticResults:
 
     def public(self, task):
         self.public_calls.append(task)
-        return PublicResult("synthetic-public-v1")
+        # A successful group collection now materializes a timetable, not just
+        # a receipt. Use only synthetic rows, but exercise the same persistence.
+        start = datetime.now(UTC).date()
+        body = json.dumps({
+            "source": "public", "group": str(task.group_id), "code": task.group_code,
+            "confirmed": True, "period": [start.isoformat(), (start + timedelta(days=6)).isoformat()],
+            "lessons": [{"day": start.isoformat(), "starts": "09:00", "ends": "10:30",
+                         "subject": "Synthetic lesson", "cancelled": False}],
+        }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return PublicResult(sha256(body.encode()).hexdigest(), body)
 
     def personal(self, task):
         self.personal_calls.append(task)
@@ -229,6 +240,13 @@ async def test_worker_end_to_end_and_completed_reentry_revocation(app, monkeypat
         status = (await c.get(PREP, headers=context(state))).json()
         assert status["shared"]["status"] == status["personal"]["status"] == "succeeded"
         assert status["can_complete"] is False
+        # Reuse requires the *materialized* shared data, not a success flag alone.
+        with app.state.database.transaction() as session:
+            saved = session.execute(text(
+                "SELECT payload,revision FROM studgroup_product.public_schedule WHERE group_id=:group"
+            ), {"group": UUID(state["academic_group"]["id"])}).one()
+        assert json.loads(saved.payload)["lessons"][0]["subject"] == "Synthetic lesson"
+        assert sha256(saved.payload.encode()).hexdigest() == saved.revision
         # A later student reuses the already successful shared receipt.
         async with client_for(app) as later:
             same = await enrolled(later, key=state["academic_group"]["group_code"])

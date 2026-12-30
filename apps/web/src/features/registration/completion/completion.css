@@ -135,7 +135,7 @@
   text-align: center;
   /* Older Android WebViews discard the entire declaration containing cqi. */
   font-size: 12px;
-  font-size: clamp(9.5px, min(3.28vw, 4.1vh - 14.35px), 14.76px);
+  font-size: clamp(8.5px, min(2.94vw, 3.7vh - 13px), 13.7px);
   line-height: 1.25;
   font-weight: 450;
   letter-spacing: -0.025em;
@@ -144,7 +144,7 @@
 }
 @supports (font-size: 1cqi) {
   .completion-cloud h1 {
-    font-size: clamp(9.5px, 4.1cqi, 15px);
+    font-size: clamp(8.5px, 3.7cqi, 13.7px);
   }
 }
 .completion-tasks {
