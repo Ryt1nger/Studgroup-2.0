@@ -51,6 +51,7 @@ class Database:
                 connection.execute(text("SELECT id FROM studgroup_product.institutions WHERE id = 'ranepa'")).scalar_one()
                 connection.execute(text("SELECT id FROM studgroup_product.academic_groups WHERE false"))
                 connection.execute(text("SELECT group_id FROM studgroup_product.public_bootstrap_jobs WHERE false"))
+                connection.execute(text("SELECT group_id FROM studgroup_product.public_schedule WHERE false"))
                 connection.execute(text("SELECT group_id FROM studgroup_product.telegram_group_connections WHERE false"))
         except SQLAlchemyError:
             raise DependencyUnavailable() from None

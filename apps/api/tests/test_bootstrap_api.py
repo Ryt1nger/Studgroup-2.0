@@ -339,3 +339,29 @@ async def test_invalid_source_receipt_never_confirms_group(app, wrong_group):
         assert check["personal"]["error_code"] == "invalid_result"
         assert not check["can_complete"]
         assert (await c.get(LK_PATH, headers=context(state))).json()["verification_status"] == "not_verified"
+
+
+async def test_public_pilot_claim_load_is_scoped_and_exactly_once(app):
+    """Twenty-four concurrent claims, eight approved groups, no real source calls."""
+    from time import monotonic
+
+    from studgroup_api.storage.academic_group import AcademicGroupCatalog
+
+    catalog = AcademicGroupCatalog(app.state.database)
+    groups = [catalog.resolve("ranepa", code(), deadline=monotonic() + 5).id for _ in range(9)]
+    allowed = frozenset(groups[:8])
+    queue = PublicQueue(app.state.database, allowed_groups=lambda: allowed, require_payload=True)
+    claims = await asyncio.gather(*(asyncio.to_thread(queue.claim) for _ in range(24)))
+    leases = [lease for lease in claims if lease is not None]
+    assert len(leases) == 8 and {lease.task.group_id for lease in leases} == allowed
+    assert len({lease.token for lease in leases}) == 8
+    for lease in leases:
+        result = SyntheticResults().public(lease.task)
+        assert queue.succeed(lease, result)
+        assert not queue.succeed(lease, result)
+        queue.ensure(lease.task.group_id)
+        assert queue.snapshot(lease.task.group_id)[0].status == "succeeded"
+    assert queue.claim() is None
+    assert queue.snapshot(groups[-1])[0].status == "queued"
+    empty = PublicQueue(app.state.database, allowed_groups=frozenset, require_payload=True)
+    assert empty.claim() is None

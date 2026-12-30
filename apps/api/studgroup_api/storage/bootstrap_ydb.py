@@ -38,6 +38,24 @@ def validated(store: YdbStore, callback: Callable[[YdbRepository], T]) -> T:
     return store.run_native(execute)
 
 
+def pilot_public_groups(store: YdbStore, allowed: frozenset[int]) -> frozenset[UUID]:
+    """Limit real network collectors to groups selected by closed-pilot accounts.
+
+    This is deliberately independent of LK consent: the public task begins
+    immediately after the group's official code is saved at step two.
+    """
+    def read(repo: YdbRepository) -> frozenset[UUID]:
+        result: set[UUID] = set()
+        for tid in sorted(allowed):
+            identity = repo.one("telegram_accounts", tid)
+            if identity is not None:
+                selected = repo.get_group_selection(uuid_value(identity["user_id"]))
+                if selected is not None:
+                    result.add(selected.group.id)
+        return frozenset(result)
+    return validated(store, read)
+
+
 def replace_job(repo: YdbRepository, task: PersonalTask | None, user_id: UUID, now: datetime) -> None:
     """Atomic enqueue or cancellation in the caller's LK save/delete transaction."""
     previous = repo.one(TABLE, str(user_id))

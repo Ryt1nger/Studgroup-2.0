@@ -15,7 +15,7 @@ from studgroup_api.domain.bootstrap import BootstrapAdapters
 from studgroup_api.manual.ranepa_manual_captcha import ManualBridge
 from studgroup_api.observability import configure_logging, emit_event, emit_failure
 from studgroup_api.storage.bootstrap_pg import PublicQueue
-from studgroup_api.storage.bootstrap_ydb import PersonalQueue
+from studgroup_api.storage.bootstrap_ydb import PersonalQueue, pilot_public_groups
 from studgroup_api.storage.database import Database
 from studgroup_api.storage.ydb import YdbStore
 
@@ -65,7 +65,8 @@ def run_worker(
                 login = LoginWorker(PersonalQueue(store), cipher, allowed, bridge)
                 consumers = [(f"lk-{i}", login.run_once) for i in range(min(2, len(allowed)))]
                 if resolved.staging_collection_enabled:
-                    collector = BootstrapWorker(PublicQueue(database),
+                    collector = BootstrapWorker(PublicQueue(database,
+                        allowed_groups=lambda: pilot_public_groups(store, allowed), require_payload=True),
                         PersonalQueue(store, collection_ids=allowed, cipher=cipher),
                         RanepaAdapters(store,cipher,allowed,bridge))
                     consumers.extend([("public",collector.run_public),("personal",collector.run_personal)])

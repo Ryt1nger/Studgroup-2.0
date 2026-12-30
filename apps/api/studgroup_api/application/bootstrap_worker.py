@@ -91,7 +91,7 @@ class BootstrapWorker:
         try:
             with job_run(run), lease_guard(lambda waiting: self.public.renew(lease, waiting)):
                 result = self.adapters.public(lease.task)
-            validate_public(result)
+            validate_public(result, lease.task, require_payload=getattr(self.public, "require_payload", False) is True)
             publish(Code.PUBLIC_SCHEDULE_VALIDATED, run=run)
         except BootstrapFailure as exc:
             if self.public.fail(lease, exc.code, exc.retryable):

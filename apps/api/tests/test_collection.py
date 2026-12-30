@@ -56,3 +56,28 @@ def test_ambiguous_choice_without_explicit_subgroup_is_not_a_personal_variant():
     result = merge_schedule(shared, own)
     assert len(result) == 1 and result[0]["source"] == "public"
     assert result[0]["choice_generic"] and not result[0].get("room") and "sdo" not in result[0]
+
+
+def test_public_payload_must_be_materialized_and_scope_checked():
+    import json
+    from hashlib import sha256
+    from uuid import uuid4
+
+    from studgroup_api.domain.bootstrap import PublicResult, PublicTask, validate_public
+
+    task = PublicTask(uuid4(), "ranepa", "TEST-GROUP")
+    body = dict(source="public", group=str(uuid4()), code=task.group_code, confirmed=True,
+                period=["2026-12-28", "2027-01-03"], lessons=[dict(day="2026-12-28", starts="09:00",
+                ends="10:30", subject="History", cancelled=False, personal_verified=False)])
+    def result(payload):
+        blob = json.dumps(payload)
+        return PublicResult(sha256(blob.encode()).hexdigest(), blob)
+    validate_public(result(body), task, require_payload=True)
+    with pytest.raises(BootstrapFailure):
+        validate_public(PublicResult("receipt-only"), task, require_payload=True)
+    for invalid in [dict(body, code="OTHER-GROUP"), dict(body, confirmed=False),
+                    dict(body, lessons=[dict(body["lessons"][0], personal_verified=True)]),
+                    dict(body, lessons=[dict(body["lessons"][0], student_id="private")]),
+                    dict(body, period=["20261228", "20270103"]), dict(body, lessons=[])]:
+        with pytest.raises(BootstrapFailure):
+            validate_public(result(invalid), task, require_payload=True)
