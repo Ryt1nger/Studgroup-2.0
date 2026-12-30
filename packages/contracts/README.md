@@ -20,7 +20,8 @@ The registration OpenAPI contract is unchanged. The owner-only WebApp is a separ
 | Method and path | Request | Response |
 | --- | --- | --- |
 | GET `/{uuid}`, GET `/app.js` | No sensitive parameters | Static shell or script without challenge data |
-| POST `/{uuid}/state` | JSON with `init_data` | One opening, returning `access`, integer `frame` and a scoped PNG data URL in `screenshot` |
+| POST `/{uuid}/state` | JSON with `init_data` | One opening, returning `access`, integer `frame` and a scoped PNG data URL in `screenshot`, `expires_in` in seconds and optional preview images `left` and `right` |
+| POST `/{uuid}/answer` | Same signed `init_data`, `access`, `frame`, owner-selected integer `angle_left` and `angle_right` from 0 to 359 | Single submission to unchanged native sliders only, `status=submitted` or `status=changed` |
 | POST `/{uuid}/move` | Same signed `init_data`, `access`, `frame`, normalized `drag` array of four coordinates | Updated frame or `status=submitted` |
 | POST `/{uuid}/finish` | Same fields without `drag` | Refresh the widget or `status=submitted` |
 | POST `/{uuid}/cancel` | Same fields without `drag` | `status=cancelled` |

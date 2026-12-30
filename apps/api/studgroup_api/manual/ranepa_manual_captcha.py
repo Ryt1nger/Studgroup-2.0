@@ -20,6 +20,7 @@ from studgroup_api.adapters.admin_diagnostics import Code, Config, publish
 from studgroup_api.adapters.ranepa_access import trusted_origin
 from studgroup_api.application.lease_guard import check_lease
 from studgroup_api.domain.bootstrap import BootstrapFailure
+from studgroup_api.manual.owner_controls import _apply_manual_rotation, preview
 
 TTL = 240
 MAX_IMAGE_BYTES = 900_000
@@ -38,6 +39,7 @@ class Challenge:
     loop: asyncio.AbstractEventLoop
     deadline: float
     image: str
+    halves: tuple[str, str] | None = None
     frame: int = 0
     key: str = ""
     digest: str = ""
@@ -46,7 +48,13 @@ class Challenge:
     )
 
     def view(self) -> dict[str, Any]:
-        return {"access": self.key, "frame": self.frame, "screenshot": self.image}
+        data: dict[str, Any] = {
+            "access": self.key, "frame": self.frame, "screenshot": self.image,
+            "expires_in": max(0, int(self.deadline - monotonic())),
+        }
+        if self.halves is not None:
+            data.update(left=self.halves[0], right=self.halves[1])
+        return data
 
 
 def coordinates(drag: Any) -> bool:
@@ -71,7 +79,12 @@ class ManualBridge:
                 return item.view()
             if (not item.key or not compare_digest(item.key, request.get("access", ""))
                     or item.digest != request["digest"] or item.frame != request.get("frame")
-                    or action not in {"move", "finish", "cancel"}
+                    or action not in {"move", "finish", "cancel", "answer"}
+                    or (action == "move" and item.halves is not None)
+                    or (action == "answer" and (item.halves is None or any(
+                        type(v) is not int or not 0 <= v <= 359
+                        for v in (request.get("angle_left"), request.get("angle_right"))
+                    )))
                     or (action == "move" and not coordinates(request.get("drag")))):
                 return {}
             item.frame += 1
@@ -102,7 +115,7 @@ class ManualBridge:
         identifier = uuid4()
         region = await _region(page)
         image = await _capture(page, region)
-        item = Challenge(asyncio.get_running_loop(), monotonic() + TTL, image)
+        item = Challenge(asyncio.get_running_loop(), monotonic() + TTL, image, await preview(region))
         with self.lock:
             self.active[identifier] = item
         publish(Code.CAPTCHA_WAITING, challenge=identifier)
@@ -129,6 +142,17 @@ class ManualBridge:
                         if not await _visible(page):
                             reply.set_result({"status": "submitted"})
                             break
+                        if request["action"] == "answer":
+                            await _bounds(page, region)
+                            angles = (request["angle_left"], request["angle_right"])
+                            halves, item.halves = item.halves, None
+                            if not halves or not await _apply_manual_rotation(page, region, angles, halves):
+                                # A changed or consumed widget needs a fresh view.
+                                # Keep the original page and observe the provider.
+                                reply.set_result({"status": "changed"})
+                                break
+                            reply.set_result({"status": "submitted"})
+                            break
                         if request["action"] == "move":
                             await _move(page, region, request["drag"])
                             interacted = True
@@ -152,7 +176,15 @@ class ManualBridge:
             with self.lock:
                 self.active.pop(identifier, None)
             item.image = item.key = item.digest = ""
+            item.halves = None
         await check_lease(False)
+
+
+# Recognize the original two native controls even if the outer style changes.
+WIDGET = (
+    ".cpt .main, [data-captcha-challenge], #captcha, "
+    ".card:has(input.slider-top):has(input.slider-bottom):has(.img-left-block):has(.img-right-block)"
+)
 
 
 async def _visible(page: Any) -> bool:
@@ -160,7 +192,7 @@ async def _visible(page: Any) -> bool:
         raise BootstrapFailure("source_unavailable")
     for attempt in range(5):
         try:
-            return bool(await page.locator(".cpt, [data-captcha-challenge], #captcha").first.is_visible())
+            return bool(await page.locator(WIDGET).first.is_visible())
         except Exception:
             if page.is_closed() or attempt == 4 or not trusted_origin(page.url):
                 raise BootstrapFailure("source_unavailable") from None
@@ -172,7 +204,7 @@ async def _region(page: Any) -> Any:
     # Only the actual widget, never the full window, credentials or account page.
     if not trusted_origin(page.url):
         raise BootstrapFailure("source_rejected", retryable=False)
-    region = page.locator(".cpt .main, [data-captcha-challenge], #captcha")
+    region = page.locator(WIDGET)
     await region.first.wait_for(state="visible", timeout=6000)
     if await region.count() != 1:
         raise BootstrapFailure("captcha_unavailable")

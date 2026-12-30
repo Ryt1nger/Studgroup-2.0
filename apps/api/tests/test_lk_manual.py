@@ -297,3 +297,57 @@ def test_session_uses_separate_authenticated_binding_and_expires():
                     dict(access_event_id=str(uuid4())), dict(expires_at=expiry + timedelta(days=1)),
                     dict(expires_at=expiry - timedelta(hours=2)), dict(ciphertext=bytes(42))):
         assert restored_storage_state(replace(access, saved={**row, **changes}), cipher) is None
+
+
+def test_manual_preview_is_bound_to_original_widget_and_consumes_answer(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from studgroup_api.manual import ranepa_manual_captcha as module
+
+    published = []
+    page, region = object(), object()
+    halves = ("left-sample", "right-sample")
+    monkeypatch.setattr(Config, "from_env", lambda: Config(TEST_KEY, 77))
+    monkeypatch.setattr(module, "_region", AsyncMock(return_value=region))
+    monkeypatch.setattr(module, "_capture", AsyncMock(return_value="challenge"))
+    monkeypatch.setattr(module, "_visible", AsyncMock(return_value=True))
+    monkeypatch.setattr(module, "_bounds", AsyncMock())
+    monkeypatch.setattr(module, "preview", AsyncMock(return_value=halves))
+    apply = AsyncMock(return_value=True)
+    monkeypatch.setattr(module, "_apply_manual_rotation", apply)
+    monkeypatch.setattr(module, "publish", lambda code, **kw: published.append((code, kw)))
+
+    async def scenario():
+        bridge = ManualBridge()
+        with guard.lease_guard(lambda flag: True):
+            task = asyncio.create_task(guard.guarded(lambda: bridge.offer_manual_captcha(page)))
+            async with asyncio.timeout(2):
+                while not published:
+                    await asyncio.sleep(.001)
+            state = {"id": str(published[0][1]["challenge"]), "action": "state", "digest": "owner"}
+            data = bridge.handle(state)
+            assert (data["left"], data["right"]) == halves and 0 < data["expires_in"] <= module.TTL
+            answer = dict(state, action="answer", frame=0, access=data["access"], angle_left=90, angle_right=180)
+            assert not bridge.handle(dict(answer, angle_left=-1))
+            assert not bridge.handle(dict(answer, angle_right=360))
+            assert not bridge.handle(dict(answer, angle_right=True))
+            assert not bridge.handle(dict(answer, action="move", drag=[0.1, 0.1, 0.2, 0.2]))
+            apply.assert_not_awaited()
+            assert await asyncio.to_thread(bridge.handle, answer) == {"status": "submitted"}
+            await task
+            apply.assert_awaited_once_with(page, region, (90, 180), halves)
+            assert not bridge.handle(answer)
+            assert [event for event, _ in published] == [Code.CAPTCHA_WAITING]
+    asyncio.run(scenario())
+
+
+def test_changed_images_block_even_valid_owner_positions(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from studgroup_api.manual import owner_controls
+
+    monkeypatch.setattr(owner_controls, "_read_original_halves", AsyncMock(return_value=("new", "right")))
+    page = Mock()
+    assert not asyncio.run(owner_controls._apply_manual_rotation(
+        page, object(), (90, 180), ("old", "right")))
+    page.mouse.move.assert_not_called()

@@ -30,6 +30,8 @@ class Command(BaseModel):
     init_data: str = Field(max_length=16384)
     access: str = Field(default="", max_length=64, pattern=r"^[a-zA-Z0-9_-]*$")
     frame: int = Field(default=0, ge=0, le=512)
+    angle_left: int | None = Field(default=None, ge=0, le=359)
+    angle_right: int | None = Field(default=None, ge=0, le=359)
     drag: list[float] | None = Field(default=None, min_length=4, max_length=4)
 
 
@@ -56,7 +58,7 @@ async def control(identifier: UUID, action: str, request: Request) -> Response:
     controls = getattr(request.app.state, "controls", None)
     if (controls is None or request.headers.get("origin") != PILOT_ORIGIN
             or request.headers.get("content-type") != "application/json"
-            or action not in {"state", "move", "finish", "cancel"}):
+            or action not in {"state", "move", "answer", "finish", "cancel"}):
         return disabled()
     try:
         conf = Config.from_env()
@@ -68,11 +70,14 @@ async def control(identifier: UUID, action: str, request: Request) -> Response:
                 return disabled()
             payload.extend(part)
         body = Command.model_validate_json(payload)
+        if action == "answer" and (body.angle_left is None or body.angle_right is None):
+            return disabled()
         proof = verify_init_data(body.init_data, conf.token, datetime.now(UTC))
         if proof.telegram_user_id != conf.admin_id:
             return disabled()
         message: dict[str, Any] = dict(id=str(identifier), action=action, digest=proof.digest.hex(),
-                                      access=body.access, frame=body.frame, drag=body.drag)
+                                      access=body.access, frame=body.frame, drag=body.drag,
+                                      angle_left=body.angle_left, angle_right=body.angle_right)
         data = await asyncio.to_thread(controls, message)
         if data:
             return JSONResponse(data, headers=HEADERS)

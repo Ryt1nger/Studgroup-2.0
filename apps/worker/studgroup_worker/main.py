@@ -36,11 +36,13 @@ def run_worker(
     configure_logging()
     if stop.is_set():
         return
-    resolved = settings or Settings()
-    if adapters is None and not resolved.staging_lk_worker_enabled:
+    # The standalone Compose worker has no credentials, DB URL or owner IPC.
+    # Only the supervised child can receive a real manual challenge.
+    if adapters is None and pipe is None:
         emit_event("worker.bootstrap_adapters_disabled")
         stop.wait()
         return
+    resolved = settings or Settings()
     if adapters is not None and (resolved.environment != "test" or not resolved.registration_test_enabled):
         raise RuntimeError("Injected sources require the isolated test configuration")
     database = Database(resolved)
@@ -49,7 +51,8 @@ def run_worker(
         try:
             if adapters is None:
                 keyring = resolved.staging_client_keyring
-                if (not resolved.staging_client or resolved.environment != "staging" or not keyring
+                if (not resolved.staging_lk_worker_enabled or not resolved.staging_client
+                        or resolved.environment != "staging" or not keyring
                         or not resolved.staging_identity_enabled or pipe is None or Config.from_env() is None):
                     raise RuntimeError("Closed pilot dependency unavailable")
                 database.check()
