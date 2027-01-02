@@ -157,7 +157,7 @@ it.each(["state", "university-account", "academic-group", "preparation"])(
       const error = expect(
         api.request({ path: "/registration/" + path, decode }),
       ).rejects.toMatchObject({ kind: "network" });
-      await vi.advanceTimersByTimeAsync(6000);
+      await vi.advanceTimersByTimeAsync(10000);
       await error;
       expect(fetcher).toHaveBeenCalledOnce();
       expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
@@ -166,3 +166,24 @@ it.each(["state", "university-account", "academic-group", "preparation"])(
     }
   },
 );
+
+it("recovers a transient 503 on a progress read but never repeats a save", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    .mockResolvedValueOnce(Response.json("fresh"))
+    .mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  const api = createApiClient(base, fetcher, () => true);
+  await expect(
+    api.request({ path: "registration/preparation", decode }),
+  ).resolves.toBe("fresh");
+  await expect(
+    api.request({
+      path: "registration/university-account",
+      method: "PUT",
+      body: {},
+      decode,
+    }),
+  ).rejects.toMatchObject({ status: 503 });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});

@@ -80,3 +80,24 @@ def test_snapshot_reuse_is_local_and_invalidated_before_sql():
         assert repo.one("users", "a") is None
         assert repo.one("users", "b") == {"id": "b"}
         assert execute.call_count == 5
+
+
+def test_ydb_sdk_deadline_is_timeout_not_unknown_and_never_replays():
+    store = store_stub()
+    store.transaction_once = Mock(side_effect=ydb.DeadlineExceed("synthetic"))
+    with pytest.raises(YdbDependencyUnavailable, match="ydb_timeout"):
+        store.run_transaction(Mock(), deadline=monotonic() + 8)
+    store.transaction_once.assert_called_once()
+    assert 5 < store.transaction_once.call_args.args[1] - monotonic() <= 8
+
+
+def test_preparation_phase_stays_within_overall_budget(monkeypatch):
+    from studgroup_api.application import telegram_connection_budget as budget
+
+    clock = Mock(return_value=10.0)
+    monkeypatch.setattr(budget, "monotonic", clock)
+    with budget.request_budget():
+        assert budget.phase_deadline() == 13.0
+        assert budget.phase_deadline(seconds=5.5) == 15.5
+        clock.return_value = 17.0
+        assert budget.phase_deadline(seconds=5.5) == 18.0

@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Protocol, TypeVar
 from uuid import UUID, uuid4
 
@@ -259,4 +260,7 @@ class RegistrationAccountStore:
     def run_transaction(self, callback: Callable[[UniversityAccountRepository], T]) -> T:
         return self._registration.database.run_transaction(
             lambda repo: callback(RegistrationAccountTransaction(self._registration, repo)),
+            # Serial authorization, receipts, consent pair, encrypted envelope
+            # and job generation must fit the same atomic commit.
+            deadline=monotonic() + 8.0,
         )

@@ -53,7 +53,7 @@ def classified_dependency(exc: Exception) -> YdbDependencyUnavailable:
     # Fixed categories only; never retain exception messages, query parameters, or URLs.
     if isinstance(exc, ydb.Overloaded):
         return YdbDependencyUnavailable("ydb_overloaded")
-    if isinstance(exc, ydb.Timeout | TimeoutError):
+    if isinstance(exc, ydb.Timeout | ydb.DeadlineExceed | TimeoutError):
         return YdbDependencyUnavailable("ydb_timeout")
     if isinstance(exc, ydb.Unauthorized):
         return YdbDependencyUnavailable("ydb_unauthorized")
@@ -157,9 +157,13 @@ class YdbStore:
     ) -> T:
         def validated(repo: YdbRepository) -> T:
             self.check_version(repo)
+            if isinstance(repo, YdbRepository):
+                repo.reuse_snapshot_reads()
             return callback(repo)
 
-        until = monotonic() + BUDGET
+        # Respect an explicit application deadline, still cap the entire
+        # retry loop. Ordinary transactions and readiness retain 3 seconds.
+        until = monotonic() + (8.0 if deadline is not None else BUDGET)
         return self.run_native(validated, deadline=min(until, deadline) if deadline is not None else until)
 
     def run_native(self, callback: Callable[[YdbRepository], T], *, deadline: float | None = None) -> T:

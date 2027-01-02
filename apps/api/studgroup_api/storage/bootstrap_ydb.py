@@ -35,6 +35,8 @@ TABLE = "personal_bootstrap_jobs"
 def validated(store: YdbStore, callback: Callable[[YdbRepository], T]) -> T:
     def execute(repo: YdbRepository) -> T:
         store.check_version(repo)
+        if isinstance(repo, YdbRepository):
+            repo.reuse_snapshot_reads()
         return callback(repo)
 
     return store.run_native(execute)

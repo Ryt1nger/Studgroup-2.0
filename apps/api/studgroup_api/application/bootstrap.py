@@ -96,7 +96,7 @@ class BootstrapService:
                 repo.reuse_snapshot_reads()
             return callback(repo)
 
-        return self.store.run_native(checked, deadline=phase_deadline())
+        return self.store.run_native(checked, deadline=phase_deadline(seconds=5.5))
 
     def _inspect(
         self, token: str | None, context: str | None, *, complete: bool = False, reconcile: bool = False,
