@@ -27,7 +27,7 @@ from studgroup_api.domain.registration import (
     RegistrationStep,
 )
 from studgroup_api.domain.registration_store import RegistrationStore
-from studgroup_api.staging_targets import PILOT_ORIGIN
+from studgroup_api.staging_targets import pilot_origin
 
 COOKIE = "__Host-sg_registration"
 CONTEXT_HEADER = "X-Registration-Session-ID"
@@ -185,7 +185,7 @@ class RegistrationRoute(APIRoute):
         async def handler(request: Request) -> Response:
             settings = gate(request)
             origin = settings.registration_client_origin or (
-                PILOT_ORIGIN if settings.staging_identity_enabled else settings.registration_test_origin
+                pilot_origin(settings.staging_vps_enabled) if settings.staging_identity_enabled else settings.registration_test_origin
             )
             if f"{request.url.scheme}://{request.url.netloc}" != origin or (
                 request.method != "GET" and request.headers.getlist("origin") != [origin]

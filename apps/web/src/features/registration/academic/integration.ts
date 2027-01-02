@@ -11,6 +11,7 @@ import {
   createUniversityAccountApi,
   type AccountOperation,
   type SaveAccount,
+  type UniversityAccount,
 } from "./universityAccountApi";
 
 // Feature operations only: the host controller owns the verified state,
@@ -49,6 +50,29 @@ export function createAcademicIntegration(
     }
   }
 
+  // The catalog and consent document reads share one form deadline.
+  // Keep the host signal independent so a timeout can show an actionable retry.
+  async function loadForm<T>(
+    request: AcademicRequest,
+    read: (scope: AcademicRequest) => Promise<T>,
+  ) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    request.signal.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, 6000);
+    try {
+      return await read({ ...request, signal: controller.signal });
+    } catch (error) {
+      if (controller.signal.aborted && !request.signal.aborted)
+        throw new ApiFailure("network");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      request.signal.removeEventListener("abort", abort);
+      abort();
+    }
+  }
+
   return {
     loadGroup(request: AcademicRequest, review = false) {
       return current(request, async (check) => {
@@ -69,10 +93,10 @@ export function createAcademicIntegration(
         ) {
           return { registration, catalog: cachedCatalog.value };
         }
-        const catalog = await group.institutions({
-          ...request,
-          state: registration,
-        });
+        const scope = { ...request, state: registration };
+        const catalog = useConfirmedState
+          ? await loadForm(scope, group.institutions)
+          : await group.institutions(scope);
         check();
         if (useConfirmedState) {
           cachedCatalog = {
@@ -104,7 +128,7 @@ export function createAcademicIntegration(
         check();
         const scoped = { ...request, state: registration };
         if (useConfirmedState) {
-          const form = await account.form(scoped);
+          const form = await loadForm(scoped, account.form);
           check();
           return { registration, ...form };
         }
@@ -119,12 +143,19 @@ export function createAcademicIntegration(
       request: AcademicRequest,
       operation: AccountOperation,
       input: Pick<SaveAccount, "login" | "password" | "consents">,
-      onStored?: () => void,
+      onStored?: (receipt: UniversityAccount) => void,
     ) {
       return current(request, async (check) => {
         const saved = await account.save(request, operation, input);
         check();
-        if (useConfirmedState) onStored?.();
+        if (
+          useConfirmedState &&
+          saved.credentials_status === "saved" &&
+          saved.storage_consent_status === "accepted" &&
+          saved.access_consent_status === "accepted" &&
+          saved.revision === operation.expected_revision + 1
+        )
+          onStored?.(saved);
         return account.recover(
           request,
           operation,
@@ -139,8 +170,14 @@ export function createAcademicIntegration(
         return account.recover(request, operation);
       });
     },
-    recoverAccount(request: AcademicRequest, operation: AccountOperation) {
-      return current(request, () => account.recover(request, operation));
+    recoverAccount(
+      request: AcademicRequest,
+      operation: AccountOperation,
+      verifySave = false,
+    ) {
+      return current(request, () =>
+        account.recover(request, operation, undefined, verifySave),
+      );
     },
     invalidate() {
       generation++;
@@ -154,7 +191,7 @@ export type IssueAction = "edit" | "reload" | "recover" | "reauthenticate";
 export interface AcademicIssue {
   message: string;
   action: IssueAction;
-  field?: "group";
+  field?: "group" | "credentials";
 }
 
 const sessionIssue: AcademicIssue = {
@@ -165,7 +202,7 @@ const sessionIssue: AcademicIssue = {
 function temporaryIssue(write: boolean): AcademicIssue {
   return {
     message: write
-      ? "Результат сохранения неизвестен. Сначала восстановите состояние."
+      ? "Результат сохранения пока не получен. Проверьте подключение и повторите проверку."
       : "Не удалось загрузить данные. Проверьте сеть и повторите.",
     action: write ? "recover" : "reload",
   };
@@ -192,7 +229,7 @@ export function groupIssue(
       return { message: "Проверьте введённые данные.", action: "edit" };
     case "restore-state":
       return {
-        message: "Выбор группы уже изменился. Восстановите состояние.",
+        message: "Группа изменилась. Проверьте выбор ещё раз.",
         action: "recover",
       };
     case "group-unavailable":
@@ -226,7 +263,7 @@ export function accountIssue(
     case "operation-conflict":
     case "step-conflict":
       return {
-        message: "Состояние аккаунта изменилось. Восстановите данные.",
+        message: "Данные изменились. Проверьте их ещё раз.",
         action: "recover",
       };
     case "invalid-request":

@@ -39,12 +39,26 @@ export function preparationParticles() {
 }
 type Particle = ReturnType<typeof preparationParticles>[number];
 
+// These terms are shared by every particle at the same instant.
+function projection(t: number) {
+  return {
+    t,
+    twist: 0.98 + 0.35 * sin(t * 0.57 + 1),
+    pitch: 0.75 * sin(t * 0.66 + 1.3),
+    pitchScale: 1.1 * sin(t * 0.68 + 0.4),
+    roll: 0.52 * sin(t * 0.62),
+    rollScale: 0.93 * cos(t * 0.56),
+    radius: 147 * (1 + 0.024 * sin(t * 1.15)),
+  };
+}
+
 // Soft currents affect only a fraction of the volume. Reuse the projection buffer.
 function project(
   p: Particle,
-  t: number,
+  frame: ReturnType<typeof projection>,
   out: { x: number; y: number; r: number; alpha: number },
 ) {
+  const { t } = frame;
   let { x, y, z } = p;
   const k = p.stream;
   if (k >= 0) {
@@ -59,18 +73,15 @@ function project(
     y += (sy * cos(tilt) - sz * sin(tilt) - y) * b;
     z += (sy * sin(tilt) + sz * cos(tilt) - z) * b;
   }
-  let a =
-    t * 0.66 +
-    (0.98 + 0.35 * sin(t * 0.57 + 1)) * y +
-    sin(y * 2.8 + t * 1.05) * 0.64;
+  let a = t * 0.66 + frame.twist * y + sin(y * 2.8 + t * 1.05) * 0.64;
   let u = x * cos(a) - z * sin(a);
   z = x * sin(a) + z * cos(a);
   x = u;
-  a = 0.75 * sin(t * 0.66 + 1.3) + x * 1.1 * sin(t * 0.68 + 0.4);
+  a = frame.pitch + x * frame.pitchScale;
   u = y * cos(a) - z * sin(a);
   z = y * sin(a) + z * cos(a);
   y = u;
-  a = 0.52 * sin(t * 0.62) + z * 0.93 * cos(t * 0.56);
+  a = frame.roll + z * frame.rollScale;
   u = x * cos(a) - y * sin(a);
   y = x * sin(a) + y * cos(a);
   x = u;
@@ -79,7 +90,7 @@ function project(
     0.045 * sin(y * 5 + z * 3 + t * 1.7) +
     0.025 * cos(x * 7 - y * 4 + t * 0.9) +
     0.018 * sin(p.phase + t * 1.2);
-  const R = 147 * (1 + 0.024 * sin(t * 1.15)) * warp;
+  const R = frame.radius * warp;
   const X = (x + 0.035 * sin(y * 5 + z * 4 + t * 1.9)) * R,
     Y = (y + 0.035 * cos(z * 5 - x * 4 - t * 1.5)) * R,
     Z = (z + 0.03 * sin(x * 5 + y * 4 + t * 1.2)) * R;
@@ -138,6 +149,11 @@ export function preparationClock() {
   return (t: number, percent: number, still = false) => {
     const index = Math.floor(t / cycle),
       phase = t - index * cycle;
+    if (percent === 0) {
+      lastCycle = -1;
+      shown = undefined;
+      return { shown, phase: 0 };
+    }
     if (still || percent === 100) {
       lastCycle = -1;
       shown = percent;
@@ -158,18 +174,47 @@ export function createPreparationRenderer(ctx: CanvasRenderingContext2D) {
   const dots = preparationParticles(),
     clock = preparationClock();
   const f = { x: 0, y: 0, r: 0, alpha: 0 };
+  const masks = new Map<number, ReturnType<typeof glyph>>();
+  const selected: Particle[] = [];
+  const buckets = Array.from({ length: 24 }, () => new Float32Array(count * 3));
+  const lengths = new Uint16Array(buckets.length);
   let cached: number | undefined;
-  return (t: number, w: number, percent = 0, still = false) => {
+  let previousLimit = 0;
+  let staticWidth = 0;
+  return (
+    t: number,
+    w: number,
+    percent = 0,
+    still = false,
+    limit = count,
+    force = false,
+  ) => {
     const { shown, phase } = clock(t, percent, still);
-    if (shown !== undefined && cached !== shown) {
+    const settled = phase >= 1.96 && phase <= 2.65;
+    // The hold is completely static. It needs one paint, including at 100%.
+    if (
+      shown !== undefined &&
+      !force &&
+      settled &&
+      staticWidth === w &&
+      cached === shown &&
+      previousLimit === limit
+    )
+      return;
+    staticWidth = settled ? w : 0;
+    if (shown !== undefined && (cached !== shown || previousLimit !== limit)) {
+      previousLimit = limit;
       cached = shown;
-      const targets = glyph(shown);
+      const targets = masks.get(shown) ?? glyph(shown);
+      masks.set(shown, targets);
+      const reveal = projection(t + 0.4);
       // Stratified sampling keeps the five currents and the bulk represented.
-      const selected: Particle[] = [];
-      for (const p of dots) p.target = null;
+      for (const p of selected) p.target = null;
+      selected.length = 0;
       for (let i = 0; i < targets.length; i++) {
-        const p = dots[Math.floor(((i + 0.5) * count) / targets.length)]!;
-        project(p, t + 0.4, f);
+        const index = Math.floor(((i + 0.5) * limit) / targets.length);
+        const p = dots[Math.floor((index * count) / limit)]!;
+        project(p, reveal, f);
         p.angle = Math.atan2(f.y, f.x);
         selected.push(p);
       }
@@ -184,15 +229,20 @@ export function createPreparationRenderer(ctx: CanvasRenderingContext2D) {
     ctx.translate(w / 2, w * 0.46);
     ctx.scale(w / 400, w / 400);
     ctx.fillStyle = "#08090a";
-    for (const p of dots) {
+    const frame = projection(t);
+    const density = Math.min(1.48, Math.sqrt(count / limit));
+    lengths.fill(0);
+    for (let i = 0; i < limit; i++) {
+      const p = dots[Math.floor((i * count) / limit)]!;
       const m =
         shown === undefined
           ? 0
           : ease((phase - 1.05 - p.delay) / 0.8) *
             (1 - ease((phase - 2.65 - p.delay) / 0.88));
       if (m === 1 && !p.target) continue;
-      project(p, t, f);
+      if (m < 1) project(p, frame, f);
       let { x, y, r, alpha } = f;
+      r *= density;
       if (m > 0) {
         const arc = sin(Math.PI * m);
         if (p.target) {
@@ -216,9 +266,29 @@ export function createPreparationRenderer(ctx: CanvasRenderingContext2D) {
         }
       }
       if (alpha < 0.008) continue;
-      ctx.globalAlpha = alpha;
+      // All dots have the same ink. Batch circles of similar opacity into
+      // disjoint subpaths instead of submitting thousands of canvas fills.
+      const bucket = Math.max(0, Math.round(alpha * buckets.length) - 1);
+      const buffer = buckets[bucket]!;
+      const end = lengths[bucket]!;
+      buffer[end] = x;
+      buffer[end + 1] = y;
+      buffer[end + 2] = r;
+      lengths[bucket] = end + 3;
+    }
+    for (let i = 0; i < buckets.length; i++) {
+      const end = lengths[i]!;
+      if (!end) continue;
+      const buffer = buckets[i]!;
+      ctx.globalAlpha = (i + 1) / buckets.length;
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, tau);
+      for (let j = 0; j < end; j += 3) {
+        const x = buffer[j]!,
+          y = buffer[j + 1]!,
+          r = buffer[j + 2]!;
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, tau);
+      }
       ctx.fill();
     }
     ctx.restore();

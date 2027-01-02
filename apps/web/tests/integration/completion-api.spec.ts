@@ -279,6 +279,19 @@ test("Registration UI completion preparation", async ({ page }, info) => {
   await expect(progress).toHaveAttribute("aria-valuenow", "55");
   const canvas = progress.locator("canvas");
   await expect(canvas).toHaveAttribute("data-percent", "55");
+  // A restored 2D context is blank even if width and percent did not change.
+  const beforeLoss = await canvas.evaluate((el: HTMLCanvasElement) => {
+    const saved = el.toDataURL();
+    el.getContext("2d")!.reset();
+    return saved;
+  });
+  expect(
+    await canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL()),
+  ).not.toBe(beforeLoss);
+  await canvas.dispatchEvent("contextrestored");
+  await expect
+    .poll(() => canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL()))
+    .toBe(beforeLoss);
   await expect(page.locator(".completion-task-done")).toHaveCount(2);
   await expect(page.locator(".completion-task-running")).toHaveCount(1);
   await expect(page.locator(".completion-task-pending")).toHaveCount(1);
@@ -293,17 +306,19 @@ test("Registration UI completion preparation", async ({ page }, info) => {
   await expect(back).toHaveClass("reg-primary");
   await expect(page.locator(".reg-back")).toHaveCount(0);
   await expect(page.getByText("Всё готово")).toHaveCount(0);
-  const spinner = page.locator(".completion-task-running svg");
-  await expect(spinner).toHaveCSS("animation-name", "none");
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await expect(spinner).toHaveCSS("animation-name", "preparation-wait");
-  await expect(spinner).toHaveCSS("animation-timing-function", "linear");
-  await expect(spinner).toHaveCSS("animation-duration", "1.65s");
-  await expect(spinner.locator("circle")).toHaveCount(16);
-  await expect(spinner.locator("circle").first()).toHaveCSS(
-    "animation-name",
-    "none",
+  const glide = page.locator(".completion-task-running .task-glide");
+  await expect(glide).toHaveCSS("animation-name", "none");
+  await expect(page.locator(".completion-task-running svg")).toHaveCount(0);
+  await expect(page.locator(".completion-task-done").first()).toHaveCSS(
+    "background-color",
+    "rgb(19, 133, 87)",
   );
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(glide).toHaveCSS("animation-name", "task-sweep");
+  await expect(glide).toHaveCSS("animation-timing-function", "ease-in-out");
+  await expect(glide).toHaveCSS("animation-duration", "0.9s");
+  await expect(glide).toHaveCSS("animation-direction", "alternate");
+  await expect(glide).toHaveCSS("animation-iteration-count", "infinite");
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const [width, height] of [
     [320, 568],

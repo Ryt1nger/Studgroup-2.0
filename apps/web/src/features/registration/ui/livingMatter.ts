@@ -42,7 +42,15 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
     radius: 0,
     opacity: 0,
   }));
-  return (t: number, w: number) => {
+  return (
+    t: number,
+    w: number,
+    _percent?: number,
+    _still?: boolean,
+    limit = PARTICLE_COUNT,
+  ) => {
+    const length = Math.min(limit, PARTICLE_COUNT);
+    const density = Math.sqrt(PARTICLE_COUNT / length);
     const R = w * 0.398;
     const scale = w / 400;
     const angle = t * 0.24;
@@ -53,7 +61,8 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
       a.y = 0.65 * Math.cos(t * (0.3 + i * 0.038) + i * 1.9);
       a.z = 0.67 * Math.sin(t * 0.43 + i * 3.1);
     });
-    particles.forEach((p, i) => {
+    for (let i = 0; i < length; i++) {
+      const p = particles[i]!;
       const u =
         Math.sin(p.y * 4.5 + p.z * 3.6 + t * 1.35) +
         0.5 * Math.sin(p.x * 7 - p.z * 5 - t * 0.9);
@@ -99,14 +108,21 @@ export function createLivingMatterRenderer(ctx: CanvasRenderingContext2D) {
           (0.48 + (0.52 * (depth + 1)) / 2) *
           flicker,
       );
-    });
+    }
     // Black alpha over black is order independent.
     ctx.clearRect(0, 0, w, w);
     ctx.fillStyle = "#000";
-    for (const dot of dots) {
+    for (let i = 0; i < length; i++) {
+      const dot = dots[i]!;
       ctx.globalAlpha = dot.opacity;
       ctx.beginPath();
-      ctx.arc(dot.x, dot.y, Math.max(0.2, dot.radius), 0, Math.PI * 2);
+      ctx.arc(
+        dot.x,
+        dot.y,
+        Math.max(0.2, dot.radius * density),
+        0,
+        Math.PI * 2,
+      );
       ctx.fill();
     }
     ctx.globalAlpha = 1;

@@ -58,7 +58,8 @@ function Back({
 
 function issueLabel(action: IssueAction) {
   if (action === "reauthenticate") return "Войти заново";
-  if (action === "recover") return "Восстановить состояние";
+  if (action === "recover" && import.meta.env.MODE !== "production")
+    return "Восстановить состояние";
   return "Повторить";
 }
 
@@ -102,7 +103,13 @@ function StatusStep({
             backLabel={props.backLabel}
           />
         )}
-        <StepHeading step={step}>{loadingText}</StepHeading>
+        <StepHeading step={step}>
+          {props.loading
+            ? loadingText
+            : step === 3
+              ? "Личный кабинет"
+              : "Учебная группа"}
+        </StepHeading>
         {props.loading ? (
           <p role="status" aria-busy="true">
             {loadingText}
@@ -356,6 +363,7 @@ function AccountForm({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const unchanged =
     canContinue &&
+    issue?.field !== "credentials" &&
     login === (savedInput?.login ?? "") &&
     password === (savedInput?.password ?? "");
   const ready =
@@ -444,6 +452,12 @@ function AccountForm({
         <div className="reg-field academic-field">
           <input
             aria-label="Логин ЛК/СДО"
+            aria-invalid={issue?.field === "credentials"}
+            aria-describedby={
+              issue?.field === "credentials"
+                ? id + "-credentials-error"
+                : undefined
+            }
             placeholder={storedOnly ? "Логин сохранён" : "Логин ЛК/СДО"}
             autoComplete="off"
             autoCapitalize="none"
@@ -459,6 +473,12 @@ function AccountForm({
         <div className="reg-field academic-field">
           <input
             aria-label="Пароль ЛК/СДО"
+            aria-invalid={issue?.field === "credentials"}
+            aria-describedby={
+              issue?.field === "credentials"
+                ? id + "-credentials-error"
+                : undefined
+            }
             placeholder={storedOnly ? "••••••••" : "Пароль ЛК/СДО"}
             type={visible ? "text" : "password"}
             autoComplete="off"
@@ -482,6 +502,11 @@ function AccountForm({
             </svg>
           </button>
         </div>
+        {issue?.field === "credentials" && (
+          <p id={id + "-credentials-error"} className="reg-error" role="alert">
+            {issue.message}
+          </p>
+        )}
         <div className="academic-consents">
           {documents?.documents.map((doc) => {
             const storage = doc.purpose === "university_account_storage";
@@ -564,7 +589,9 @@ function AccountForm({
             )}
           </details>
         )}
-        {!submitting && <InlineIssue issue={issue} />}
+        {!submitting && issue?.field !== "credentials" && (
+          <InlineIssue issue={issue} />
+        )}
       </form>
     </RegistrationFrame>
   );

@@ -1,4 +1,5 @@
 """Read-only contract for future authoritative academic receipts. No public writer."""
+import re
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -23,6 +24,26 @@ def valid_enrollment(
         if not event or event.synthetic is not False or row[name] != str(event.event_id):
             return False
     return bool(row["storage_event_id"] != row["access_event_id"])
+
+
+def valid_collection(
+    row: dict[str, Any] | None, job: dict[str, Any] | None, proof: dict[str, Any] | None,
+    account_revision: int, selection_revision: int, now: datetime,
+) -> bool:
+    """A login or enrollment receipt alone does not establish materialized data."""
+    if not row or not job or not proof or job.get("status") != "succeeded":
+        return False
+    expiry = row.get("expires_at")
+    revision = job.get("data_revision")
+    return bool(
+        isinstance(expiry, datetime) and expiry.tzinfo is not None and expiry > now
+        and isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{64}", revision)
+        and row.get("account_revision") == account_revision
+        and row.get("selection_revision") == selection_revision
+        and row.get("data_revision") == revision
+        and row.get("storage_event_id") == proof.get("storage_event_id")
+        and row.get("access_event_id") == proof.get("access_event_id")
+    )
 
 
 def fresh_chat(

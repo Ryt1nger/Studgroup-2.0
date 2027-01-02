@@ -1,7 +1,9 @@
 """Native YDB/PG preparation queue, restart and final guard tests (synthetic only)."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from itertools import count
 from uuid import UUID, uuid4
 
@@ -44,7 +46,16 @@ class SyntheticResults:
 
     def public(self, task):
         self.public_calls.append(task)
-        return PublicResult("synthetic-public-v1")
+        # A successful group collection now materializes a timetable, not just
+        # a receipt. Use only synthetic rows, but exercise the same persistence.
+        start = datetime.now(UTC).date()
+        body = json.dumps({
+            "source": "public", "group": str(task.group_id), "code": task.group_code,
+            "confirmed": True, "period": [start.isoformat(), (start + timedelta(days=6)).isoformat()],
+            "lessons": [{"day": start.isoformat(), "starts": "09:00", "ends": "10:30",
+                         "subject": "Synthetic lesson", "cancelled": False}],
+        }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return PublicResult(sha256(body.encode()).hexdigest(), body)
 
     def personal(self, task):
         self.personal_calls.append(task)
@@ -229,6 +240,13 @@ async def test_worker_end_to_end_and_completed_reentry_revocation(app, monkeypat
         status = (await c.get(PREP, headers=context(state))).json()
         assert status["shared"]["status"] == status["personal"]["status"] == "succeeded"
         assert status["can_complete"] is False
+        # Reuse requires the *materialized* shared data, not a success flag alone.
+        with app.state.database.transaction() as session:
+            saved = session.execute(text(
+                "SELECT payload,revision FROM studgroup_product.public_schedule WHERE group_id=:group"
+            ), {"group": UUID(state["academic_group"]["id"])}).one()
+        assert json.loads(saved.payload)["lessons"][0]["subject"] == "Synthetic lesson"
+        assert sha256(saved.payload.encode()).hexdigest() == saved.revision
         # A later student reuses the already successful shared receipt.
         async with client_for(app) as later:
             same = await enrolled(later, key=state["academic_group"]["group_code"])
@@ -321,3 +339,29 @@ async def test_invalid_source_receipt_never_confirms_group(app, wrong_group):
         assert check["personal"]["error_code"] == "invalid_result"
         assert not check["can_complete"]
         assert (await c.get(LK_PATH, headers=context(state))).json()["verification_status"] == "not_verified"
+
+
+async def test_public_pilot_claim_load_is_scoped_and_exactly_once(app):
+    """Twenty-four concurrent claims, eight approved groups, no real source calls."""
+    from time import monotonic
+
+    from studgroup_api.storage.academic_group import AcademicGroupCatalog
+
+    catalog = AcademicGroupCatalog(app.state.database)
+    groups = [catalog.resolve("ranepa", code(), deadline=monotonic() + 5).id for _ in range(9)]
+    allowed = frozenset(groups[:8])
+    queue = PublicQueue(app.state.database, allowed_groups=lambda: allowed, require_payload=True)
+    claims = await asyncio.gather(*(asyncio.to_thread(queue.claim) for _ in range(24)))
+    leases = [lease for lease in claims if lease is not None]
+    assert len(leases) == 8 and {lease.task.group_id for lease in leases} == allowed
+    assert len({lease.token for lease in leases}) == 8
+    for lease in leases:
+        result = SyntheticResults().public(lease.task)
+        assert queue.succeed(lease, result)
+        assert not queue.succeed(lease, result)
+        queue.ensure(lease.task.group_id)
+        assert queue.snapshot(lease.task.group_id)[0].status == "succeeded"
+    assert queue.claim() is None
+    assert queue.snapshot(groups[-1])[0].status == "queued"
+    empty = PublicQueue(app.state.database, allowed_groups=frozenset, require_payload=True)
+    assert empty.claim() is None

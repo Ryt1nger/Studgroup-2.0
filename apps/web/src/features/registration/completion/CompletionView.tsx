@@ -54,6 +54,7 @@ export type ConnectionErrorReason =
 export type CompletionState =
   | {
       kind: "install";
+      saving?: boolean;
       opening?: boolean;
       openError?: boolean;
       synthetic?: boolean;
@@ -86,8 +87,11 @@ export type CompletionState =
   | {
       kind: "preparing";
       rows: PreparationRows;
+      checkingOnly?: boolean;
       telegram?: PreparationTaskState;
       offline?: boolean;
+      serviceUnavailable?: boolean;
+      captchaFailed?: boolean;
       canComplete?: boolean;
       refreshing?: boolean;
       failed?: boolean;
@@ -167,6 +171,7 @@ function TelegramAction({
       className="reg-primary completion-telegram"
       onClick={onClick}
       disabled={busy}
+      aria-label={synthetic ? undefined : "Открыть Telegram"}
       aria-busy={busy || undefined}
     >
       <span>
@@ -174,7 +179,9 @@ function TelegramAction({
           ? busy
             ? "Создаём попытку…"
             : "Начать подключение"
-          : "Открыть Telegram"}
+          : busy
+            ? "Готовим ссылку…"
+            : "Открыть Telegram"}
       </span>
       <Glyph kind="arrow" />
     </button>
@@ -194,6 +201,13 @@ function Matter({ confirmed = false }: { confirmed?: boolean }) {
   );
 }
 
+// Shared immutable element: polling never rebuilds the sixteen SVG children.
+const runningIndicator = (
+  <span className="task-track">
+    <span className="task-glide" />
+  </span>
+);
+
 type Preparing = Extract<CompletionState, { kind: "preparing" }>;
 
 function PreparationPanel({ state }: { state: Preparing }) {
@@ -207,7 +221,10 @@ function PreparationPanel({ state }: { state: Preparing }) {
           state.rows["personal-schedule"],
           ready ? "done" : state.rows.admission,
         ];
-  const percent = preparationPercent(tasks, !!ready);
+  const percent =
+    "rows" in state && state.checkingOnly
+      ? preparationPercent(["pending", tasks[1], tasks[2], "pending"], false)
+      : preparationPercent(tasks, !!ready);
   return (
     <>
       <div className="completion-cloud">
@@ -234,21 +251,7 @@ function PreparationPanel({ state }: { state: Preparing }) {
                 {(status === "done" || status === "reused") && (
                   <Glyph kind="check" />
                 )}
-                {status === "running" && (
-                  <svg viewBox="0 0 24 24">
-                    {Array.from({ length: 16 }, (_, i) => (
-                      <circle
-                        key={i}
-                        cx="12"
-                        cy="2"
-                        r="1.15"
-                        fill="currentColor"
-                        opacity={0.2 + i / 19}
-                        transform={`rotate(${i * 22.5} 12 12)`}
-                      />
-                    ))}
-                  </svg>
-                )}
+                {status === "running" && runningIndicator}
                 {status === "error" && <Glyph kind="error" />}
               </span>
               <span>{label}</span>
@@ -570,11 +573,17 @@ export function CompletionView({
             <PreparationPanel state={state} />
           </div>
           {"rows" in state && state.offline && (
-            <p role="status">Восстанавливаем соединение…</p>
+            <p role="status">
+              {state.serviceUnavailable
+                ? "Сервер не ответил. Проверим прогресс ещё раз."
+                : "Восстанавливаем соединение…"}
+            </p>
           )}
           {state.failed && (
             <div className="reg-error" role="alert">
-              Не удалось завершить подготовку приложения.
+              {"rows" in state && state.captchaFailed
+                ? "Не удалось завершить проверку CAPTCHA на сайте РАНХиГС. Дождитесь повторной проверки."
+                : "Не удалось завершить подготовку приложения."}
               {"rows" in state && onPrevious && (
                 <TextAction onClick={onRetryPreparation}>
                   Повторить проверку

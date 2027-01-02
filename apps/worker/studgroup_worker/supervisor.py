@@ -32,7 +32,11 @@ async def supervise(state: Any) -> AsyncIterator[None]:
     worker.start()
     child.close()
     try:
-        if not await asyncio.to_thread(parent.poll, 35) or parent.recv() != "ready":
+        try:
+            ready = await asyncio.to_thread(parent.poll, 90) and parent.recv() == "ready"
+        except EOFError:
+            ready = False
+        if not ready:
             raise RuntimeError("Worker unavailable")
         state.controls = controls
         state.worker_alive = worker.is_alive

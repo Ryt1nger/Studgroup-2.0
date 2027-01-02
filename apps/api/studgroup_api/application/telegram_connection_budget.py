@@ -28,12 +28,12 @@ def request_budget() -> Iterator[None]:
         _deadline.reset(token)
 
 
-def phase_deadline() -> float:
+def phase_deadline(*, seconds: float = PHASE_SECONDS) -> float:
     now = monotonic()
     overall = _deadline.get()
     if overall is not None and now >= overall:
         raise ConnectionError(ConnectionCode.DEPENDENCY)
-    return min(now + PHASE_SECONDS, overall) if overall is not None else now + PHASE_SECONDS
+    return min(now + seconds, overall) if overall is not None else now + seconds
 
 
 def remaining_seconds() -> float:

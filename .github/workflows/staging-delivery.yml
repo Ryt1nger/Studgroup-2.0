@@ -82,7 +82,10 @@ jobs:
           docker compose -p studgroup-staging-ci -f infrastructure/compose.backend.yml stop db
           test "$(curl -s -o /tmp/sg-readiness.json -w '%{http_code}' http://127.0.0.1:10000/api/readyz)" = 503
           curl -fsS http://127.0.0.1:10000/api/healthz
-          docker compose -p studgroup-staging-ci -f infrastructure/compose.backend.yml up -d --wait db
+          # Restart the exact stopped container; compose up --wait can observe
+          # the old exited state during the stop/start transition. Keep the
+          # independent readiness assertion and bounded recovery loop below.
+          docker compose -p studgroup-staging-ci -f infrastructure/compose.backend.yml start db
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:10000/api/readyz; then break; fi
             sleep 1

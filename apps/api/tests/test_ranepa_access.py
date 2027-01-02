@@ -141,7 +141,7 @@ def test_public_search_passes_code_unchanged() -> None:
     body = MagicMock()
     body.inner_text = AsyncMock(side_effect=["", "", "", f"Расписание: {CODE}"])
     page.locator.side_effect = lambda selector: {
-        "body": body, "input.schedule-control-input": control, '[role="option"], li': options
+        "body": body, "#schedule-control-input, input.schedule-control-input": control, '[role="option"], li': options
     }[selector]
     page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
     page.get_by_role.return_value.is_visible = AsyncMock(return_value=False)

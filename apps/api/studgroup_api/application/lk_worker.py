@@ -1,10 +1,11 @@
 """Login-only consumer for the private pilot. No data or enrollment receipts."""
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import monotonic
 from typing import Any
 from uuid import uuid4
@@ -106,20 +107,30 @@ async def restrict(route: Route) -> None:
         await route.abort()
 
 
+# The free staging service has one small memory budget. Jobs remain leased
+# and independent, but only one Chromium process is admitted at a time.
+_BROWSER_SLOT = BoundedSemaphore(1)
+
+
 @asynccontextmanager
 async def isolated_page(state: Any) -> AsyncIterator[Any]:
-    async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True)
-        try:
-            context = await browser.new_context(
-                locale="ru-RU", timezone_id="Europe/Moscow", accept_downloads=False,
-                service_workers="block", viewport={"width": 1200, "height": 960}, storage_state=state,
-            )
-            await context.route("**/*", restrict)
-            context.set_default_timeout(8000)
-            yield await context.new_page()
-        finally:
-            await browser.close()
+    while not _BROWSER_SLOT.acquire(blocking=False):
+        await asyncio.sleep(0.25)
+    try:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(headless=True)
+            try:
+                context = await browser.new_context(
+                    locale="ru-RU", timezone_id="Europe/Moscow", accept_downloads=False,
+                    service_workers="block", viewport={"width": 1280, "height": 960}, storage_state=state,
+                )
+                await context.route("**/*", restrict)
+                context.set_default_timeout(8000)
+                yield await context.new_page()
+            finally:
+                await browser.close()
+    finally:
+        _BROWSER_SLOT.release()
 
 
 class LoginWorker:
@@ -200,7 +211,7 @@ class LoginWorker:
             repo.rows(f"{decl} UPDATE university_account_state SET verified_revision=$verified_revision "
                       "WHERE user_id=$user_id;", params)
             # Leave collection queued. Auth is neither enrollment nor a completed bootstrap.
-            update_job(repo, task.user_id, status="queued", stage="waiting", attempts=0,
+            update_job(repo, task.user_id, status="queued", stage="waiting", attempts=lease.attempts - 1,
                        verification_revision=uuid4().hex, data_revision="", enrollment_revision="",
                        lease_token="", error_code="", available_at=now, lease_until=now, updated_at=now)
 
@@ -220,7 +231,7 @@ class LoginWorker:
                 reused = self.login(lease)
             except RegistrationError as exc:
                 if exc.code == RegistrationCode.LK_REJECTED:
-                    failure = BootstrapFailure("source_rejected", retryable=False)
+                    failure = BootstrapFailure("credentials_rejected", retryable=False)
                 elif exc.code == RegistrationCode.LK_ACTION:
                     failure = BootstrapFailure("captcha_unavailable")
                 else:
@@ -239,7 +250,7 @@ class LoginWorker:
             if not self.queue.fail(lease, failure.code, failure.retryable):
                 publish(Code.LK_LEASE_LOST, count=lease.attempts)
                 return True
-            if failure.code == "source_rejected":
+            if failure.code == "credentials_rejected":
                 publish(Code.LK_LOGIN_REJECTED)
             if failure.code == "timeout":
                 publish(Code.JOB_TIMEOUT)

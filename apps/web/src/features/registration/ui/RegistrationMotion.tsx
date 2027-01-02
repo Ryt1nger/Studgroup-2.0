@@ -159,8 +159,8 @@ export function RegistrationStepTransition({
   phase = "enter",
   interrupted = false,
 }: RegistrationStepTransitionProps) {
-  // A changed key discards the outgoing DOM synchronously. An optional exit
-  // is controlled by the owner; never retain an old profile for animation.
+  // The footer shares this key, direction and timing. Never retain an
+  // outgoing form (including its credentials) for an exit animation.
   return (
     <div
       key={stepKey}

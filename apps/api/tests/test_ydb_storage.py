@@ -203,7 +203,7 @@ async def test_proof_expired_on_retry(app, monkeypatch):
 
 async def test_schema_idempotence_and_version_drift(app):
     store: YdbStore = app.state.registration_store
-    assert len(TABLES) == 26
+    assert len(TABLES) == 27
     assert TABLES["lk_browser_sessions"].keys == ("user_id",)
     assert TABLES["telegram_onboarding"].keys == ("user_id",)
     assert TABLES["client_enrollment"].keys == ("user_id",)

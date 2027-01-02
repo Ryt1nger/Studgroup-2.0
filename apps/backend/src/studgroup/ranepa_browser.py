@@ -206,11 +206,12 @@ async def _verify_group(page, code: str) -> bool:
     _login_stage("lk_group_verify_requested")
     avatar = page.locator(".mobile-header__avatar")
     await avatar.click(timeout=8000)
-    active = page.locator(".avatar-navigation__role-btn.active")
+    active = page.locator(".avatar-navigation__group:visible")
+    await active.first.wait_for(state="visible", timeout=5000)
     labels = await active.all_text_contents()
     await avatar.click(timeout=8000)
     expected = group_code(code).casefold()
-    verified = len(labels) == 1 and labels[0].strip().casefold().startswith(expected + " ")
+    verified = len(labels) == 1 and (labels[0].strip().casefold() == expected or " ".join(labels[0].casefold().split()).startswith(expected + " "))
     if verified:
         _login_stage("lk_group_verified")
     return verified
@@ -277,6 +278,8 @@ async def _enrich(page, snapshot: WeekSnapshot) -> BrowserResult:
                 room=row.room,
                 lesson_type=kind,
                 subgroup_hint=group_label,
+                cancelled=row.cancelled,
+                sdo=exit_url,
             )
         )
         exits.append(exit_url)

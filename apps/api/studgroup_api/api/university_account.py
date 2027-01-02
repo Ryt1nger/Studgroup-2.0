@@ -138,6 +138,16 @@ def account_dto(view: AccountView) -> UniversityAccountResponse:
     })
 
 
+def read_parameters() -> dict[str, Any]:
+    schema = context_schema(True)
+    schema["parameters"].append({
+        "name": "X-Operation-ID", "in": "header", "required": False,
+        "schema": {"type": "string", "format": "uuid"},
+        "description": "Optional prior PUT ID. 409 unless that save owns the current revision.",
+    })
+    return schema
+
+
 def delete_parameters() -> dict[str, Any]:
     schema = context_schema(True)
     schema["parameters"] += [
@@ -167,10 +177,14 @@ def documents(request: Request) -> ConsentDocumentsResponse:
 @router.get(
     PATH, response_model=UniversityAccountResponse, operation_id="getUniversityAccount",
     responses={200: success(), **responses(401, 403, 409, 422, 503, 500)},
-    openapi_extra=context_schema(True),
+    openapi_extra=read_parameters(),
 )
 def state(request: Request) -> UniversityAccountResponse:
-    return account_dto(safe_call(lambda: account_service(request).state(proof(request))))
+    operations = request.headers.getlist("x-operation-id")
+    if len(operations) > 1:
+        raise RegistrationError(RegistrationCode.VALIDATION)
+    save_id = canonical_uuid(operations[0]) if operations else None
+    return account_dto(safe_call(lambda: account_service(request).state(proof(request), save_id)))
 
 
 @router.put(

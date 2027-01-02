@@ -84,28 +84,70 @@ export function createApiClient(
         headers.set("Content-Type", "application/json");
       // Preserve the host cancellation reason. A stalled Telegram API request
       // is a network failure, never permission to replay a write.
-      const deadline = path.startsWith("registration/telegram-connection")
-        ? new AbortController()
-        : undefined;
+      const telegram = path.startsWith("registration/telegram-connection");
+      const bounded =
+        telegram ||
+        [
+          "registration/state",
+          "registration/university-account",
+          "registration/profile",
+          "registration/academic-group",
+          "registration/preparation",
+          "registration/complete",
+        ].includes(path);
+      const deadline = bounded ? new AbortController() : undefined;
       const cancel = () => deadline?.abort();
-      const timer = deadline ? setTimeout(cancel, 10000) : undefined;
+      // A save includes preflight and commit. Progress can use the full
+      // server request budget. A timeout never authorizes replaying a write.
+      const progress = [
+        "registration/state",
+        "registration/preparation",
+      ].includes(path);
+      const account = path === "registration/university-account";
+      const limit =
+        account && request.method && request.method !== "GET"
+          ? 18000
+          : telegram ||
+              progress ||
+              account ||
+              path === "registration/complete" ||
+              path === "registration/academic-group"
+            ? 10000
+            : 6000;
+      const timer = deadline ? setTimeout(cancel, limit) : undefined;
       if (deadline)
         request.signal?.addEventListener("abort", cancel, { once: true });
       try {
         let response: Response;
         try {
-          response = await transport(url, {
-            method: request.method ?? "GET",
-            headers,
-            body:
-              request.body === undefined
-                ? undefined
-                : JSON.stringify(request.body),
-            signal: deadline?.signal ?? request.signal,
-            credentials: "same-origin",
-            redirect: "error",
-            cache: "no-store",
-          });
+          const send = () =>
+            transport(url, {
+              method: request.method ?? "GET",
+              headers,
+              body:
+                request.body === undefined
+                  ? undefined
+                  : JSON.stringify(request.body),
+              signal: deadline?.signal ?? request.signal,
+              credentials: "same-origin",
+              redirect: "error",
+              cache: "no-store",
+            });
+          response = await send();
+          // Only repeat a read, within the original timeout and host signal.
+          if (
+            progress &&
+            (request.method ?? "GET") === "GET" &&
+            request.body === undefined &&
+            response.status === 503 &&
+            !response.headers.has("Retry-After")
+          ) {
+            await response.body?.cancel().catch(() => undefined);
+            await new Promise<void>((resolve) => setTimeout(resolve, 350));
+            if (deadline?.signal.aborted || !online())
+              throw new Error("cancelled");
+            response = await send();
+          }
         } catch {
           throw new ApiFailure(
             request.signal?.aborted

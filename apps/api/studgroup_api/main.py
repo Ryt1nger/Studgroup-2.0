@@ -125,6 +125,7 @@ def create_app(
         app.state.pilot_telegram_config = live
         app.state.telegram_connection_factory = None
         app.state.onboarding_updates = None
+        app.state.onboarding_boundary = None
         if client_bot is not None:
             def now() -> datetime:
                 return datetime.now(UTC)
@@ -132,7 +133,13 @@ def create_app(
                 user_store, client_bot.config.token(), consent_version=None,
                 allowed_ids=resolved_settings.pilot_telegram_ids() if resolved_settings.staging_client else None,
             )
-            private_chat = OnboardingBoundary(client_auth, client_bot, PostgresTelegramGroups(database, now))
+            private_chat = OnboardingBoundary(
+                client_auth, client_bot, PostgresTelegramGroups(database, now),
+                promotion_allowed=resolved_settings.pilot_telegram_ids()
+                if resolved_settings.staging_client and resolved_settings.staging_collection_enabled
+                else frozenset(),
+            )
+            app.state.onboarding_boundary = private_chat
             app.state.telegram_connection_factory = private_chat.for_request
             app.state.onboarding_updates = TelegramUpdateHandler(client_bot.config, private_chat, now)
         key = resolved_settings.registration_test_signing_key

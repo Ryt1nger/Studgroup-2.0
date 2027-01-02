@@ -54,6 +54,19 @@
     var(--reg-pad-bottom)
     max(28px, var(--sg-safe-left, 0px), env(safe-area-inset-left, 0px));
 }
+/* Only while a text field is being edited: reclaim the bottom margin and
+   keep the form scrollable without moving the docked header. */
+.reg-screen[data-keyboard-editing="true"] {
+  --reg-bottom-spacing: 8px;
+  overflow-y: auto;
+}
+.reg-screen[data-keyboard-editing="true"] .reg-body {
+  min-height: 76px;
+  padding-block: 8px;
+}
+.reg-screen[data-keyboard-editing="true"] .reg-content {
+  margin-block: 0;
+}
 .reg-screen :focus-visible {
   outline-color: var(--reg-ink);
 }
@@ -229,20 +242,6 @@
   :is(.reg-body, .reg-footer) {
   opacity: 0;
 }
-.reg-footer[data-motion="enter"] {
-  animation: reg-footer-enter var(--reg-enter-duration, 380ms) var(--reg-easing)
-    both;
-}
-@keyframes reg-footer-enter {
-  from {
-    opacity: 1;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 .reg-heading h1 {
   margin: 0 0 10px;
   font-size: clamp(34px, 9vw, 42px);
@@ -333,6 +332,19 @@
   touch-action: manipulation;
   transition: none;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .reg-screen {
+    transition:
+      height 180ms ease-out,
+      padding-bottom 180ms ease-out;
+  }
+  .reg-primary > svg {
+    transition: transform 160ms ease-out;
+  }
+  .reg-primary[aria-busy="true"] > svg {
+    transform: translateX(2px);
+  }
+}
 .reg-primary:focus:not(:focus-visible) {
   outline: none;
 }
@@ -408,7 +420,7 @@
   margin: 0 auto 12px;
 }
 .reg-enter {
-  animation: reg-enter var(--reg-enter-duration, 380ms) var(--reg-easing) both;
+  animation: reg-enter var(--reg-enter-duration, 240ms) var(--reg-easing) both;
 }
 @keyframes reg-enter {
   from {
@@ -420,20 +432,22 @@
     translate: 0 0;
   }
 }
+.reg-footer[data-motion="enter"],
 .reg-step-motion[data-motion="enter"] {
-  animation: reg-step-enter var(--reg-enter-duration, 380ms) var(--reg-easing)
+  animation: reg-step-enter var(--reg-enter-duration, 240ms) var(--reg-easing)
     both;
 }
 .reg-step-motion[data-motion="exit"] {
   animation: reg-step-exit var(--reg-exit-duration, 160ms) ease-in both;
 }
-.reg-step-motion[data-direction="back"] {
+.reg-step-motion[data-direction="back"],
+.reg-footer[data-direction="back"] {
   --reg-direction: -1;
 }
 @keyframes reg-step-enter {
   from {
-    opacity: 0.4;
-    transform: translateX(calc(var(--reg-direction, 1) * 12px));
+    opacity: 0;
+    transform: translateX(calc(var(--reg-direction, 1) * 6px));
   }
   to {
     opacity: 1;

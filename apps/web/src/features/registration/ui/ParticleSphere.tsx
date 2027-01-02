@@ -23,63 +23,70 @@ export function LivingMatter({ percent }: { percent?: number }) {
     let frameId = 0;
     let time = preparation ? 0 : 2;
     let last = 0;
-    let lastDraw = 0;
-
-    const render = () => {
-      const w = c.clientWidth;
-      if (!w) return;
+    let width = c.clientWidth;
+    let limit = navigator.hardwareConcurrency <= 4 ? 2800 : 5600;
+    let slow = 0;
+    let repaint = true;
+    const schedule = () => {
+      if (!document.hidden && !frameId) frameId = requestAnimationFrame(frame);
+    };
+    const frame = (now: number) => {
+      frameId = 0;
+      if (document.hidden || !width) return;
+      const shown = target.current;
+      const still = reduced.matches || shown === 100;
+      const elapsed = last ? Math.max(0, now - last) : 0;
+      last = now;
+      if (!still) time += Math.min(50, elapsed) / 1000;
+      const start = performance.now();
       const d = Math.min(window.devicePixelRatio || 1, 2);
-      const pixels = Math.round(w * d);
+      const pixels = Math.round(width * d);
       if (c.width !== pixels || c.height !== pixels) {
+        repaint = true;
         c.width = pixels;
         c.height = pixels;
       }
       ctx.setTransform(d, 0, 0, d, 0, 0);
-      const shown = target.current;
-      draw(time, w, shown, reduced.matches);
-      if (shown !== undefined && c.dataset.percent !== String(shown)) {
+      draw(time, width, shown, reduced.matches, limit, repaint);
+      repaint = false;
+      if (shown !== undefined && c.dataset.percent !== String(shown))
         c.dataset.percent = String(shown);
+      if (still) return;
+      // Downgrade only on sustained misses. Keep a stable particle subset
+      // throughout each reveal, with all digit targets at every quality.
+      slow =
+        elapsed > 24 || performance.now() - start > 10
+          ? slow + 1
+          : Math.max(0, slow - 1);
+      if (slow >= 5 && limit > 2800 && (!preparation || time % 3.8 < 1)) {
+        limit = 2800;
+        slow = 0;
       }
-    };
-    const stop = () => {
-      cancelAnimationFrame(frameId);
-      frameId = 0;
-    };
-    const frame = (now: number) => {
-      frameId = 0;
-      if (document.hidden || reduced.matches) return;
-      time += Math.min(0.05, (now - last) / 1000);
-      last = now;
-      if (now - lastDraw >= (preparation ? 14 : 26)) {
-        render();
-        lastDraw = now;
-      }
-      frameId = requestAnimationFrame(frame);
+      schedule();
     };
     const sync = () => {
-      stop();
-      if (document.hidden) return;
-      render();
-      if (!reduced.matches) {
-        last = performance.now();
-        lastDraw = last;
-        frameId = requestAnimationFrame(frame);
+      cancelAnimationFrame(frameId);
+      repaint = true;
+      frameId = last = 0;
+      schedule();
+    };
+    redraw.current = schedule;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && width !== entry.contentRect.width) {
+        width = entry.contentRect.width;
+        schedule();
       }
-    };
-    redraw.current = () => {
-      if (!document.hidden) render();
-    };
-    const observer = new ResizeObserver(() => {
-      if (!document.hidden) render();
     });
     observer.observe(c);
+    c.addEventListener("contextrestored", sync);
     document.addEventListener("visibilitychange", sync);
     reduced.addEventListener("change", sync);
-    sync();
+    schedule();
     return () => {
-      stop();
+      cancelAnimationFrame(frameId);
       redraw.current = () => {};
       observer.disconnect();
+      c.removeEventListener("contextrestored", sync);
       document.removeEventListener("visibilitychange", sync);
       reduced.removeEventListener("change", sync);
     };

@@ -1,0 +1,3 @@
+from typing import Any
+
+def personal_student_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]: ...

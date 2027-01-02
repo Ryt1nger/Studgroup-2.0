@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "visual-review.spec.ts",
+  testMatch: ["visual-review.spec.ts", "keyboard-viewport.spec.ts"],
   outputDir: "../../test-results/visual-review",
   forbidOnly: !!process.env.CI,
   workers: 1,

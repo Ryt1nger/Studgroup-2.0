@@ -22,6 +22,7 @@ MANIFEST = (
     (6, "0006_telegram_onboarding.yql", "e10478a46680424b33d8a6c0baa8bb2d4130b27f07705c4ddb2dfbc67730a0c6"),
     (7, "0007_client_enrollment.yql", "a713ccf8afede9d8c3cb108a9d6e3cca88291ad3dcaeb8e47b7ce9f2c7d3a3a8"),
     (8, "0008_lk_browser_sessions.yql", "633503a2172a6d11946797afecbcc96dfecaece4a47ac758155560defb28ca08"),
+    (9, "0009_personal_collection.yql", "d86f35f396b02d3124031da5d291bca934046c553e8f5c4e0cc0081cc591f5c8"),
 )
 
 

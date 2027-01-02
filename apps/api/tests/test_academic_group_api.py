@@ -348,6 +348,7 @@ async def test_pg_has_only_catalog_no_personal_columns(app):
             },
             "telegram_applied_events": {"operation_id", "chat_id", "installation"},
             "telegram_binding_rejections": {"operation_id", "group_id", "chat_id", "reason"},
+            "public_schedule": {"group_id", "period", "revision", "payload", "observed_at"},
             "public_bootstrap_jobs": {
                 "group_id", "status", "stage", "attempts", "priority", "available_at", "lease_until",
                 "lease_token", "error_code", "data_revision", "updated_at",
@@ -476,8 +477,9 @@ async def test_client_edit_preserves_private_scan_and_fences_old_membership(app,
 
 async def test_login_only_queue_keeps_consent_bound_session_without_collection(app, monkeypatch, request):
     """Native YDB lease, credential envelope, restart, re-entry and invalidation."""
+    from time import perf_counter
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
 
     from test_registration_api import TEST_LK_KEYRING
 
@@ -510,7 +512,8 @@ async def test_login_only_queue_keeps_consent_bound_session_without_collection(a
     uid, sid = initial.user_id, initial.registration_session_id
     proof = SessionProof(token, sid)
     service.save_profile(token, str(sid), "Synthetic")
-    groups.save(token, str(sid), "ranepa", code())
+    selected_code = code()
+    groups.save(token, str(sid), "ranepa", selected_code)
     consents = tuple(ConsentInput(d.purpose, d.version, d.digest, True) for d in account.documents(proof))
 
     def cleanup(repo):
@@ -562,8 +565,81 @@ async def test_login_only_queue_keeps_consent_bound_session_without_collection(a
     service.authenticate(raw, None, False, cookie, str(new.registration_session_id))
     assert not run()
 
+    from studgroup_api.application.academic_data import owner_snapshot, pack
+    from studgroup_api.domain.bootstrap import Collection, PersonalResult, RealEnrollment
+    from studgroup_api.domain.telegram_connection import Member, StartEvent
+    from studgroup_api.onboarding_boundary import OnboardingBoundary
+    from studgroup_api.storage.telegram_connection_pg import PostgresTelegramGroups
+
+    # Real isolated stores, with only Telegram transport substituted. The
+    # student's explicit chat selection must remain preliminary while the
+    # authoritative collection is pending, then become one durable binding.
+    shared_chats = PostgresTelegramGroups(app.state.database, lambda: datetime.now(UTC))
+    bot = Mock()
+    bot.config.namespace = "telegram:" + service.signing_key.partition(":")[0]
+    bot.launch_url.side_effect = lambda value: value
+    bot.bot.return_value = Member("administrator", can_manage_chat=True)
+    bot.member.return_value = Member("creator")
+    boundary = OnboardingBoundary(service, bot, shared_chats, promotion_allowed=allowed)
+    # Exercise the actual private issuance path against isolated PG/YDB.
+    # Only durations leave the test, never a link or an identity.
+    commits = []
+    checkouts = []
+    original_commit = store.commit
+    original_checkout = store.pool.checkout
+
+    def timed_commit(tx, deadline):
+        started = perf_counter()
+        original_commit(tx, deadline)
+        commits.append(round((perf_counter() - started) * 1000, 2))
+
+    @contextmanager
+    def timed_checkout(**kwargs):
+        started = perf_counter()
+        with original_checkout(**kwargs) as session:
+            checkouts.append(round((perf_counter() - started) * 1000, 2))
+            yield session
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "commit", timed_commit)
+        patch.setattr(store, "pool", SimpleNamespace(checkout=timed_checkout))
+        started = perf_counter()
+        chat, active_sid = boundary.for_request(token, str(sid))
+        issued = chat.issue(active_sid)
+        elapsed = round((perf_counter() - started) * 1000, 2)
+    assert len(commits) == 2
+    bot.bot.assert_not_called()
+    bot.member.assert_not_called()
+    print(f"SG issue ms total={elapsed} pool={checkouts} commits={commits}")
+    chat_id = -synthetic_id()
+    assert boundary.start(StartEvent(bot.config.namespace, 1, issued.launch_url, tid, chat_id, "group", "Synthetic chat"))
+    assert chat.confirm(active_sid, chat.state(active_sid).candidate_id).status == "verified"
+    assert not boundary.reconcile(token, str(sid))
+    assert shared_chats.binding(store.run_native(lambda repo: repo.get_group_selection(uid)).group.id) is None
+
+    collecting = PersonalQueue(store, collection_ids=allowed, cipher=cipher())
+    claimed = collecting.claim()
+    assert claimed and collecting.renew(claimed) and not collecting.claim()
+    access = store.run_native(lambda repo: lk_worker.authorize(repo, claimed.task, allowed))
+    enrollment = RealEnrollment(uid, 1, selected_code, claimed.task.selection_version,
+                                UUID(access.storage_id), UUID(access.access_id), datetime.now(UTC))
+    data = Collection(pack({"lessons": []}), pack({"cards": ["private-sentinel"]}),
+                      pack({"current": [{"score": 0}]}))
+    result = PersonalResult(data.revision(), uuid4().hex, uuid4().hex, claimed.task.group_id,
+                            True, True, True, enrollment, data)
+    assert collecting.persisting(claimed) and collecting.succeed(claimed, result)
+    assert not collecting.succeed(claimed, result)
+    assert row("client_enrollment") and b"private-sentinel" not in row("personal_collection")["ciphertext"]
+    saved = owner_snapshot(service, store, app.state.database, cipher(), token, str(sid), allowed)
+    assert saved and saved["attendance"]["cards"] == ["private-sentinel"] and not saved["personal_stale"]
+    assert boundary.reconcile(token, str(sid))
+    bound = shared_chats.binding(claimed.task.group_id)
+    assert bound and bound.chat_id == chat_id and bound.installation.value == "active"
+    assert boundary.reconcile(token, str(sid))
+    assert shared_chats.binding(claimed.task.group_id) == bound
+
     account.save(proof, Credentials("test-only", "changed-only-for-local-tests"), consents, 1, uuid4())
-    assert row("lk_browser_sessions") is None
+    assert row("lk_browser_sessions") is None and row("personal_collection") is None
     lease = queue.claim(login_ids=allowed)
     assert lease and lease.task.account_revision == 2 and queue.renew(lease, True)
     assert row("personal_bootstrap_jobs")["stage"] == "waiting"

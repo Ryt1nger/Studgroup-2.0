@@ -3981,6 +3981,16 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional prior PUT ID. 409 unless that save owns the current revision.",
+            "in": "header",
+            "name": "X-Operation-ID",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "responses": {

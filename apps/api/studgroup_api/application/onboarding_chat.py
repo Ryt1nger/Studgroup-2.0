@@ -1,13 +1,17 @@
 """Private per-student Telegram observations. Never writes group bindings or product access."""
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from hmac import compare_digest
 from secrets import token_urlsafe
+from time import monotonic
 from typing import Any
 from uuid import UUID, uuid4
 
 from studgroup_api.application.telegram_connection import require
+from studgroup_api.application.telegram_connection_budget import check_budget
 from studgroup_api.domain.telegram_connection import (
     ConnectionCode as Code,
 )
@@ -17,6 +21,19 @@ from studgroup_api.domain.telegram_connection import (
     Issued,
     StartEvent,
 )
+from studgroup_api.observability import emit_event
+
+
+@contextmanager
+def _timed(phase: str) -> Iterator[None]:
+    check_budget()
+    start = monotonic()
+    try:
+        yield
+    finally:
+        emit_event(f"onboarding.{phase}", duration_ms=round((monotonic() - start) * 1000, 2))
+    check_budget()
+
 
 TTL = timedelta(minutes=5)
 
@@ -80,8 +97,10 @@ class OnboardingChat:
         return ConnectionView(owner.group, "install", "not_started", action="install")
 
     def issue(self, sid: UUID) -> Issued:
-        owner = self.tx(sid, lambda owner, row, write: owner)
-        require(self.groups.binding(owner.group) is None, Code.ALREADY_LINKED)
+        with _timed("issue.ydb_read"):
+            owner = self.tx(sid, lambda owner, row, write: owner)
+        with _timed("issue.pg_binding"):
+            require(self.groups.binding(owner.group) is None, Code.ALREADY_LINKED)
         token = token_urlsafe(32)
         now = self.clock()
         new = Observation(owner, sid, uuid4(), sha256(token.encode()).digest(), now + timedelta(minutes=10))
@@ -90,8 +109,11 @@ class OnboardingChat:
             require(not row or not row.confirmed, Code.ALREADY_LINKED)
             require(not row or not row.chat or now >= row.expires, Code.PENDING)
             write(new)
-        self.tx(sid, save)
-        return Issued(new.project(now), new.expires, self.bot.launch_url(token))
+        with _timed("issue.ydb_write"):
+            self.tx(sid, save)
+        with _timed("issue.local_link"):
+            url = self.bot.launch_url(token)
+        return Issued(new.project(now), new.expires, url)
 
     def cancel(self, sid: UUID) -> ConnectionView:
         self.tx(sid, lambda owner, row, write: write(None))
@@ -119,10 +141,12 @@ class OnboardingChat:
             chat = row.chat
         else:
             raise ConnectionError(Code.CANDIDATE_INVALID)
-        bot = self.bot.bot(chat)
+        with _timed("verify.telegram_bot"):
+            bot = self.bot.bot(chat)
         require(bot.present, Code.BOT_MISSING)
         require(bot.bot_ready, Code.RIGHTS)
-        member = self.bot.member(chat, owner.actor)
+        with _timed("verify.telegram_member"):
+            member = self.bot.member(chat, owner.actor)
         require(member.present, Code.NOT_MEMBER)
         require(bool(binding) or member.administrator, Code.NOT_ADMIN)
         require(self.groups.binding(owner.group) == binding, Code.CHAT_CONFLICT)

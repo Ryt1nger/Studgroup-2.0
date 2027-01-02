@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS personal_collection (
+    user_id Utf8 NOT NULL,
+    account_revision Uint64,
+    selection_revision Uint64,
+    storage_event_id Utf8,
+    access_event_id Utf8,
+    data_revision Utf8,
+    observed_at Timestamp,
+    expires_at Timestamp,
+    kek_id Utf8,
+    kek_version Utf8,
+    wrapped_nonce String,
+    wrapped_dek String,
+    nonce String,
+    ciphertext String,
+    PRIMARY KEY (user_id)
+);

@@ -103,8 +103,20 @@ class YdbRepository:
         self.request_settings = request_settings
         self.consent_version = consent_version
         self.allow_prior_pilot = allow_prior_pilot
+        # A repository lives for exactly one serializable transaction. Never
+        # share results between requests, retries or authorization phases.
+        self._reuse_reads = False
+        self._snapshot: dict[tuple[str, object], Row | None] = {}
+
+    def reuse_snapshot_reads(self) -> None:
+        self._reuse_reads = True
 
     def rows(self, statement: str, params: dict[str, tuple[Any, Any]] | None = None) -> list[Row]:
+        # Arbitrary SQL may write. Invalidate before executing, even on failure.
+        self._snapshot.clear()
+        return self._execute(statement, params)
+
+    def _execute(self, statement: str, params: dict[str, tuple[Any, Any]] | None) -> list[Row]:
         with self.tx.execute(statement, parameters=params, settings=self.request_settings()) as results:
             rows = [
                 {column.name: row[column.name] for column in result.columns}
@@ -146,7 +158,18 @@ class YdbRepository:
         return self.rows(f"{decl}\nSELECT * FROM {table} WHERE {predicate};", params)
 
     def one(self, table: str, value: object) -> Row | None:
-        rows = self.select(table, {TABLES[table].key: value})
+        key = TABLES[table].key
+        if self._reuse_reads:
+            lookup = (table, value)
+            if lookup not in self._snapshot:
+                decl, params = self.parameters(table, {key: value})
+                result = self._execute(f"{decl}\nSELECT * FROM {table} WHERE {key} = ${key};", params)
+                if len(result) > 1:
+                    raise broken()
+                self._snapshot[lookup] = result[0] if result else None
+            row = self._snapshot[lookup]
+            return None if row is None else dict(row)
+        rows = self.select(table, {key: value})
         if len(rows) > 1:
             raise broken()
         return rows[0] if rows else None
@@ -343,7 +366,7 @@ class YdbRepository:
                     UPDATE personal_bootstrap_jobs SET group_id=$group_id, selection_version=$selection_version,
                     enrollment_revision=$enrollment_revision WHERE user_id=$user_id;
                 """, params)
-            if self.lk_worker and job is not None and not job["data_revision"]:
+            if self.lk_worker and job is not None:
                 from studgroup_api.storage.bootstrap_ydb import update_job
                 if job["status"] in {"running", "queued", "retry_wait"} and not job["verification_revision"]:
                     self.notices.append((Code.LK_CANCELLED, personal_run(uid, account.revision, expected.version)))
@@ -354,7 +377,7 @@ class YdbRepository:
                 decl, params = self.parameters("university_account_state", {"user_id": str(uid)})
                 self.rows(f"{decl} UPDATE university_account_state SET verified_revision=NULL WHERE user_id=$user_id;", params)
             step = RegistrationStep.BOT_CONNECTION
-        for table in ("lk_browser_sessions", "telegram_onboarding", "client_enrollment", "telegram_synthetic_prerequisites",
+        for table in ("personal_collection", "lk_browser_sessions", "telegram_onboarding", "client_enrollment", "telegram_synthetic_prerequisites",
                       "registration_academic_groups"):
             decl, params = self.parameters(table, {"user_id": str(uid)})
             self.rows(f"{decl} DELETE FROM {table} WHERE user_id = $user_id;", params)
@@ -610,7 +633,7 @@ class YdbRepository:
         return Operation(operation_id, row["action"], row["expected_revision"], row["applied_revision"])
 
     def _lk_delete(self, table: str, user_id: UUID) -> None:
-        if table not in {"university_account_state", "university_account_secrets", "lk_browser_sessions"}:
+        if table not in {"university_account_state", "university_account_secrets", "lk_browser_sessions", "personal_collection"}:
             raise broken()
         decl, params = self.parameters(table, {"user_id": str(user_id)})
         self.rows(f"{decl} DELETE FROM {table} WHERE user_id = $user_id;", params)
@@ -662,6 +685,7 @@ class YdbRepository:
                 "synthetic": int(event.synthetic),
             })
         # Replace rows only within the same serializable transaction; no independent commit.
+        self._lk_delete("personal_collection", user_id)
         self._lk_delete("lk_browser_sessions", user_id)
         self._lk_delete("university_account_secrets", user_id)
         self._lk_delete("university_account_state", user_id)

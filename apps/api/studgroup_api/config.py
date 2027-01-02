@@ -1,3 +1,4 @@
+import os
 import re
 from typing import Literal, Self
 from urllib.parse import urlsplit
@@ -35,6 +36,10 @@ class Settings(BaseSettings):
     database_ca_file: str | None = None
     staging_initialize_schema: bool = False
     staging_identity_enabled: bool = False
+    staging_collection_enabled: bool = False
+    staging_owner_only: bool = False
+    staging_vps_enabled: bool = False
+    staging_owner_data_reports: bool = False
     staging_lk_worker_enabled: bool = False
     staging_client_keyring: SecretStr | None = None
 
@@ -96,6 +101,14 @@ class Settings(BaseSettings):
         elif any(x is not None for x in (self.registration_client_bot_token, self.registration_client_lk_keyring,
                                          self.registration_client_bot_username, self.registration_client_webhook_secret)):
             raise ValueError("Client secrets require an explicit client origin")
+        if self.staging_vps_enabled and not self.staging_owner_only:
+            raise ValueError("VPS pilot requires owner-only staging")
+        if self.staging_owner_data_reports and not (self.staging_owner_only and self.staging_collection_enabled):
+            raise ValueError("Owner reports require a closed owner-only collection pilot")
+        if self.staging_owner_only and not (self.environment == "staging" and self.staging_client and self.staging_identity_enabled):
+            raise ValueError("Owner-only restriction requires the closed staging client")
+        if self.staging_collection_enabled and not self.staging_lk_worker_enabled:
+            raise ValueError("Collection requires the closed login runtime")
         if self.staging_lk_worker_enabled and not (self.environment == "staging" and self.staging_client
                                                 and self.staging_identity_enabled):
             raise ValueError("Worker requires the closed staging client")
@@ -142,6 +155,11 @@ class Settings(BaseSettings):
         ids = frozenset(int(value) for value in raw)
         if len(ids) != len(raw) or any(value >= (1 << 52) for value in ids):
             raise ValueError("Invalid closed pilot allowlist")
+        if self.staging_owner_only:
+            admin = os.getenv("ADMIN_TELEGRAM_ID", "")
+            if not re.fullmatch(r"[1-9][0-9]{0,15}", admin) or int(admin) not in ids:
+                raise ValueError("Owner must belong to the approved closed pilot")
+            return frozenset({int(admin)})
         return ids
 
     def validate_ydb(self) -> None:

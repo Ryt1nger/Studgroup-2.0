@@ -35,6 +35,16 @@ class Code(StrEnum):
     PG_MIGRATION_VERIFIED = "PG_MIGRATION_VERIFIED"
     YDB_MIGRATION_STARTED = "YDB_MIGRATION_STARTED"
     YDB_MIGRATION_VERIFIED = "YDB_MIGRATION_VERIFIED"
+    TELEGRAM_BINDING_STARTED = "TELEGRAM_BINDING_STARTED"
+    TELEGRAM_BINDING_SAVED = "TELEGRAM_BINDING_SAVED"
+    TELEGRAM_BINDING_NOT_SAVED = "TELEGRAM_BINDING_NOT_SAVED"
+    PUBLIC_SCHEDULE_QUEUED = "PUBLIC_SCHEDULE_QUEUED"
+    PERSONAL_DATA_PARTIAL = "PERSONAL_DATA_PARTIAL"
+    GRADE_ROWS = "GRADE_ROWS"
+    ATTENDANCE_ROWS = "ATTENDANCE_ROWS"
+    PLAN_ROWS = "PLAN_ROWS"
+    PERSONAL_LESSONS = "PERSONAL_LESSONS"
+    PUBLIC_LESSONS = "PUBLIC_LESSONS"
     LK_QUEUED = "LK_QUEUED"
     LK_CANCELLED = "LK_CANCELLED"
     LK_SESSION_RESTORED = "LK_SESSION_RESTORED"
@@ -90,12 +100,102 @@ SYSTEM = {
     "staging.ydb.migration_started": Code.YDB_MIGRATION_STARTED,
     "staging.ydb.migration_verified": Code.YDB_MIGRATION_VERIFIED,
 }
-ERROR_KINDS = frozenset({
-    "unexpected", "configuration_error", "dependency_unavailable", "database_error",
-    "captcha_expired", "captcha_cancelled", "captcha_unavailable",
-    "invalid_result", "authorization_changed", "lease_expired",
-    "source_rejected", "adapter_unavailable", "timeout", "runtime_error", "source_unavailable", "action_required",
-})
+MESSAGES = {
+    Code.API_STARTED: "Сервер запущен. Приложение готово принимать запросы.",
+    Code.API_STARTUP_FAILED: "Сервер не запустился. Проверьте конфигурацию и доступность обеих баз данных.",
+    Code.API_SHUTDOWN_FAILED: "Сервер завершил работу с ошибкой. Проверьте остановку процессов и соединений.",
+    Code.WORKER_STARTED: "Фоновый обработчик запущен. Начинается проверка очереди заданий.",
+    Code.WORKER_STOPPED: "Фоновый обработчик остановлен. Если остановка внеплановая, проверьте службу.",
+    Code.WORKER_DISABLED: "Фоновая обработка отключена. Проверьте настройки допуска и подключения источников.",
+    Code.WORKER_DEPENDENCY_ERROR: "Обработчик потерял доступ к сервису. Проверьте соединение и очередь заданий.",
+    Code.PG_MIGRATION_STARTED: "Обновление PostgreSQL началось. Сервер готовит таблицы общих данных.",
+    Code.PG_MIGRATION_VERIFIED: "Проверка PostgreSQL пройдена. Схема общих данных соответствует версии приложения.",
+    Code.YDB_MIGRATION_STARTED: "Обновление YDB началось. Сервер готовит таблицы регистрации и личных данных.",
+    Code.YDB_MIGRATION_VERIFIED: "Проверка YDB пройдена. Схема пользовательских данных соответствует версии приложения.",
+    Code.TELEGRAM_BINDING_STARTED: "Подключение чата началось. Сервер проверяет выбранный чат и права участников.",
+    Code.TELEGRAM_BINDING_SAVED: "Чат подключён. Сервер сохранил привязку к учебной группе.",
+    Code.TELEGRAM_BINDING_NOT_SAVED: "Привязка чата не подтверждена. Проверьте права бота и результат следующей проверки.",
+    Code.PUBLIC_SCHEDULE_QUEUED: "Расписание поставлено в очередь. Обработчик получит занятия группы с сайта РАНХиГС.",
+    Code.PERSONAL_DATA_PARTIAL: "Из личного кабинета получены не все данные. Проверьте доступность разделов и следующий результат сбора.",
+    Code.GRADE_ROWS: "Успеваемость прочитана. Подсчитаны записи с оценками.",
+    Code.ATTENDANCE_ROWS: "Посещаемость прочитана. Подсчитаны отметки о посещении занятий.",
+    Code.PLAN_ROWS: "Учебный план прочитан. Подсчитаны строки учебного плана.",
+    Code.PERSONAL_LESSONS: "Личное расписание прочитано. Подсчитаны занятия из личного кабинета.",
+    Code.PUBLIC_LESSONS: "Общее расписание прочитано. Подсчитаны занятия с открытого сайта.",
+    Code.LK_QUEUED: "Вход в личный кабинет поставлен в очередь. Задание ожидает свободного обработчика.",
+    Code.LK_CANCELLED: "Проверка входа отменена. Проверьте актуальность согласий и задания.",
+    Code.LK_SESSION_RESTORED: "Сеанс личного кабинета восстановлен. Обработчик продолжает работу без повторного входа.",
+    Code.LK_RETRY_WAIT: "Вход отложен. Обработчик повторит попытку автоматически.",
+    Code.LK_LEASE_LOST: "Обработчик потерял право на задание входа. Проверьте очередь и время обработки.",
+    Code.CAPTCHA_WAITING: "Нужно пройти CAPTCHA. Нажмите кнопку под сообщением и дождитесь подтверждения сайта.",
+    Code.CAPTCHA_CANCELLED: "Прохождение CAPTCHA отменено. Дождитесь нового запроса перед повтором.",
+    Code.CAPTCHA_TIMEOUT: "Время на CAPTCHA истекло. Пройдите проверку по новой кнопке при следующей попытке.",
+    Code.JOB_TIMEOUT: "Задание не уложилось в отведённое время. Проверьте скорость источника и очередь.",
+    Code.LK_JOB_STARTED: "Вход в личный кабинет начат. Обработчик получил задание на проверку входа в РАНХиГС.",
+    Code.LK_PAGE_OPEN: "Открываем страницу РАНХиГС. Обработчик запрашивает страницу входа.",
+    Code.LK_PAGE_LOADED: "Страница РАНХиГС загружена. Обработчик ищет форму входа.",
+    Code.LK_FORM_FOUND: "Форма входа найдена. Поля доступны для заполнения.",
+    Code.LK_FORM_FILLED: "Форма входа заполнена. Обработчик готовит отправку на сайт РАНХиГС.",
+    Code.LK_FORM_SUBMITTED: "Форма входа отправлена. Сайт РАНХиГС проверяет данные.",
+    Code.LK_RESPONSE_WAIT: "Ожидаем ответ РАНХиГС. Сайт ещё не подтвердил вход.",
+    Code.LK_ACTION_REQUIRED: "Для входа нужен дополнительный шаг. Проверьте уведомление о ручной проверке.",
+    Code.LK_ACTION_TIMEOUT: "Время на подтверждение входа истекло. Проверьте следующий запрос на ручное подтверждение.",
+    Code.LK_LOGIN_REJECTED: "РАНХиГС отклонил вход. Пользователю нужно проверить логин и пароль на третьем шаге.",
+    Code.LK_SESSION_VISIBLE: "Личный кабинет открылся. Обработчик проверяет признаки успешного входа.",
+    Code.LK_AUTH_FAILED: "Вход в личный кабинет не подтверждён. Проверьте причину и последний завершённый этап.",
+    Code.LK_AUTH_SUCCESS: "Вход в личный кабинет подтверждён. РАНХиГС предоставил доступ к кабинету.",
+    Code.LK_BROWSER_CLOSED: "Браузер закрыт. Обработчик освободил ресурсы после попытки входа.",
+    Code.PERSONAL_DATA_RESULT_NOT_SAVED: "Сохранение личных данных не подтверждено. Проверьте версию задания и доступность YDB.",
+    Code.PUBLIC_SCHEDULE_RESULT_NOT_SAVED: "Сохранение общего расписания не подтверждено. Проверьте версию задания и PostgreSQL.",
+    Code.PERSONAL_DATA_LEASE_LOST: "Задание по личным данным устарело. Проверьте очередь и срок выполнения в YDB.",
+    Code.PUBLIC_SCHEDULE_LEASE_LOST: "Задание по общему расписанию устарело. Проверьте очередь и срок выполнения в PostgreSQL.",
+    Code.PERSONAL_DATA_PERSISTING: "Сохраняем личные данные. Обработчик записывает результат в YDB.",
+    Code.PUBLIC_SCHEDULE_PERSISTING: "Сохраняем общее расписание. Обработчик записывает занятия в PostgreSQL.",
+    Code.PERSONAL_DATA_STARTED: "Сбор личных данных начат. Обработчик запрашивает учебные разделы личного кабинета.",
+    Code.PERSONAL_DATA_VALIDATED: "Личные данные проверены. Полученный результат прошёл проверку перед записью.",
+    Code.PERSONAL_DATA_SAVED: "Личные данные сохранены. YDB подтвердила запись результата.",
+    Code.PERSONAL_DATA_FAILED: "Сбор личных данных остановлен. Проверьте причину и доступность личного кабинета.",
+    Code.PERSONAL_DATA_RETRY_WAIT: "Сбор личных данных отложен. Очередь назначила повторную попытку.",
+    Code.PUBLIC_SCHEDULE_STARTED: "Сбор общего расписания начат. Обработчик ищет занятия группы на сайте РАНХиГС.",
+    Code.PUBLIC_SCHEDULE_VALIDATED: "Общее расписание проверено. Занятия подготовлены к записи.",
+    Code.PUBLIC_SCHEDULE_SAVED: "Общее расписание сохранено. PostgreSQL подтвердила запись занятий.",
+    Code.PUBLIC_SCHEDULE_FAILED: "Сбор общего расписания остановлен. Проверьте код группы и доступность сайта.",
+    Code.PUBLIC_SCHEDULE_RETRY_WAIT: "Сбор общего расписания отложен. Очередь назначила повторную попытку.",
+}
+
+REASONS = {
+    "unexpected": "Непредвиденная ошибка. Проверьте журнал по времени события.",
+    "configuration_error": "Ошибка настройки. Проверьте обязательные параметры запуска.",
+    "dependency_unavailable": "Зависимый сервис недоступен. Проверьте его состояние и сеть.",
+    "database_error": "Ошибка базы данных. Проверьте соединение и соответствие схемы.",
+    "ydb_overloaded": "YDB перегружена. Проверьте очередь запросов и доступные ресурсы.",
+    "ydb_timeout": "YDB не ответила вовремя. Проверьте задержки и результат записи перед повтором.",
+    "ydb_unauthorized": "YDB отклонила доступ. Проверьте права служебной учётной записи.",
+    "ydb_session": "Сеанс YDB прерван. Проверьте пул соединений.",
+    "ydb_connection": "Нет соединения с YDB. Проверьте сеть и доступность базы.",
+    "ydb_unknown": "YDB не подтвердила результат. Проверьте журнал и состояние записи.",
+    "captcha_expired": "Срок CAPTCHA истёк. Дождитесь новой кнопки.",
+    "captcha_cancelled": "Проверка CAPTCHA отменена. Проверьте актуальность задания.",
+    "captcha_unavailable": "Проверка CAPTCHA недоступна. Проверьте доступность страницы.",
+    "captcha_widget_unsupported": "Формат CAPTCHA изменился. Проверьте совместимость формы.",
+    "captcha_capture_failed": "Не удалось показать CAPTCHA. Проверьте загрузку формы в браузере.",
+    "group_mismatch": "Группа не совпадает. Сверьте официальный код в личном кабинете.",
+    "incomplete_collection": "Данные получены частично. Проверьте недоступные разделы.",
+    "invalid_result": "Ответ не прошёл проверку. Сверьте формат источника.",
+    "authorization_changed": "Условия доступа изменились. Проверьте действующие согласия и группу.",
+    "lease_expired": "Истёк срок обработки. Проверьте очередь и работу обработчика.",
+    "lk_session_expired": "Учебный раздел запросил повторный вход в ЛК.",
+    "lk_session_missing": "Не удалось восстановить сохранённый сеанс ЛК.",
+    "lk_context_rejected": "Сбор остановлен: страница или действие не разрешены для чтения.",
+    "source_rejected": "Источник отклонил запрос. Проверьте условия доступа.",
+    "credentials_rejected": "РАНХиГС отклонил реквизиты. Пользователю нужно повторить ввод.",
+    "adapter_unavailable": "Модуль подключения недоступен. Проверьте запуск обработчика.",
+    "timeout": "Превышено время ожидания. Проверьте задержку ответа сервиса.",
+    "runtime_error": "Ошибка выполнения. Проверьте журнал приложения.",
+    "source_unavailable": "Источник недоступен. Проверьте соединение с сайтом.",
+    "action_required": "Сайт запросил ручное подтверждение. Следуйте инструкции в уведомлении.",
+}
+ERROR_KINDS = frozenset(REASONS)
 
 
 @dataclass(frozen=True)
@@ -119,29 +219,31 @@ class Notice:
         if self.error_kind is not None and self.error_kind not in ERROR_KINDS:
             raise ValueError("Invalid diagnostics error category")
 
-    def render(self) -> str:
+    def render(self, *, technical_level: bool = True) -> str:
         value = self.code.value
         if value == "API_STARTUP_FAILED":
-            level = "🚨 CRITICAL"
+            icon = "🚨"
         elif value.endswith(("_FAILED", "_ERROR", "_REJECTED")):
-            level = "🔴 ERROR"
-        elif value.endswith(("_REQUIRED", "_TIMEOUT", "_DISABLED", "_RETRY_WAIT", "_LEASE_LOST", "_NOT_SAVED")):
-            level = "🟡 WARNING"
-        elif value.endswith(("_VERIFIED", "_VALIDATED", "_SAVED", "_SUCCESS", "_VISIBLE")):
-            level = "🟢 SUCCESS"
-        elif value.endswith(("_STARTED", "_OPEN", "_LOADED")):
-            level = "⚪ INFO"
+            icon = "🔴"
+        elif value.endswith(("_REQUIRED", "_TIMEOUT", "_DISABLED", "_RETRY_WAIT",
+                             "_LEASE_LOST", "_NOT_SAVED", "_CANCELLED", "_PARTIAL", "_WAITING")):
+            icon = "🟡"
+        elif value.endswith(("_VERIFIED", "_VALIDATED", "_SAVED", "_SUCCESS", "_VISIBLE", "_RESTORED")):
+            icon = "🟢"
         else:
-            level = "🔵 PROCESS"
-        parts = ["StudGroup 2.0 · staging", f"{level} | {value}"]
-        if self.run is not None:
-            parts.append(f"run: {self.run}")
-        if self.count is not None:
-            parts.append(f"count: {self.count}")
-        if self.duration_ms is not None:
-            parts.append(f"duration_ms: {self.duration_ms}")
+            icon = "🔵"
+        title, detail = MESSAGES[self.code].split(". ", 1)
+        parts = [f"{icon} {title}", detail]
         if self.error_kind is not None:
-            parts.append(f"reason: {self.error_kind}")
+            parts.append(REASONS[self.error_kind])
+        if self.count is not None:
+            label = "Записей" if value.endswith(("_ROWS", "_LESSONS")) else "Попытка"
+            parts.append(f"{label} — {self.count}")
+        if self.duration_ms is not None:
+            parts.append(f"Время обработки — {self.duration_ms} мс")
+        if self.run is not None:
+            marker = "WARNING · " if technical_level and icon == "🟡" else ""
+            parts.append(f"Запуск · {marker}{self.run}")
         return "\n".join(parts)
 
 
@@ -219,10 +321,10 @@ class Publisher:
             ):
                 raise RuntimeError("Dedicated diagnostic bot not verified")
             self._verified = True
-        fields: dict[str, object] = {"chat_id": self.config.admin_id, "text": notice.render()}
+        fields: dict[str, object] = {"chat_id": self.config.admin_id, "text": notice.render(technical_level=False), "protect_content": True}
         if notice.challenge is not None:
-            from studgroup_api.staging_targets import PILOT_ORIGIN
-            url = f"{PILOT_ORIGIN}/api/manual/{notice.challenge}"
+            from studgroup_api.staging_targets import pilot_origin
+            url = f"{pilot_origin()}/api/manual/{notice.challenge}"
             fields.update(protect_content=True, reply_markup={"inline_keyboard": [[
                 {"text": "Пройти CAPTCHA", "web_app": {"url": url}}
             ]]})
@@ -280,6 +382,10 @@ def configure() -> None:
                 _publisher = Publisher(config)
         except Exception:
             LOCAL.warning("diagnostics.configuration_error")
+
+
+def public_run(group: UUID) -> UUID:
+    return uuid5(NAMESPACE_URL, f"studgroup/public/{group}")
 
 
 def personal_run(user: UUID, revision: int, selection: int) -> UUID:

@@ -263,10 +263,13 @@ export function createUniversityAccountApi(
     "X-Registration-Session-ID": request.state.registration_session_id,
   });
 
-  const readAccount = (request: AcademicRequest) =>
+  const readAccount = (request: AcademicRequest, saveId?: string) =>
     client.request({
       path: "/registration/university-account" satisfies keyof paths,
-      headers: headers(request),
+      headers: {
+        ...headers(request),
+        ...(saveId ? { "X-Operation-ID": saveId } : {}),
+      },
       signal: request.signal,
       decode: decodeAccount,
     });
@@ -397,10 +400,17 @@ export function createUniversityAccountApi(
       request: AcademicRequest,
       operation: AccountOperation,
       receipt?: UniversityAccount,
+      verifySave = false,
     ) {
       return current(request, async (assertCurrent) => {
         checkOperation(request, operation, operation.action);
-        const account = receipt ?? (await readAccount(request));
+        const saveId =
+          verifySave && operation.action === "save"
+            ? operation.operation_id
+            : undefined;
+        const account = receipt ?? (await readAccount(request, saveId));
+        if (saveId && account.revision !== operation.expected_revision + 1)
+          throw new ApiFailure("invalid-response");
         assertCurrent();
         const restored = await registration.state(
           request.state.registration_session_id,
@@ -417,8 +427,8 @@ export function createUniversityAccountApi(
         if (account.revision < operation.expected_revision) {
           throw new ApiFailure("invalid-response");
         }
-        // GET is not an operation-receipt API. Even unchanged revision is
-        // only a snapshot: a cancelled write may still be in flight.
+        // Without a save ID, a snapshot cannot prove rollback. A cancelled
+        // mutation can still be in flight.
         const revisionChanged = account.revision > operation.expected_revision;
         return { account, registration: restored, revisionChanged };
       });

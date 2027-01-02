@@ -11,7 +11,7 @@ export const registrationMotion = {
   iconDuration: 380,
   revealDuration: 700,
   dockDuration: 520,
-  enterDuration: 380,
+  enterDuration: 240,
   exitDuration: 160,
   ease: "cubic-bezier(.22,1,.36,1)",
   revealEase: "cubic-bezier(.28,.78,.26,1)",

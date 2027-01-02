@@ -5,14 +5,18 @@ injected in this test process, restricted to two known synthetic identities
 and their one explicitly named group. Never mount this file in deployment.
 """
 import asyncio
+import json
 import os
 import re
 import secrets
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from staging_gateway import create_gateway
+
 from studgroup_api.application.bootstrap_worker import BootstrapWorker
 from studgroup_api.domain.bootstrap import PersonalResult, PublicResult
 from studgroup_api.domain.telegram_connection import Member, StartEvent
@@ -64,7 +68,14 @@ def create_native_gateway():
             class Sources:
                 def public(self, task):
                     assert task.group_id == group_id and task.group_code == group_code
-                    return PublicResult("synthetic-e2e-public-v1")
+                    start = datetime.now(UTC).date()
+                    payload = json.dumps({
+                        "source": "public", "group": str(task.group_id), "code": task.group_code,
+                        "confirmed": True, "period": [start.isoformat(), (start + timedelta(days=6)).isoformat()],
+                        "lessons": [{"day": start.isoformat(), "starts": "09:00", "ends": "10:30",
+                                     "subject": "Synthetic lesson", "cancelled": False}],
+                    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                    return PublicResult(sha256(payload.encode()).hexdigest(), payload)
 
                 def personal(self, task):
                     assert task.user_id in allowed_users and task.group_id == group_id
@@ -120,9 +131,9 @@ def create_native_gateway():
                 # Invoke the existing worker's respective native queue path
                 # only while one of our explicitly scoped jobs is pending.
                 if status in ("queued", "retry_wait"):
-                    worker._public()
+                    worker.run_public()
                 if any(status in ("queued", "retry_wait") for _, _, _, status in records):
-                    worker._personal()
+                    worker.run_personal()
 
                 def grant(repo):
                     account = repo.one("telegram_accounts", first)
